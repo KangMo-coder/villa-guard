@@ -17,7 +17,7 @@ AI 행동인식 기술을 이용한 다세대주택 침입 감지 알림 서비�
 | `ai/labeling/` | 영상 구간 라벨링 도구 | 유나영 |
 | `ai/tools/` | 데이터 확인용 스크립트 (라벨 통계 등) | AI |
 | `inference/` | 실시간 추론 파이프라인, 추론 서버 | 강원모 |
-| `backend/` | FastAPI 백엔드 (인증, 이벤트, 관리 API, 푸시) | 서호진, 남주연 |
+| `backend/` | Springboot 백엔드 (인증, 이벤트, 관리 API, 푸시) | 서호진, 남주연 |
 | `frontend/user/` | 거주자용 모바일 웹 (PWA) | 이창현 |
 | `frontend/admin/` | 관리자 웹 | 이창현 |
 | `infra/` | Docker Compose, 배포 설정 | 서호진 |
