@@ -112,7 +112,7 @@ sequenceDiagram
 | `debug` | X | 디버깅용. 백엔드는 검증하지 않고 저장하거나 무시함. 화면에 표시하지 않음 |
 
 - `ended_at`, `clip_url`은 보내지 않습니다.
-- 응답: 새로 만들면 `201`, 같은 `event_id`면 `200`. 본문은 둘 다 `{"event_id": "...", "status": "OPEN"}`.
+- 응답: 새로 만들면 `201`, 같은 `event_id`면 `200`. 본문은 둘 다 `{"event_id": "...", "status": "..."}`이며 `status`는 현재 상태(`OPEN` 또는 `ENDED`)입니다.
 
 ### 3.2 `PATCH /api/events/{event_id}` 종료·등급 상향 · 담당 서호진 (BE-4)
 
@@ -126,7 +126,7 @@ sequenceDiagram
 | `confidence` | [Must] 최댓값이 바뀌었을 때만 |
 | `level`, `action` | [Should] CAUTION → SUSPECT 상향 때만. `action`은 상향과 함께만 바꿀 수 있음 (예: `LOITERING` → `INTRUSION_ATTEMPT`) |
 
-- 응답 `200` 과 갱신된 이벤트. `ENDED` 상태에서 `level`·`ended_at`을 바꾸면 `409 EVENT_ENDED`.
+- 응답 `200` 과 갱신된 이벤트. `ENDED` 상태에서 `level`을 바꾸거나 `ended_at`을 다른 값으로 바꾸면 `409 EVENT_ENDED`. 이미 저장된 것과 같은 `ended_at`이 다시 오면 재시도로 보고 `200`을 돌려줍니다(1.4).
 
 ### 3.3 `POST /api/events/{event_id}/clip` 클립 업로드 [Must] · 담당 남주연 (BE-9)
 
@@ -182,6 +182,7 @@ sequenceDiagram
 ```
 
 - 워커가 60초마다 보냅니다. 응답 `204`.
+- 워커가 아직 첫 프레임을 받지 못했으면 `last_frame_at`은 `null`로 보냅니다. 백엔드는 이 상태가 5분 넘게 이어지면 영상 수신 중단으로 봅니다.
 - 백엔드는 두 경우를 구분합니다 (D-10, 아키텍처 초안 흐름 D).
   - **영상 수신 중단:** heartbeat는 오는데 `last_frame_at`이 5분 넘게 멈춤
   - **워커 통신 중단:** heartbeat 자체가 5분 넘게 안 옴
