@@ -1,6 +1,6 @@
 # 연동 계약: AI 워커 ↔ 백엔드
 
-> 상태: **초안 (리뷰 중)** · COM-3 · 작성 강원모 · 리뷰 서호진, 남주연
+> 상태: **확정** · COM-3 · 작성 강원모 · 리뷰 서호진, 남주연
 > 기준: 결정 문서 v2.0 (D-03 MVP 범위, D-05 이벤트 스키마, D-10 알림 정책, D-16 감시영역 좌표)
 > 이 문서가 머지되면 확정입니다. 이후 변경은 결정 문서 변경 이력에 남기고 관련자 전원이 리뷰합니다.
 
@@ -58,16 +58,16 @@ sequenceDiagram
     participant B as 백엔드
     participant T as 텔레그램
     participant U as 주민
-    W->>B: GET /api/cameras/{id}/config (시작 시, 5분마다)
+    W->>B: GET /api/cameras/{camera_id}/config (시작 시, 5분마다)
     Note over W: 침입 시도 확률 0.7 이상이 5구간 연속
     W->>B: POST /api/events (level=SUSPECT)
     B->>B: 영역 유형·영역–세대 매핑으로 대상 결정, 5분 재발송 제한 확인
     B->>T: sendMessage(요약 + U04 링크)
     T-->>U: 알림
     Note over W: 마지막 감지 후 30초간 재감지 없음
-    W->>B: PATCH /api/events/{id} (ended_at)
-    W->>B: POST /api/events/{id}/clip (MP4)
-    U->>B: GET /api/events/{id} (U04, 만료되는 재생 URL)
+    W->>B: PATCH /api/events/{event_id} (ended_at)
+    W->>B: POST /api/events/{event_id}/clip (MP4)
+    U->>B: GET /api/events/{event_id} (U04, 만료되는 재생 URL)
 ```
 
 | 단계 | 규칙 |
@@ -77,7 +77,7 @@ sequenceDiagram
 | 등급 상향 [Should] | 진행 중인 CAUTION 이벤트가 SUSPECT 조건을 충족하면 PATCH로 `level`만 올림. 내리지는 않음 |
 | 종료 | 마지막 감지 후 30초 동안 재감지가 없으면 PATCH로 `ended_at`을 보냄. `ended_at`은 30초가 지난 시각이 아니라 **마지막 감지 시각** |
 | 최대 길이 | 이벤트가 180초(초깃값)를 넘으면 그 시점에 종료하고, 계속 감지되면 새 이벤트를 만듦. 클립 크기를 제한하기 위한 규칙이며, 새 이벤트의 알림은 백엔드의 5분 재발송 제한에 걸림 |
-| 클립 | 종료 후 5초를 더 녹화한 뒤 업로드. 알림은 클립을 기다리지 않음 |
+| 클립 | `started_at` − 5초부터 `ended_at`(마지막 감지) + 5초까지. 종료 확정 시점에는 이미 녹화된 구간이라 바로 잘라서 업로드. 알림은 클립을 기다리지 않음 |
 | 알림 (백엔드) | POST로 SUSPECT 이벤트가 들어오면 바로 발송. 클립이 아직 없으면 U04에 "클립 준비 중"을 표시. PATCH로 SUSPECT로 상향된 경우도 발송 [Should] |
 
 ---
@@ -140,7 +140,8 @@ sequenceDiagram
 
 - 백엔드가 파일을 저장하고(개발 중 로컬 폴더, 배포 후 객체 스토리지) `clip_url`을 채웁니다. 워커는 `clip_url`을 만들지 않습니다.
 - 같은 이벤트에 다시 올리면 덮어씁니다(재시도 안전). 응답 `201` `{"event_id": "...", "clip_ready": true}`.
-- 주민·운영자에게는 `GET /api/events/{id}` 응답에 **만료되는 재생 URL**로 내려줍니다. 저장 경로를 그대로 노출하지 않습니다.
+- 이벤트 상태(`OPEN`·`ENDED`)와 관계없이 클립 업로드를 받습니다. 워커 outbox에서 PATCH가 4xx로 빠져도 클립은 올라가게 하기 위해서입니다.
+- 주민·운영자에게는 `GET /api/events/{event_id}` 응답에 **만료되는 재생 URL**로 내려줍니다. 저장 경로를 그대로 노출하지 않습니다.
 - 배포 플랫폼이 S3 계열로 정해지면 B안(백엔드가 발급한 업로드 URL로 워커가 직접 업로드)으로 바꿀 수 있습니다. 그때는 이 절만 고치고 나머지 계약은 그대로 둡니다.
 
 ### 3.4 `GET /api/cameras/{camera_id}/config` 카메라 설정 [Must] · 담당 남주연 (BE-8)
@@ -219,6 +220,6 @@ sequenceDiagram
 
 ## 6. 남은 것
 
-- [ ] 리뷰: 서호진(3.1, 3.2, 3.5, 5장), 남주연(3.3, 3.4, 3.6)
+- [x] 리뷰: 서호진(3.1, 3.2, 3.5, 5장), 남주연(3.3, 3.4, 3.6)
 - [ ] 머지 후 공통 규약 '이벤트 JSON'·'API 목록'·'데이터 모델'과 결정 문서 D-05를 이 문서 기준으로 갱신 (강원모)
 - [ ] 프론트 이벤트 상세 라우트 `/events/{event_id}` 확인 (이창현)
