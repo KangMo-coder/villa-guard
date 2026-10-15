@@ -1,0 +1,63 @@
+# 월담 영상 구간 라벨링 도구
+
+AIHub '이상행동 CCTV 영상' 07.침입 zip에서 월담 클립을 골라내고, 넘는 동작 구간을 프레임 단위로 표시해 CSV로 저장합니다.
+원본 xml에 넘기 행동 라벨이 빠진 클립(예: 05.zip PLACE08)을 보완하는 데 씁니다.
+
+## 설치
+
+```powershell
+pip install opencv-python numpy
+pip install imageio-ffmpeg        # downscale.py를 쓸 때만 (ffmpeg 포함)
+```
+
+## 실행 순서
+
+```powershell
+# 1) zip 구조 확인 (풀지 않음) → 필요한 장소만 풀기
+python extract_clips.py C:\p_project\zips\05.zip --list
+python extract_clips.py C:\p_project\zips\05.zip --keyword PLACE08 --out C:\p_project\place08
+
+# 2) xml 라벨 요약: 클립별 fps, 총 프레임, 기존 행동 구간
+python check_xml.py C:\p_project\place08
+
+# 3) 구간 라벨링 (영상 창에서 h를 누르면 조작키 표시)
+python label_tool.py --videos C:\p_project\place08 --out C:\p_project\place08_labels.csv --labeler 유나영
+
+# (선택) 디스크가 부족하면 1080p 사본 만들기. 프레임 수·fps는 그대로이고 자동 검증
+python downscale.py C:\p_project\place08 C:\p_project\place08_1080p
+```
+
+zip·영상·라벨 CSV는 레포 밖 폴더에 두고 커밋하지 않습니다.
+
+## 출력 CSV
+
+| 열 | 내용 |
+|---|---|
+| `video` | 영상 파일명 |
+| `action` | `climb_wall`, `step_over`, `pulling`, `walking`, `normal` (공통 규약, `docs/contracts.md` 4장) |
+| `start_frame`, `end_frame` | 구간 시작·끝 프레임 (원본 영상 기준, 양끝 포함) |
+| `start_sec`, `end_sec` | 프레임 ÷ 그 영상의 실제 fps |
+| `labeler` | `--labeler` 값 |
+| `note` | 구간 메모 (도구에서 `m`) |
+
+- 예전 형식(`label` 열, `low_fence_climb`·`wall_climb`)도 읽어서 새 형식으로 바꿔 저장합니다.
+- 이번 실행에서 열지 않은 영상의 행은 기존 `start_sec`·`end_sec`를 그대로 유지합니다.
+
+## 라벨 기준
+
+- **넘는 동작만** 표시합니다. 시작은 손이나 발이 경계에 처음 닿거나 다리를 들어 올리기 시작하는 프레임, 끝은 두 발이 안쪽 땅에 닿고 몸이 다시 서는 프레임입니다.
+- 넘은 뒤 걸어 들어가는 부분은 라벨 없이 둡니다(`normal`로 표시하지 않음). 걷는 자세가 월담으로 학습되면 정상 귀가 오탐이 늘어나기 때문입니다.
+- 앞뒤 여유가 필요하면 학습 코드에서 늘립니다.
+
+## 조작키
+
+| 키 | 동작 | 키 | 동작 |
+|---|---|---|---|
+| ← → (a d) | 1프레임 이동 | ↑ ↓ (w s) | 10프레임 이동 |
+| space | 재생 / 정지 | [ ] | 재생 속도 0.25x ~ 4x |
+| i / o | 구간 시작 / 끝 | Enter | 구간 저장 |
+| 1 ~ 9 | action 선택 | m | 현재 구간에 메모 |
+| x | 현재 구간 삭제 | u | 마지막 구간 되돌리기 |
+| n / p | 다음 / 이전 영상 | q, ESC | 종료 |
+
+타임라인을 클릭하면 그 위치로 이동합니다. Caps Lock이 켜져 있어도 같게 동작하지만, 한글 입력 상태에서는 키가 먹지 않으니 영문으로 바꾸세요. 구간을 저장·삭제할 때마다 CSV에 바로 기록됩니다.
