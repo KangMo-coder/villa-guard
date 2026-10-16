@@ -19,7 +19,7 @@ CSV 열: video, action, start_frame, end_frame, start_sec, end_sec, labeler, not
   [ / ]           재생 속도 낮추기 / 높이기 (0.25x ~ 4x)
   i / o           구간 시작 / 끝 표시      c               표시 지우기
   1 ~ 9           라벨 선택              Enter           구간 저장
-  x               현재 프레임이 속한 구간 삭제   u        마지막 구간 되돌리기
+  x               현재 프레임이 속한 구간 삭제   u        이번 실행에서 추가한 마지막 구간 되돌리기
   m               현재 프레임이 속한 구간에 메모(note) 입력 — 터미널 창에서 입력 후 Enter
   n / p           다음 / 이전 영상        q / ESC         종료
 Caps Lock이 켜져 있어도 같은 키로 동작합니다. 한글 입력 상태에서는 키가 안 먹으니 영문으로 바꾸세요.
@@ -198,7 +198,7 @@ def render(frame, st, labels):
                  "[ / ] : speed down / up (0.25x - 4x)",
                  "i / o : mark IN / OUT     c : clear marks",
                  "1-9 : select action       Enter : save segment",
-                 "x : delete segment here   u : undo last segment",
+                 "x : delete segment here   u : undo last added (this run)",
                  "m : note for segment here (type in terminal)",
                  "n / p : next / prev video q / ESC : quit"]
         lines += [f"  {k + 1}: {lb}" for k, lb in enumerate(labels)]
@@ -236,6 +236,13 @@ def main():
     videos = find_videos(args.videos, args.pattern)
     if not videos:
         sys.exit(f"영상이 없습니다: {args.videos} (pattern={args.pattern})")
+    # CSV는 파일명으로 영상을 구분하므로, 다른 폴더에 같은 파일명이 있으면 라벨이 섞인다
+    names = [os.path.basename(v) for v in videos]
+    dups = sorted({n for n in names if names.count(n) > 1})
+    if dups:
+        sys.exit(f"같은 파일명이 여러 폴더에 있습니다: {dups[:5]}"
+                 f"{' 외 ' + str(len(dups) - 5) + '개' if len(dups) > 5 else ''}. "
+                 "--videos 범위를 좁히거나 --pattern으로 나눠서 실행하세요.")
     print(f"영상 {len(videos)}개, action: {labels}, 저장: {args.out}")
     if not args.labeler:
         print("※ --labeler 가 비어 있습니다. 새 구간의 labeler 열이 빈칸으로 저장됩니다.")
@@ -257,6 +264,7 @@ def main():
                 cap.release()
             fps_map[name] = fps
         return fps_map[name]
+    added = []  # 이번 실행에서 추가한 구간 (영상 이름, 구간) — u 되돌리기용
     st = {"vi": 0, "nv": len(videos), "label_idx": 0, "help": True, "msg": "", "msg_ttl": 0,
           "speed": 1.0}
     speeds = [0.25, 0.5, 1.0, 2.0, 4.0]
@@ -367,15 +375,29 @@ def main():
                 end = st["mark_out"] if st["mark_out"] is not None else i
                 a, b = sorted((st["mark_in"], end))
                 lb = labels[st["label_idx"]]
-                st["segs"].append({"start": a, "end": b, "action": lb, "start_sec": "", "end_sec": "",
-                                   "labeler": args.labeler, "note": ""})
+                seg = {"start": a, "end": b, "action": lb, "start_sec": "", "end_sec": "",
+                       "labeler": args.labeler, "note": ""}
+                st["segs"].append(seg)
+                added.append((st["name"], seg))
                 save()
                 st["mark_in"] = st["mark_out"] = None
                 say(f"saved {lb} [{a}-{b}] ({(b - a + 1) / st['fps']:.1f}s)")
         elif k == ord("u"):
-            if st["segs"]:
-                s = st["segs"].pop(); save()
-                say(f"undo {s['action']} [{s['start']}-{s['end']}]")
+            # 이번 실행에서 추가한 구간만 되돌린다 (CSV에서 불러온 이전 작업분은 건드리지 않음)
+            undone = None
+            while added and undone is None:
+                name, seg = added.pop()
+                segs = all_segs.get(name, [])
+                if any(s is seg for s in segs):  # x로 이미 지운 구간은 건너뜀
+                    segs[:] = [s for s in segs if s is not seg]
+                    undone = (name, seg)
+            if undone:
+                save()
+                name, s = undone
+                where = "" if name == st["name"] else f" in {name}"
+                say(f"undo {s['action']} [{s['start']}-{s['end']}]{where}")
+            else:
+                say("nothing to undo in this session")
         elif k == ord("x"):
             hit = [s for s in st["segs"] if s["start"] <= i <= s["end"]]
             if hit:

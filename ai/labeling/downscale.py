@@ -77,7 +77,7 @@ def main():
         name = os.path.basename(src)
         dst = os.path.join(args.dst, name)
         n0, fps0, w0, h0 = info(src)
-        scales.add(round(args.height / h0, 4) if h0 else None)
+        scales.add(1.0 if h0 and h0 <= args.height else (round(args.height / h0, 4) if h0 else None))
 
         if h0 and h0 <= args.height:
             shutil.copy2(src, dst)

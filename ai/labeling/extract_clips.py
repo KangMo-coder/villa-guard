@@ -63,15 +63,28 @@ def main():
         if free < total * 1.05:
             sys.exit(f"디스크 공간 부족: 필요 {total / 1e9:.2f} GB, 남음 {free / 1e9:.2f} GB")
 
+        written, skipped = [], []
         for k, i in enumerate(picked, 1):
-            name = os.path.basename(real_name(i))  # 폴더 구조 없이 한곳에 모음
-            with z.open(i) as src, open(os.path.join(out, name), "wb") as dst:
+            full = real_name(i)
+            name = os.path.basename(full)  # 폴더 구조 없이 한곳에 모음
+            path = os.path.join(out, name)
+            if name in written:  # 이번 실행에서 같은 이름을 이미 풀었음 → 덮어쓰지 않음
+                skipped.append(full)
+                print(f"  [{k}/{len(picked)}] 건너뜀 (같은 파일명이 다른 폴더에 있음): {full}")
+                continue
+            if os.path.exists(path):
+                same = os.path.getsize(path) == i.file_size
+                skipped.append(full)
+                print(f"  [{k}/{len(picked)}] 건너뜀 ({'이미 풀려 있음' if same else '같은 이름의 다른 파일이 있음'}): {name}")
+                continue
+            with z.open(i) as src, open(path, "wb") as dst:
                 shutil.copyfileobj(src, dst, 1024 * 1024)
+            written.append(name)
             print(f"  [{k}/{len(picked)}] {name}  ({i.file_size / 1e6:.0f} MB)")
 
-    mp4 = sum(1 for i in picked if real_name(i).lower().endswith(".mp4"))
-    xml = sum(1 for i in picked if real_name(i).lower().endswith(".xml"))
-    print(f"완료: mp4 {mp4}개, xml {xml}개")
+    mp4 = sum(1 for n in written if n.lower().endswith(".mp4"))
+    xml = sum(1 for n in written if n.lower().endswith(".xml"))
+    print(f"완료: mp4 {mp4}개, xml {xml}개 풀기" + (f", {len(skipped)}개 건너뜀 (위 목록 확인)" if skipped else ""))
 
 
 if __name__ == "__main__":
