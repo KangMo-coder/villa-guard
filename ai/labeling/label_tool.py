@@ -18,7 +18,7 @@ CSV 열: video, action, start_frame, end_frame, start_sec, end_sec, labeler, not
   space           재생 / 정지            타임라인 클릭    해당 위치로 이동
   [ / ]           재생 속도 낮추기 / 높이기 (0.25x ~ 4x)
   i / o           구간 시작 / 끝 표시      c               표시 지우기
-  1 ~ 9           라벨 선택              Enter           구간 저장
+  1 ~ 9           라벨 선택              Enter           구간 저장 (같은 action의 겹치는 구간은 덮어씀)
   x               현재 프레임이 속한 구간 삭제   u        이번 실행에서 추가한 마지막 구간 되돌리기
   m               현재 프레임이 속한 구간에 메모(note) 입력 — 터미널 창에서 입력 후 Enter
   n / p           다음 / 이전 영상        q / ESC         종료
@@ -197,7 +197,7 @@ def render(frame, st, labels):
                  "space : play/pause        click timeline : jump",
                  "[ / ] : speed down / up (0.25x - 4x)",
                  "i / o : mark IN / OUT     c : clear marks",
-                 "1-9 : select action       Enter : save segment",
+                 "1-9 : select action       Enter : save (replaces overlap)",
                  "x : delete segment here   u : undo last added (this run)",
                  "m : note for segment here (type in terminal)",
                  "n / p : next / prev video q / ESC : quit"]
@@ -228,6 +228,8 @@ def main():
     ap.add_argument("--out", default="labels.csv", help="저장할 CSV 경로")
     ap.add_argument("--actions", "--labels", dest="actions", default=",".join(DEFAULT_ACTIONS),
                     help="쉼표로 구분, 최대 9개 (영문). 기본: " + ",".join(DEFAULT_ACTIONS))
+    ap.add_argument("--keep-overlap", action="store_true",
+                    help="새 구간을 저장할 때 겹치는 같은 action 구간을 덮어쓰지 않고 둘 다 남김")
     ap.add_argument("--labeler", default="", help="작업자 이름. 새로 저장하는 구간의 labeler 열에 들어감")
     ap.add_argument("--max-width", type=int, default=1280, help="화면 표시 최대 너비 (4K 영상이면 축소)")
     args = ap.parse_args()
@@ -375,27 +377,36 @@ def main():
                 end = st["mark_out"] if st["mark_out"] is not None else i
                 a, b = sorted((st["mark_in"], end))
                 lb = labels[st["label_idx"]]
+                # 같은 action이고 겹치는 기존 구간은 새 구간으로 덮어쓴다 (--keep-overlap이면 그대로 둠)
+                replaced = [] if args.keep_overlap else [
+                    s for s in st["segs"] if s["action"] == lb and s["start"] <= b and a <= s["end"]]
+                note = next((s["note"] for s in replaced if s["note"]), "")  # 기존 메모는 이어받음
+                st["segs"][:] = [s for s in st["segs"] if not any(s is r for r in replaced)]
                 seg = {"start": a, "end": b, "action": lb, "start_sec": "", "end_sec": "",
-                       "labeler": args.labeler, "note": ""}
+                       "labeler": args.labeler, "note": note}
                 st["segs"].append(seg)
-                added.append((st["name"], seg))
+                added.append((st["name"], seg, replaced))
                 save()
                 st["mark_in"] = st["mark_out"] = None
-                say(f"saved {lb} [{a}-{b}] ({(b - a + 1) / st['fps']:.1f}s)")
+                msg = f"saved {lb} [{a}-{b}] ({(b - a + 1) / st['fps']:.1f}s)"
+                if replaced:
+                    msg += " replaced " + ", ".join(f"[{r['start']}-{r['end']}]" for r in replaced)
+                say(msg)
         elif k == ord("u"):
             # 이번 실행에서 추가한 구간만 되돌린다 (CSV에서 불러온 이전 작업분은 건드리지 않음)
             undone = None
             while added and undone is None:
-                name, seg = added.pop()
+                name, seg, replaced = added.pop()
                 segs = all_segs.get(name, [])
                 if any(s is seg for s in segs):  # x로 이미 지운 구간은 건너뜀
-                    segs[:] = [s for s in segs if s is not seg]
-                    undone = (name, seg)
+                    segs[:] = [s for s in segs if s is not seg] + replaced  # 덮어쓴 구간은 되살림
+                    undone = (name, seg, replaced)
             if undone:
                 save()
-                name, s = undone
+                name, s, replaced = undone
                 where = "" if name == st["name"] else f" in {name}"
-                say(f"undo {s['action']} [{s['start']}-{s['end']}]{where}")
+                back = (" restored " + ", ".join(f"[{r['start']}-{r['end']}]" for r in replaced)) if replaced else ""
+                say(f"undo {s['action']} [{s['start']}-{s['end']}]{where}{back}")
             else:
                 say("nothing to undo in this session")
         elif k == ord("x"):
