@@ -9,6 +9,8 @@
 -- 공통 규칙
 --  - 엔진 InnoDB, 문자셋 utf8mb4
 --  - 시각은 DATETIME(초 단위, 한국 시간 그대로 저장). API에서는 +09:00을 붙여 주고받음 (contracts 1.2)
+--  - DEFAULT CURRENT_TIMESTAMP는 세션 시간대를 따름 → JDBC에서 세션 시간대를 Asia/Seoul로 맞춰야 함
+--    (connectionTimeZone=Asia/Seoul&forceConnectionTimeZoneToSession=true, tables.md 1장)
 --  - enum은 VARCHAR + CHECK (JPA @Enumerated(EnumType.STRING)와 맞춤)
 --  - 카메라·영역 id는 contracts의 문자열 id를 그대로 PK로 사용 (cam-01, zone-201-door)
 --  - 이벤트 id는 AI 워커가 만든 UUID v4 문자열 (멱등 처리 기준, contracts 1.4)
@@ -87,7 +89,7 @@ CREATE TABLE users (
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;
 
 -- ---------------------------------------------------------------------
--- 4. 텔레그램 연결 코드 (아키텍처 v0.3 흐름 C, 남주연 담당)
+-- 4. 텔레그램 연결 코드 (아키텍처 v0.3 흐름 C, BE-9 서호진 담당)
 --    t.me 딥링크 start 파라미터: 64자 이하, 영문·숫자·_·- 만 사용
 -- ---------------------------------------------------------------------
 CREATE TABLE telegram_link_code (

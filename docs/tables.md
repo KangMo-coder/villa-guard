@@ -18,7 +18,8 @@
 | 항목 | 규칙 | 근거 |
 |---|---|---|
 | DB | **MySQL 8.4 LTS**, InnoDB, `utf8mb4`. CHECK 제약을 쓰므로 8.0.16 이상이어야 함 | D-13, D-14 |
-| 시각 | `DATETIME`(초 단위). 한국 시간 그대로 저장하고, API에서 `+09:00`을 붙여 주고받음. JDBC 연결 시간대를 `Asia/Seoul`로 맞춤 (BE-7) | contracts 1.2 |
+| 시각 | `DATETIME`(초 단위). 한국 시간 그대로 저장하고, API에서 `+09:00`을 붙여 주고받음 | contracts 1.2 |
+| 시간대 | `DEFAULT CURRENT_TIMESTAMP` 컬럼(`created_at`·`updated_at`·`received_at`·`next_attempt_at` 등)은 **MySQL 세션 시간대**를 따름. Docker MySQL·RDS 기본은 UTC라 그대로 두면 앱이 넣은 `started_at`(KST)과 9시간 어긋남 → JDBC URL에 `connectionTimeZone=Asia/Seoul&forceConnectionTimeZoneToSession=true`를 넣고 `SELECT NOW(), @@session.time_zone;`으로 확인 (BE-7, 배포는 BE-5) | 서호진 리뷰 |
 | enum | `VARCHAR` + `CHECK`. JPA `@Enumerated(EnumType.STRING)`과 맞춤. MySQL `ENUM` 타입은 값 추가 때 ALTER가 필요해서 쓰지 않음 | — |
 | PK | 건물·세대·사용자 등 서비스가 만드는 것은 `BIGINT AUTO_INCREMENT`. 카메라·영역은 contracts의 문자열 id(`cam-01`, `zone-201-door`)를 그대로 PK로 씀. 이벤트는 워커가 만든 UUID v4 문자열 | contracts 1.4, 3.4 |
 | 테이블명 | 사용자 테이블은 `users`. `user`는 H2·PostgreSQL 예약어라서 피함 | — |
@@ -52,8 +53,8 @@
 | 신고(`fp_report`)는 같은 이벤트의 NORMAL 응답에만 연결. NORMAL 응답과 신고는 한 트랜잭션 | D-06 | BE-10 신고 API |
 | 판정자(`operator_id`)는 OPERATOR 역할만 | D-02 | BE-8 판정 API |
 | 판정 저장과 `fp_report.status = REVIEWED`를 한 트랜잭션으로 | D-06 | BE-8 판정 API |
-| 텔레그램 연결 코드는 만료 전 한 번만 사용 (`used_at`) | 아키텍처 흐름 C | 텔레그램 계정 연결 |
-| 5분 재발송 제한은 감지 시각(`started_at`) 기준으로 판단하고, 걸리면 알림 행을 만들지 않음 | D-10 | BE-4 알림 대상 결정 |
+| 텔레그램 연결 코드는 만료 전 한 번만 사용 (`used_at`) | 아키텍처 흐름 C | BE-9 텔레그램 계정 연결 |
+| 5분 재발송 제한은 감지 시각(`started_at`) 기준으로, 같은 영역·등급에서 **알림 작업이 생성된 이벤트**와 비교해 판단하고(3.13), 걸리면 알림 행을 만들지 않음 | D-10 | BE-4 알림 대상 결정 |
 
 ---
 
@@ -124,7 +125,7 @@
 
 ### 3.4 `telegram_link_code` 텔레그램 연결 코드 (아키텍처 흐름 C)
 
-> 텔레그램 계정 연결은 남주연 담당(BE 재분배 표 기준)이라 이 구조로 구현합니다.
+> 텔레그램 계정 연결은 서호진 담당(작업 명세 BE-9)이며, 이 구조를 그대로 씁니다(서호진 리뷰).
 
 | 컬럼 | 타입 | 키·제약 | 설명 |
 |---|---|---|---|
@@ -300,7 +301,10 @@
 | `OPERATOR_CAMERA_DOWN` [Should] | camera | NULL (장애마다 새로 생김. 반복 방지는 `camera.health_status`) |
 | `OPERATOR_CAMERA_RECOVERED` [Should] | camera | NULL |
 
-- 5분 재발송 제한(D-10)은 이 테이블이 아니라 `event`의 `(zone_id, level, started_at)` 인덱스로 같은 영역·등급의 직전 이벤트를 찾아 판단합니다. 걸리면 알림 행을 만들지 않습니다.
+- **상태 전이**: 일시적 실패(네트워크·5xx·429)는 `PENDING`을 유지한 채 `attempt_count`를 올리고 `next_attempt_at`을 미룹니다. 재시도 횟수 초과나 연결 해제·봇 차단(403) 같은 최종 실패만 `FAILED`로 둡니다. 발송 작업자는 `status = 'PENDING' AND next_attempt_at <= 지금`만 조회합니다(`idx_notification_pending`).
+- **발송 직전 수신처 확인**: 행을 만들 때 `chat_id`를 복사해 두고, 보내기 직전에 `users.telegram_chat_id`를 다시 읽습니다. NULL(연결 해제)이면 보내지 않고 `FAILED`, 바뀌었으면 현재 값으로 보냅니다.
+- **5분 재발송 제한(D-10)**: 같은 영역·등급에서 감지 시각(`started_at`) 앞뒤 5분 안에 **알림 작업이 생성된 이벤트**가 있는지로 판단합니다(`event`와 `notification`을 조인, 발송 대기 중 포함). "직전 이벤트"와 비교하면 3분 간격으로 감지가 이어질 때 첫 알림 뒤로 알림이 전혀 가지 않기 때문입니다. 앞뒤를 보는 이유는 지연 도착 이벤트 때문입니다. 기존 인덱스(`idx_event_zone_level_started`, `idx_notification_event`)로 처리되며, 동시 요청 때의 중복 생성 방지는 BE-4에서 구현합니다. *기준 해석은 강원모 확인 중*
+- **`dedup_key` 중복 처리**: 응답을 다시 SUSPICIOUS로 바꿔 키가 겹쳐도 사용자 응답 저장이 롤백되지 않게 중복을 멱등하게 처리합니다. CHECK까지 무시하는 `INSERT IGNORE`는 쓰지 않습니다.
 - MVP는 세대당 대표 계정 1개라 세대 알림은 이벤트당 1행입니다. 다인 세대가 되면 연결된 사용자마다 1행씩 만듭니다.
 
 ---
@@ -314,7 +318,7 @@
 | **세대별 최근 이벤트** | `zone_unit (unit_id, zone_id)` → `event idx_event_zone_started (zone_id, started_at)` | U02·U03, BE-10 |
 | **신고 대기 목록** | `fp_report idx_fp_report_status_created (status, created_at)` | A08, BE-8 |
 | **내보내기** (판정 완료 기준) | `operator_verdict idx_operator_verdict_created (created_at)` + 각 테이블 `event_id` UK | D-12, BE-10 |
-| 5분 재발송 제한 | `event idx_event_zone_level_started (zone_id, level, started_at)` | BE-4 |
+| 5분 재발송 제한 | `event idx_event_zone_level_started (zone_id, level, started_at)` → `notification idx_notification_event (event_id)` | BE-4 |
 | 현재 응답 | `user_response idx_user_response_event (event_id, id)` | U04, BE-10 |
 | 알림 발송 작업자 | `notification idx_notification_pending (status, next_attempt_at)` | BE-9 |
 | 운영자 이벤트 목록 (기간) | `event idx_event_started (started_at)` | A07, BE-8 |
@@ -369,13 +373,13 @@ ORDER BY v.created_at;
 
 | # | 항목 | 이 초안의 선택 | 확인 |
 |---|---|---|---|
-| 1 | 이벤트·알림 테이블 | 3.8 `event`, 3.13 `notification`. 이벤트 수신(BE-4)·텔레그램 발송에서 그대로 쓸 수 있는지 | 서호진 |
-| 2 | 실제 의심 운영자 알림 1회 보장 방식 | 이벤트 컬럼 대신 `notification.dedup_key` 유니크 | 서호진 |
-| 3 | 카메라 수신 상태 위치 | `camera` 컬럼 (별도 테이블 안 만듦) | 서호진 (BE-9) |
-| 4 | 텔레그램 연결 코드 | `telegram_link_code` 테이블, chat_id는 `users`에 | 서호진 (발송 쪽에서 chat_id를 읽는 방식 확인) |
+| 1 | 이벤트·알림 테이블 | 3.8 `event`, 3.13 `notification`. 이벤트 수신(BE-4)·텔레그램 발송에서 그대로 쓸 수 있는지 | **확인** (서호진 10/22: 그대로 씀) |
+| 2 | 실제 의심 운영자 알림 1회 보장 방식 | 이벤트 컬럼 대신 `notification.dedup_key` 유니크 | **확인** (서호진 10/22) |
+| 3 | 카메라 수신 상태 위치 | `camera` 컬럼 (별도 테이블 안 만듦) | **확인** (서호진 10/22) |
+| 4 | 텔레그램 연결 코드 | `telegram_link_code` 테이블, chat_id는 `users`에 | **확인** (서호진 10/22, 발송 직전 재확인은 3.13) |
 | 5 | 판정 재판정·이력 | 재판정 없음, 행 1개 | **확정** (강원모 10/21, #45 리뷰) |
 | 6 | 신고 사유 코드명 | 3.11 표의 4개 | 이창현 (BE-2와 함께) |
-| 7 | DB 버전 | MySQL 8.4 LTS. 8.0은 2026-04 커뮤니티 지원 종료, RDS 8.0 표준 지원은 2026-07-31 종료 | 서호진 (D-14 배포) |
+| 7 | DB 버전 | MySQL 8.4 LTS. 8.0은 2026-04 커뮤니티 지원 종료, RDS 8.0 표준 지원은 2026-07-31 종료 | **확인** (서호진 10/22, RDS 생성·배정 때 8.4) |
 | 8 | 공통 규약 '데이터 모델' 갱신 | 이 문서 머지 후 공통 규약 표를 이 기준으로 갱신 (`user_response` 이력화, 신고 테이블 추가, `notification_log` → `notification`) | 강원모 |
 
 ## 6. 범위 밖
@@ -388,5 +392,6 @@ ORDER BY v.created_at;
 
 | 버전 | 일자 | 내용 | 작성 |
 |---|---|---|---|
+| v0.3 | 2026-10-22 | 서호진 리뷰 반영: 시간대 규칙(1장), 5분 재발송 제한 기준·알림 상태 전이·발송 직전 수신처 확인·dedup 처리(3.13, 1.2), 텔레그램 계정 연결 담당 서호진(3.4), 5장 확인 결과 | 남주연 |
 | v0.2 | 2026-10-21 | 재판정 없음 확정 반영 (3.12, 1.1 A3, 5장 #5) | 남주연 |
 | v0.1 | 2026-10-20 | 초안: 테이블 13개, 인덱스, DDL·검증 테스트 (MySQL 8.4에서 80개 통과). 설계 가정(1.1)과 앱 검증 규칙(1.2) 명시 | 남주연 |
