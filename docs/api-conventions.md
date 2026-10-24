@@ -21,13 +21,17 @@
 | 내 정보 | `/api/me` | JWT(RESIDENT·OPERATOR) | `GET /api/me` |
 | 주민 전용 | `/api/me/...` 하위 | JWT(RESIDENT) | `GET /api/me/events`, `POST /api/me/telegram` |
 | 운영자 전용 | `/api/operator/...` | JWT(OPERATOR) | `GET /api/operator/reports` |
-| 주민·운영자 공용 | `/api/events/{event_id}` 등 | JWT(역할별 권한 확인) | `GET /api/events/{event_id}` (contracts 3.3) |
+| 주민·운영자 공용 | `/api/events/{event_id}` | JWT(역할별 권한 확인) | `GET /api/events/{event_id}` (contracts 3.3) |
+| 이벤트에 대한 주민 행동 | `/api/events/{event_id}/response`, `/report` | JWT(RESIDENT). 운영자가 호출하면 `403 FORBIDDEN` | `POST /api/events/{event_id}/report` |
 | 워커 전용 | `contracts.md` 3장 그대로 | `X-Worker-Key` | `POST /api/events` |
 
 - `/api/me`는 로그인한 주민·운영자 모두 씁니다. 그 아래 하위 API(`/api/me/events`, `/api/me/telegram` 등)는 주민 전용이라 RESIDENT만 허용합니다. API마다 허용 역할은 OpenAPI 상세 명세에 적습니다.
 - 자원 이름은 복수 명사와 kebab-case를 씁니다. 예: `/api/operator/buildings`
 - 조회·생성·수정이 아닌 동작은 하위 경로로 둡니다. 예: `POST /api/operator/events/{event_id}/check`
-- `POST /api/events`(워커 생성)와 `GET /api/events/{event_id}`(주민·운영자 조회)는 경로가 겹치지만 메서드와 인증이 달라서 서로 호출할 수 없습니다(contracts 1.1).
+- 워커 API와 주민·운영자 API는 아래처럼 경로가 겹치는 곳이 있습니다. 그래서 인증 규칙은 경로 단위가 아니라 **메서드+경로 단위**로 겁니다(BE-3). 워커 키로는 주민·운영자 API를, JWT로는 워커 API를 호출할 수 없습니다(contracts 1.1).
+    - `POST /api/events`(워커 생성)와 `GET /api/events/{event_id}`(JWT 조회): 경로 앞부분이 같음
+    - `PATCH /api/events/{event_id}`(워커 종료·상향)와 `GET /api/events/{event_id}`(JWT 조회): 경로가 같음
+    - `POST /api/events/{event_id}/clip`(워커)과 `POST /api/events/{event_id}/response`·`/report`(JWT): 메서드까지 같고 마지막 경로만 다름
 
 ## 3. 인증
 
@@ -189,6 +193,14 @@ ErrorResponse:
 
 **우선순위**는 결정 문서 D-03(v2.9) 기준입니다. 워커 API는 contracts에 적힌 [Must]/[Should]를 따릅니다. 시간이 부족하면 **Must부터** 먼저 정의해 FE·AI가 목업에 쓰게 합니다.
 
+**openapi.yaml 작성 순서:** FE 연동(10/27 시작)에 먼저 필요한 순서로 올립니다. AI 쪽은 contracts로 충분합니다.
+
+1. `POST /api/auth/login`
+2. `GET /api/me`
+3. `GET /api/me/events` (U03)
+4. `GET /api/events/{event_id}` (U04)
+5. 나머지 Must
+
 - **Must:** U01·U03·U04·U05·U06·U07(텔레그램 연결), A01·A08, 판정 데이터 내보내기
 - **Should:** U02 현황, U07 주의 알림 설정, A06 감시영역 지정, A07 이벤트 조회, 카메라 끊김 알림
 - **Could:** A02 전체 현황, A03~A05 관리 UI (Must 단계는 시드 데이터로 대체)
@@ -227,8 +239,8 @@ ErrorResponse:
 | Must | 워커 | `POST /api/events/{event_id}/clip` | contracts 3.3 그대로 | BE-9 |
 | Must | 워커 | `GET /api/cameras/{camera_id}/config` | contracts 3.4 그대로. Must 단계는 시드로 응답 | BE-8 |
 | Must | U04·A07·A08 | `GET /api/events/{event_id}` | 이벤트 상세·만료되는 재생 URL, 열람 시각 기록. A08 신고 대상 클립 확인에도 씀 | BE-10 |
-| Must | U04 | `POST /api/events/{event_id}/response` | 의심·잘 모르겠어요 응답. 신고 전까지 변경 가능. `NORMAL`은 받지 않음 (변경) | BE-10 |
-| Must | U05 | `POST /api/events/{event_id}/report` | 오탐 신고. `fp_report`와 `NORMAL` 응답을 한 트랜잭션으로 저장. 본문 `reason`·`detail`·`training_consent` (변경) | BE-10 |
+| Must | U04 | `POST /api/events/{event_id}/response` | 의심·잘 모르겠어요 응답. 신고 전까지 변경 가능. `NORMAL`은 받지 않음. RESIDENT 전용, 운영자는 `403` (변경) | BE-10 |
+| Must | U05 | `POST /api/events/{event_id}/report` | 오탐 신고. `fp_report`와 `NORMAL` 응답을 한 트랜잭션으로 저장. 본문 `reason`·`detail`·`training_consent`. RESIDENT 전용, 운영자는 `403` (변경) | BE-10 |
 | Must | A08 | `GET /api/operator/reports` | 신고 목록 | BE-8 |
 | Must | A08 | `POST /api/operator/events/{event_id}/verdict` | 판정·근거 저장(이벤트당 1회, 저장 후 잠금). A08 신고 건은 필수, A07 일반 이벤트는 선택이며 같은 API를 씀(D-06) | BE-8 |
 | Must | (화면 없음) | `GET /api/operator/export` | 판정 완료 데이터 내보내기(D-12). 응답 형식은 9장 | BE-10 |
@@ -278,12 +290,12 @@ ErrorResponse:
 - [ ] 텔레그램 연결 코드 유효기간, 재발급 시 이전 코드 무효 여부(서호진)
 - [ ] 주민 계정 초기 비밀번호 방식(남주연)
 - [ ] 감시영역 생성 API를 둘지 시드로만 넣을지(남주연)
-- [ ] 신고 사유 enum 값(남주연): `schema.sql` CHECK에 `RESIDENT_ENTRY`(입주민·가족 출입), `VISITOR_DELIVERY`(방문객·배달·택배), `MAINTENANCE`(시설 점검·관리 작업), `OTHER`(기타)가 이미 있어 이 값으로 확정하는 것을 제안
+- [ ] 신고 사유 enum 값(남주연): `schema.sql` CHECK에 `RESIDENT_ENTRY`(입주민·가족 출입), `VISITOR_DELIVERY`(방문객·배달·택배), `MAINTENANCE`(시설 점검·관리 작업), `OTHER`(기타)가 이미 있어 이 값으로 확정하는 것을 제안. 화면 정의서 U05 사유 4개(입주민·가족 출입 / 방문객·배달·택배 / 시설 점검·관리 작업 / 기타)와 같은지 이창현 확인
 - [ ] 클립 상태를 응답에 어떻게 줄지(남주연): `clip_key`가 NULL이면 준비 중, `clip_deleted_at`이 있으면 보관 만료(schema.sql 8장). 화면 정의서 8.3은 클립 상태를 새 서버 enum으로 만들지 않는다고 했으므로 재생 URL(`clip_url`)과 만료 여부로 줄지 정함
 - [ ] A03 운영 상태는 화면에서 빼는 방향(남주연 확인): `building` 테이블에 상태 컬럼이 없음
-- [ ] 오탐 신고를 `/report`로 나눌지 공통 규약대로 `/response` 하나로 받을지(남주연)
+- [ ] 오탐 신고를 `/report`로 나눌지 공통 규약대로 `/response` 하나로 받을지(남주연): 강원모 리뷰에서 `/report` 분리에 찬성(D-06과 맞음)
 - [ ] 내보내기 응답 형식(남주연): JSON/CSV와 동의한 MP4를 ZIP 하나로 묶을지, 메타데이터 API와 클립 다운로드를 나눌지. 화면 정의서 8.1은 메타데이터와 클립을 묶음으로 내보내고 `clip_file`에 묶음 안 파일명을 적는 방식이라 ZIP 쪽에 가깝습니다
 - [x] U02·A02 현황 API 담당(작업 명세 미배정): 카메라 수신 상태를 함께 보여 주므로 서호진 담당(10/23 BE 합의)
-- [x] U03 목록 담당(작업 명세 미배정): 이벤트 수신(BE-4)의 영역–세대 매핑 조회를 그대로 쓸 수 있어 서호진 담당(10/23 BE 합의). A07(Should)은 BE-8에 두고 Must 완료 후 필요하면 담당을 다시 조정합니다. 작업 명세 반영 요청 예정
+- [x] U03 목록 담당(작업 명세 미배정): 이벤트 수신(BE-4)의 영역–세대 매핑 조회를 그대로 쓸 수 있어 서호진 담당(10/23 BE 합의). A07(Should)은 BE-8에 두고 Must 완료 후 필요하면 담당을 다시 조정합니다. 작업 명세는 강원모가 반영
 - [ ] `repeat_analysis` 필드 모양과 결과 저장 위치(서호진, BE-11): #45에서 "반복 분석 결과 저장 위치는 BE-11에서 정함"으로 남겨 둠. Should라 Must 명세가 끝난 뒤 정하며 그 전까지 상세 응답에는 `null`로 둠
 - [ ] 목록에 보여 줄 현재 응답·신고·검토 상태 계산 방식(서호진·남주연): `user_response`는 id가 가장 큰 행이 현재 응답. 남주연 쪽 조회 로직과 같은 방식으로 계산
