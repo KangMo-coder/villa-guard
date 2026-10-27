@@ -99,6 +99,105 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
 
+  /api/me/events:
+    get:
+      tags: [주민]
+      summary: U03 내 세대 이벤트 목록
+      description: |
+        로그인한 주민의 세대에 매핑된 세대 전용(PRIVATE) 영역 이벤트만 돌려줍니다. 공용(COMMON) 영역 이벤트는 넣지 않습니다(D-04).
+        허용 역할: RESIDENT. 운영자가 호출하면 `403 FORBIDDEN`입니다.
+        정렬은 `started_at` 최신순입니다. 구현은 서호진(작업 명세 미배정 항목, 10/23 BE 합의).
+
+        목록의 상태 값
+        - `viewed`: 로그인한 사용자 본인이 상세(U04)를 연 적이 있는지(D-08)
+        - `confirmed`: 이 이벤트에 응답이 있는지(미확인/확인 완료, D-08). 세대 단위로 판단합니다
+        - `response`: 이 이벤트의 현재 응답. 이벤트 기준 가장 최근 응답 행이며(`user_response`에서 `event_id`로 찾아 id가 가장 큰 행, tables.md) 신고 전까지 바뀔 수 있습니다(D-06)
+        - MVP는 세대당 대표 계정 1개라(D-09) 세대 기준과 본인 기준이 같습니다. 다인 세대에서 응답이 엇갈릴 때의 규칙은 확장 단계에서 정합니다(D-06)
+        - `report_status`·`verdict`: 오탐 신고와 운영자 판정. 주민용 문장은 FE가 바꿉니다(화면 정의서 6.3·8.3)
+      operationId: listMyEvents
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+        - name: from
+          in: query
+          description: 감지 시각(`started_at`) 시작. ISO 8601이며 `+`는 `%2B`로 인코딩합니다(api-conventions 5장)
+          schema:
+            type: string
+            format: date-time
+          example: '2026-11-01T00:00:00+09:00'
+        - name: to
+          in: query
+          description: 감지 시각(`started_at`) 끝(포함하지 않음)
+          schema:
+            type: string
+            format: date-time
+        - name: level
+          in: query
+          description: 등급. 여러 개는 쉼표로 이어 씁니다
+          style: form
+          explode: false
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/Level'
+          example: [SUSPECT]
+        - name: action
+          in: query
+          description: 감지 행동. 여러 개는 쉼표로 이어 씁니다
+          style: form
+          explode: false
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/Action'
+        - name: viewed
+          in: query
+          description: 열람 여부. 생략하면 전체
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: 내 세대 이벤트 목록
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyEventListResponse'
+              example:
+                items:
+                  - event_id: 8f1c2a7e-3b9d-4f4e-9a51-2c6d0e7b1a10
+                    started_at: '2026-11-02T22:14:05+09:00'
+                    zone_id: zone-201-door
+                    zone_name: 201호 현관
+                    level: SUSPECT
+                    action: INTRUSION_ATTEMPT
+                    viewed: true
+                    confirmed: true
+                    response: NORMAL
+                    report_status: REVIEWED
+                    verdict: FALSE_POSITIVE
+                  - event_id: 3a7d1c4b-9e2f-4a8b-b1c6-5d0e7f2a9b34
+                    started_at: '2026-11-02T18:05:12+09:00'
+                    zone_id: zone-201-door
+                    zone_name: 201호 현관
+                    level: SUSPECT
+                    action: INTRUSION_ATTEMPT
+                    viewed: false
+                    confirmed: false
+                    response: null
+                    report_status: null
+                    verdict: null
+                page: 0
+                size: 20
+                total_count: 2
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
 components:
   securitySchemes:
     bearerAuth:
@@ -258,6 +357,108 @@ components:
               type: string
               examples: ["샘플빌라"]
 
+    Level:
+      type: string
+      description: 등급(D-05). 표시명 CAUTION 주의, SUSPECT 침입 의심
+      enum: [CAUTION, SUSPECT]
+
+    Action:
+      type: string
+      description: 감지 행동(contracts 4장). Must 단계는 INTRUSION_ATTEMPT만 옵니다. FE는 모르는 값이 와도 '확인 중'으로 표시합니다
+      enum: [INTRUSION_ATTEMPT, DOOR_TAMPERING, REPEATED_KNOCKING, LOITERING, WALL_CLIMBING]
+
+    UserResponse:
+      type: string
+      description: 주민 응답(D-06). NORMAL 정상이에요(오탐 신고), SUSPICIOUS 실제 의심 상황이에요, UNSURE 잘 모르겠어요
+      enum: [NORMAL, SUSPICIOUS, UNSURE]
+
+    ReportStatus:
+      type: string
+      description: 오탐 신고 상태(D-07, `fp_report.status` 그대로). PENDING 검토 대기, REVIEWED 검토 완료. 신고가 없으면 이 값 대신 `null`을 주고 FE가 '오탐 신고 없음'으로 표시합니다
+      enum: [PENDING, REVIEWED]
+
+    Verdict:
+      type: string
+      description: 운영자 판정(D-06). 주민 화면에는 화면 정의서 6.3의 주민용 문장으로 바꿔 표시합니다
+      enum: [FALSE_POSITIVE, TRUE_POSITIVE, INCONCLUSIVE]
+
+    MyEventSummary:
+      type: object
+      description: U03 목록의 이벤트 한 줄
+      required: [event_id, started_at, zone_id, zone_name, level, action, viewed, confirmed, response, report_status, verdict]
+      properties:
+        event_id:
+          type: string
+          format: uuid
+          examples: ["8f1c2a7e-3b9d-4f4e-9a51-2c6d0e7b1a10"]
+        started_at:
+          type: string
+          format: date-time
+          description: 감지 시각
+          examples: ["2026-11-02T22:14:05+09:00"]
+        zone_id:
+          type: string
+          examples: ["zone-201-door"]
+        zone_name:
+          type: string
+          description: 위치 표시명
+          examples: ["201호 현관"]
+        level:
+          $ref: '#/components/schemas/Level'
+        action:
+          $ref: '#/components/schemas/Action'
+        viewed:
+          type: boolean
+          description: 로그인한 사용자 본인이 상세(U04)를 연 적이 있는지
+        confirmed:
+          type: boolean
+          description: 이 이벤트에 응답이 있는지(미확인 false / 확인 완료 true). 세대 단위
+        response:
+          description: 이 이벤트의 현재 응답(이벤트 기준 가장 최근 응답). 응답이 없으면 `null`
+          oneOf:
+            - $ref: '#/components/schemas/UserResponse'
+            - type: 'null'
+        report_status:
+          description: 오탐 신고 상태. 신고가 없으면 `null`
+          oneOf:
+            - $ref: '#/components/schemas/ReportStatus'
+            - type: 'null'
+        verdict:
+          description: 오탐 신고에 대한 운영자 판정. 신고가 없거나 판정 전이면 `null`. 신고 없는 이벤트를 운영자가 A07에서 판정해도 주민 목록에는 보이지 않습니다(D-06 판정 결과는 신고 상태에 반영)
+          oneOf:
+            - $ref: '#/components/schemas/Verdict'
+            - type: 'null'
+
+    MyEventListResponse:
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/MyEventSummary'
+
+  parameters:
+    Page:
+      name: page
+      in: query
+      description: 0부터 시작하는 페이지 번호
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+    Size:
+      name: size
+      in: query
+      description: 페이지 크기. 기본 20, 최대 100
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+
   responses:
     InvalidRequest:
       description: 입력값 오류 (`INVALID_REQUEST`)
@@ -288,7 +489,7 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
           example:
             code: FORBIDDEN
-            message: 이 이벤트를 볼 권한이 없어요.
+            message: 접근 권한이 없어요.
     NotFound:
       description: 없는 자원 (`NOT_FOUND`)
       content:
