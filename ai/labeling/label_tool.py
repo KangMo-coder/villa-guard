@@ -21,6 +21,8 @@ CSV 열: video, action, start_frame, end_frame, start_sec, end_sec, labeler, not
   1 ~ 9           라벨 선택              Enter           구간 저장 (같은 action의 겹치는 구간은 덮어씀)
   x               현재 프레임이 속한 구간 삭제   u        이번 실행에서 추가한 마지막 구간 되돌리기
   m               현재 프레임이 속한 구간에 메모(note) 입력 — 터미널 창에서 입력 후 Enter
+                  기존 메모 수정: key=value만 입력하면 그 항목만 바꾸거나 추가 (예: runup=run),
+                  key= 는 그 항목 삭제, +내용 은 뒤에 이어 붙이기, - 는 전체 삭제, 그 외 입력은 전체 교체
   n / p           다음 / 이전 영상        q / ESC         종료
 Caps Lock이 켜져 있어도 같은 키로 동작합니다. 한글 입력 상태에서는 키가 안 먹으니 영문으로 바꾸세요.
 구간을 추가·삭제할 때마다 CSV에 바로 저장됩니다. 같은 CSV로 다시 실행하면 이어서 작업할 수 있습니다.
@@ -154,6 +156,40 @@ def save_csv(path, segs, fps_of):
     os.replace(tmp, path)  # 저장 중 꺼져도 기존 파일이 깨지지 않게
 
 
+def edit_note(old, text):
+    """메모 입력 규칙. 메모는 'runup_start=1234;runup=walk'처럼 ;로 항목을 나눈다.
+    ''         → 그대로 유지
+    '-'        → 전체 삭제
+    '+내용'    → 기존 메모 뒤에 ;로 이어 붙임
+    'k=v;k2=v2'처럼 모든 항목이 key=value → 같은 key는 값만 바꾸고 없는 key는 추가, 'k='는 그 항목 삭제
+    그 밖의 입력 → 전체 교체
+    """
+    text = text.replace("\n", " ").strip()
+    if not text:
+        return old
+    if text == "-":
+        return ""
+    parts_old = [x.strip() for x in old.split(";") if x.strip()]
+    if text.startswith("+"):
+        add = text[1:].strip()
+        return ";".join(parts_old + ([add] if add else []))
+    parts_new = [x.strip() for x in text.split(";") if x.strip()]
+    if parts_new and all("=" in x for x in parts_new):
+        result = list(parts_old)
+        for item in parts_new:
+            key, val = (t.strip() for t in item.split("=", 1))
+            idx = next((j for j, x in enumerate(result) if x.split("=", 1)[0].strip() == key and "=" in x), None)
+            if idx is None:
+                if val:
+                    result.append(f"{key}={val}")
+            elif val:
+                result[idx] = f"{key}={val}"
+            else:
+                result.pop(idx)
+        return ";".join(result)
+    return text
+
+
 def color_of(label, labels):
     return COLORS[labels.index(label) % len(COLORS)] if label in labels else (128, 128, 128)
 
@@ -199,7 +235,7 @@ def render(frame, st, labels):
                  "i / o : mark IN / OUT     c : clear marks",
                  "1-9 : select action       Enter : save (replaces overlap)",
                  "x : delete segment here   u : undo last added (this run)",
-                 "m : note for segment here (type in terminal)",
+                 "m : add/edit note for segment here (type in terminal)",
                  "n / p : next / prev video q / ESC : quit"]
         lines += [f"  {k + 1}: {lb}" for k, lb in enumerate(labels)]
         y0 = 110
@@ -422,16 +458,17 @@ def main():
                 s = hit[-1]
                 st["playing"] = False
                 print(f"\n[{st['name']}] {s['action']} [{s['start']}-{s['end']}] 현재 메모: {s['note'] or '(없음)'}")
+                print("  Enter=유지 | key=value=그 항목만 수정·추가 (예: runup=run) | key= 항목 삭제 | +내용=이어 붙이기 | -=전체 삭제 | 그 외=전체 교체")
                 try:
-                    text = input("메모 입력 (Enter만 누르면 유지, '-' 입력 시 삭제): ").strip()
+                    text = input("메모: ")
                 except EOFError:
                     text = ""
-                if text == "-":
-                    s["note"] = ""
-                elif text:
-                    s["note"] = text.replace("\n", " ")
-                save()
-                say("note saved" if s["note"] else "note cleared")
+                before = s["note"]
+                s["note"] = edit_note(before, text)
+                if s["note"] != before:
+                    save()
+                    print(f"  → {s['note'] or '(없음)'}")
+                say(f"note: {s['note']}" if s["note"] else "note empty")
         elif k in (ord("n"), ord("p")):
             vi = st["vi"] + (1 if k == ord("n") else -1)
             if 0 <= vi < len(videos):
