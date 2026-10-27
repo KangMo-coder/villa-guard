@@ -1,0 +1,309 @@
+openapi: 3.1.0
+info:
+  title: villa-guard API
+  version: 0.1.0
+  description: |
+    다세대주택 침입 감지 알림 서비스의 주민·운영자 웹 API와 AI 워커 API 명세입니다.
+
+    - 공통 규칙(경로, 인증, 응답 형식, 페이지네이션, 오류)은 `docs/api-conventions.md`를 따릅니다.
+    - AI 워커 API는 `docs/contracts.md`로 확정된 계약을 그대로 옮깁니다.
+    - 담당자는 각자 맡은 경로를 이 파일에 추가합니다(api-conventions 7.1·8장).
+servers:
+  - url: http://localhost:8080
+    description: 로컬 개발
+
+tags:
+  - name: 인증
+    description: 로그인
+  - name: 공용
+    description: 주민·운영자가 함께 쓰는 API와 상태 확인
+  - name: 주민
+    description: RESIDENT 전용 API
+  - name: 운영자
+    description: OPERATOR 전용 API
+  - name: 워커
+    description: AI 워커 전용 API (`X-Worker-Key`, contracts.md)
+
+paths:
+  /api/auth/login:
+    post:
+      tags: [인증]
+      summary: U01·A01 로그인
+      description: |
+        주민·운영자가 같은 API를 씁니다. 화면 이동은 응답의 `user.role`로 나눕니다.
+        아이디나 비밀번호가 틀리면 어느 쪽이 틀렸는지 알리지 않고 `401 LOGIN_FAILED`를 돌려줍니다.
+        토큰은 응답 본문으로만 주며 쿠키는 쓰지 않습니다(D-09). 구현은 BE-3.
+      operationId: login
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: 로그인 성공
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          description: 아이디 또는 비밀번호 불일치 (`LOGIN_FAILED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: LOGIN_FAILED
+                message: 아이디 또는 비밀번호를 확인해 주세요.
+
+  /api/me:
+    get:
+      tags: [공용]
+      summary: U01·A01·U07 내 정보
+      description: |
+        로그인한 사용자의 계정·역할·세대를 돌려줍니다. 허용 역할: RESIDENT, OPERATOR.
+        운영자는 세대가 없으므로 `unit`이 `null`입니다. 구현은 BE-3.
+      operationId: getMe
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 내 정보
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Me'
+              examples:
+                resident:
+                  summary: 주민
+                  value:
+                    user_id: 3
+                    login_id: resident201
+                    role: RESIDENT
+                    unit:
+                      unit_id: 2
+                      name: 201호
+                      building_id: 1
+                      building_name: 샘플빌라
+                operator:
+                  summary: 운영자 (세대 없음)
+                  value:
+                    user_id: 1
+                    login_id: operator01
+                    role: OPERATOR
+                    unit: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        `Authorization: Bearer <access_token>`. 유효기간 7일, refresh token 없음.
+        토큰의 `token_version`이 서버 값과 다르면 `401 UNAUTHORIZED`입니다(D-09).
+    workerKey:
+      type: apiKey
+      in: header
+      name: X-Worker-Key
+      description: AI 워커 전용 키. 주민·운영자 API는 호출할 수 없습니다(contracts 1.1).
+
+  schemas:
+    ErrorResponse:
+      type: object
+      description: 모든 API의 오류 응답(api-conventions 6장, contracts 1.3). `errors`는 `400 INVALID_REQUEST`일 때만 붙습니다.
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          examples: ["NOT_FOUND"]
+        message:
+          type: string
+          examples: ["대상을 찾을 수 없어요."]
+        errors:
+          type: array
+          items:
+            $ref: '#/components/schemas/FieldError'
+
+    FieldError:
+      type: object
+      required: [field, reason]
+      properties:
+        field:
+          type: string
+          examples: ["note"]
+        reason:
+          type: string
+          examples: ["판정 근거를 입력해 주세요."]
+
+    PageMeta:
+      type: object
+      description: |
+        목록 응답 공통 필드(api-conventions 5장). 목록 API는 `allOf`로 이 스키마와 `items`를 합쳐 정의합니다.
+        예:
+        ```yaml
+        EventListResponse:
+          allOf:
+            - $ref: '#/components/schemas/PageMeta'
+            - type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/EventSummary'
+        ```
+      required: [page, size, total_count]
+      properties:
+        page:
+          type: integer
+          minimum: 0
+          examples: [0]
+        size:
+          type: integer
+          minimum: 1
+          maximum: 100
+          examples: [20]
+        total_count:
+          type: integer
+          minimum: 0
+          examples: [42]
+
+    Role:
+      type: string
+      enum: [RESIDENT, OPERATOR]
+
+    LoginRequest:
+      type: object
+      required: [login_id, password]
+      properties:
+        login_id:
+          type: string
+          maxLength: 50
+          examples: ["resident201"]
+        password:
+          type: string
+          format: password
+          examples: ["password"]
+
+    LoginResponse:
+      type: object
+      required: [access_token, token_type, expires_in, user]
+      properties:
+        access_token:
+          type: string
+          examples: ["eyJhbGciOiJIUzI1NiJ9.example.signature"]
+        token_type:
+          type: string
+          enum: [Bearer]
+        expires_in:
+          type: integer
+          description: 초 단위 유효기간(7일)
+          examples: [604800]
+        user:
+          $ref: '#/components/schemas/LoginUser'
+
+    LoginUser:
+      type: object
+      required: [user_id, role, unit_id]
+      properties:
+        user_id:
+          type: integer
+          format: int64
+          examples: [3]
+        role:
+          $ref: '#/components/schemas/Role'
+        unit_id:
+          type: [integer, 'null']
+          format: int64
+          description: 운영자는 `null`
+          examples: [2]
+
+    Me:
+      type: object
+      required: [user_id, login_id, role, unit]
+      properties:
+        user_id:
+          type: integer
+          format: int64
+          examples: [3]
+        login_id:
+          type: string
+          examples: ["resident201"]
+        role:
+          $ref: '#/components/schemas/Role'
+        unit:
+          type: [object, 'null']
+          description: 내 세대. 운영자는 `null`
+          required: [unit_id, name, building_id, building_name]
+          properties:
+            unit_id:
+              type: integer
+              format: int64
+              examples: [2]
+            name:
+              type: string
+              examples: ["201호"]
+            building_id:
+              type: integer
+              format: int64
+              examples: [1]
+            building_name:
+              type: string
+              examples: ["샘플빌라"]
+
+  responses:
+    InvalidRequest:
+      description: 입력값 오류 (`INVALID_REQUEST`)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: INVALID_REQUEST
+            message: 입력값을 확인해 주세요.
+            errors:
+              - field: login_id
+                reason: 아이디를 입력해 주세요.
+    Unauthorized:
+      description: 토큰 없음·만료·`token_version` 불일치 (`UNAUTHORIZED`)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: UNAUTHORIZED
+            message: 다시 로그인해 주세요.
+    Forbidden:
+      description: 역할이나 세대 권한 없음 (`FORBIDDEN`)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: FORBIDDEN
+            message: 이 이벤트를 볼 권한이 없어요.
+    NotFound:
+      description: 없는 자원 (`NOT_FOUND`)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: NOT_FOUND
+            message: 대상을 찾을 수 없어요.
+    Conflict:
+      description: 업무 규칙 위반 (api-conventions 6.3, 예 `REPORT_ALREADY_EXISTS`)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: REPORT_ALREADY_EXISTS
+            message: 이미 오탐 신고한 이벤트예요.
