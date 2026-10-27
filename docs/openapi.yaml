@@ -186,7 +186,7 @@ paths:
                     viewed: false
                     confirmed: false
                     response: null
-                    report_status: NONE
+                    report_status: null
                     verdict: null
                 page: 0
                 size: 20
@@ -374,8 +374,8 @@ components:
 
     ReportStatus:
       type: string
-      description: 오탐 신고 상태(D-07). NONE 신고 없음, PENDING 검토 대기, REVIEWED 검토 완료
-      enum: [NONE, PENDING, REVIEWED]
+      description: 오탐 신고 상태(D-07, `fp_report.status` 그대로). PENDING 검토 대기, REVIEWED 검토 완료. 신고가 없으면 이 값 대신 `null`을 주고 FE가 '오탐 신고 없음'으로 표시합니다
+      enum: [PENDING, REVIEWED]
 
     Verdict:
       type: string
@@ -419,7 +419,10 @@ components:
             - $ref: '#/components/schemas/UserResponse'
             - type: 'null'
         report_status:
-          $ref: '#/components/schemas/ReportStatus'
+          description: 오탐 신고 상태. 신고가 없으면 `null`
+          oneOf:
+            - $ref: '#/components/schemas/ReportStatus'
+            - type: 'null'
         verdict:
           description: 오탐 신고에 대한 운영자 판정. 신고가 없거나 판정 전이면 `null`. 신고 없는 이벤트를 운영자가 A07에서 판정해도 주민 목록에는 보이지 않습니다(D-06 판정 결과는 신고 상태에 반영)
           oneOf:
