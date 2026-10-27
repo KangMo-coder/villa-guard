@@ -78,6 +78,8 @@ zip·영상·라벨 CSV는 레포 밖 폴더에 두고 커밋하지 않습니다
 | 파일 | 내용 |
 |---|---|
 | `labels_place08.csv` | 05.zip PLACE08(153-1~6) 24클립 `step_over` 구간(유나영) + 152-6 cam01·cam02 spring·summer 4클립 `pulling` 구간(강원모). AI-11, #15 |
+| `labels_01_place01.csv` | 01.zip PLACE01(145-1~6) 24클립 `climb_wall` 구간, C안 재표시 (AI-12, #16). 도움닫기 없음. cam02 일부는 담 뒤에서 일어서는 모습이 가려져 끝을 보이는 범위까지만 잡음(`note`에 표시) |
+| `labels_02_place03.csv` | 02.zip PLACE03(147-1~6) 24클립 `climb_wall` 구간, C안 재표시 (AI-12, #16). 도움닫기는 `note`에 `runup_start`·`runup` |
 | `place08_cam_offsets.csv` | PLACE08 cam01·cam02 시간 차이 11쌍. 기준점은 넘은 뒤 발이 땅에 닿는 순간, `offset_frames` = cam02 − cam01 (29.97fps). cam 쌍을 같이 쓸 때 cam02 프레임에서 이 값을 빼면 cam01 시간이 됩니다 |
 
 ## 조작키
