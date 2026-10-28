@@ -21,6 +21,8 @@
   4) prepare_door_dataset.interpolate / make_windows로 보간·48프레임 구간·정규화
      - 구간의 80% 이상이 step_over·climb_wall → 월담(1), pulling·walking → 음성(0)
      - 라벨 없는 프레임이 20%를 넘거나 섞인 구간은 제외하고 개수를 meta.json에 기록
+     - --contain-positive(기본 off): 위에서 빠졌어도 라벨 도구 양성 구간이 통째로 들어가고 pulling·walking이 없으면
+       월담으로 추가 (짧은 월담용, #52). 추가한 개수는 meta.json contain_positive에 기록
   5) 장소 단위로 train/val/test 분할 → npz (문 앞 데이터와 같은 키) + meta.json + 스켈레톤 그림
 
 출력 (--out):
@@ -232,6 +234,34 @@ def count_excluded(coarse, win, stride, kept_starts):
                if (coarse[s:s + win] >= 0).any() and s not in kept)
 
 
+def contained_windows(kp_i, conf, coarse, fine, frames, segs, win, stride, kept_starts):
+    """--contain-positive: 짧은 월담 구간을 살리는 추가 판정 (#52 1안).
+
+    purity를 못 넘은 구간이라도 아래 두 조건을 모두 만족하면 월담 구간으로 넣는다.
+      1) 라벨 도구 양성 구간(step_over·climb_wall) 하나가 구간 안에 통째로 들어감
+      2) 구간 안에 pulling·walking 라벨이 없음
+    정규화는 make_windows를 그 구간 하나에만 다시 불러서 문 앞 데이터와 똑같이 처리한다
+    (purity=0이면 남은 라벨이 양성뿐이라 다수결이 월담이 됨). make_windows 자체는 바꾸지 않는다.
+    """
+    pos = [(s, e) for s, e, act, src in segs if src == "label" and act in POSITIVE]
+    if not pos:
+        return []
+    kept = set(kept_starts)
+    out = []
+    for w0 in range(0, len(coarse) - win + 1, stride):
+        if w0 in kept:
+            continue
+        lo, hi = frames[w0], frames[w0 + win - 1]
+        if not any(lo <= s and e <= hi for s, e in pos):
+            continue
+        if any(f in NEGATIVE for f in fine[w0:w0 + win]):
+            continue
+        res = make_windows(kp_i[w0:w0 + win], conf[w0:w0 + win], coarse[w0:w0 + win], fine[w0:w0 + win],
+                           win, win, 0.0)
+        out += [(w0 + s, x, c, f) for s, x, c, f in res if c == 1]
+    return out
+
+
 def assign_splits(places, split_map, seed):
     if split_map:
         m = dict(kv.split("=") for kv in split_map.split(","))
@@ -297,6 +327,8 @@ def main():
     ap.add_argument("--win", type=int, default=48)
     ap.add_argument("--stride", type=int, default=8, help="구간 간격 (월담 데이터가 적어서 문 앞(16)보다 촘촘히)")
     ap.add_argument("--purity", type=float, default=0.8, help="구간 내 같은 라벨 비율 최소값 (명세 80%%)")
+    ap.add_argument("--contain-positive", action="store_true",
+                    help="purity를 못 넘어도 라벨 도구 양성 구간이 통째로 들어가고 pulling·walking이 없는 구간을 월담으로 추가 (기본 off, #52)")
     ap.add_argument("--max-gap", type=int, default=8, help="보간할 최대 결측 길이 (문 앞 데이터와 같게)")
     ap.add_argument("--split-map", default="", help='장소별 분할 지정, 예: "PLACE08=train,PLACE03=val,PLACE01=test"')
     ap.add_argument("--viz", type=int, default=20, help="스켈레톤 그림을 그릴 무작위 구간 수")
@@ -325,7 +357,7 @@ def main():
 
     os.makedirs(os.path.join(args.out, "cache"), exist_ok=True)
     extractor = None
-    clips, excluded, no_person = [], Counter(), Counter()
+    clips, excluded, no_person, added = [], Counter(), Counter(), Counter()
     for k, name in enumerate(targets, 1):
         import cv2
         cap = cv2.VideoCapture(videos[name])
@@ -364,6 +396,10 @@ def main():
         coarse, fine = frame_labels(frames, ss)
         kp_i, conf = interpolate(kp, args.max_gap)
         wins = make_windows(kp_i, conf, coarse, fine, args.win, args.stride, args.purity)
+        if args.contain_positive:
+            extra = contained_windows(kp_i, conf, coarse, fine, frames, ss, args.win, args.stride, [w[0] for w in wins])
+            added[name] = len(extra)
+            wins = sorted(wins + extra, key=lambda w: w[0])
         excluded[name] = count_excluded(coarse, args.win, args.stride, [w[0] for w in wins])
         place, scene, dn = clip_info(name)
         # start: 원본 프레임 번호 (문 앞 데이터와 같은 의미)
@@ -413,9 +449,14 @@ def main():
             "classes": CLASS_NAMES, "fine_classes": FINE_CLASSES, "split": assign, "summary": summary,
             "excluded_windows": {"total": sum(excluded.values()), "by_clip": dict(excluded),
                                  "rule": "라벨 없는 프레임 20% 초과 또는 라벨이 섞인 구간"},
+            "contain_positive": {"enabled": args.contain_positive, "added_total": sum(added.values()),
+                                 "by_clip": dict(added),
+                                 "rule": "purity 통과 또는 (라벨 도구 양성 구간이 구간 안에 통째로 포함 + pulling·walking 없음)"},
             "frames_without_person": dict(no_person), "viz": len(picks)}
     with open(os.path.join(args.out, "meta.json"), "w", encoding="utf-8") as fp:
         json.dump(meta, fp, ensure_ascii=False, indent=2)
+    if args.contain_positive:
+        print(f"--contain-positive로 추가한 월담 구간 {sum(added.values())}개 (meta.json contain_positive)")
     print(f"제외한 구간 {sum(excluded.values())}개 (meta.json에 영상별 기록), 스켈레톤 그림 {len(picks)}장 → {viz_dir}")
     print("저장 완료:", os.path.abspath(args.out))
 
