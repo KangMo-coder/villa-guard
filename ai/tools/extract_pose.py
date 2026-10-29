@@ -17,12 +17,15 @@
 처리:
   1) 라벨 구간 앞뒤 --margin 초만 읽음 (4K 전체를 돌리지 않음). 30fps → 15fps (--fps-step 2)
   2) 사람 검출(원본 프레임) → 사람 박스를 원본 해상도에서 잘라 포즈 추정 → COCO17 관절을 원본 좌표로 복원
+     - 같은 사람 추적: 이전 박스와 IoU 최대(>0.3), 없으면 이전 위치에서 가장 가까운 박스(--track-gate 안).
+       놓쳐도 --track-memory 프레임까지 마지막 박스를 기억 (다른 사람·물체로 바뀌는 것 방지)
   3) COCO17 → 15점 (prepare_door_dataset.JOINTS 순서, Neck·MidHip은 양쪽 평균) + 도어락 16번째 점은 결측
   4) prepare_door_dataset.interpolate / make_windows로 보간·48프레임 구간·정규화
      - 구간의 80% 이상이 step_over·climb_wall → 월담(1), pulling·walking → 음성(0)
      - 라벨 없는 프레임이 20%를 넘거나 섞인 구간은 제외하고 개수를 meta.json에 기록
      - --contain-positive(기본 off): 위에서 빠졌어도 라벨 도구 양성 구간이 통째로 들어가고 pulling·walking이 없으면
        월담으로 추가 (짧은 월담용, #52). 추가한 개수는 meta.json contain_positive에 기록
+     - --xml-pulling(기본 off): segments CSV의 xml pulling도 음성으로 추가 (unlabeled-videos 권장)
   5) 장소 단위로 train/val/test 분할 → npz (문 앞 데이터와 같은 키) + meta.json + 스켈레톤 그림
 
 출력 (--out):
@@ -54,6 +57,7 @@ FINE_CLASSES = list(POSITIVE + NEGATIVE)
 CLASS_NAMES = ["음성", "월담"]
 CLASS_EN = ["neg", "climb"]  # 그림 제목용 (기본 글꼴에 한글이 없음)
 VIDEO_EXT = (".mp4", ".avi", ".mov", ".mkv")
+TRACKER_VERSION = "v2-near"  # _pick을 바꾸면 올려서 예전 캐시를 무효화
 
 # COCO17: 0 nose 1 leye 2 reye 3 lear 4 rear 5 lsho 6 rsho 7 lelb 8 relb 9 lwri 10 rwri
 #         11 lhip 12 rhip 13 lknee 14 rknee 15 lank 16 rank
@@ -79,8 +83,9 @@ def find_videos(roots):
     return out
 
 
-def read_segments(label_csvs, segment_csvs, xml_walking):
-    """영상 → [(start, end, action, 출처)]. 라벨 도구 CSV가 우선이고, xml walking은 옵션에 따라 추가."""
+def read_segments(label_csvs, segment_csvs, xml_walking, xml_pulling="none"):
+    """영상 → [(start, end, action, 출처)]. 라벨 도구 CSV가 우선이고, xml walking·pulling은 옵션에 따라 추가.
+    반환: segs, xml에서 추가한 구간 수 {action: n}"""
     segs = defaultdict(list)
     for path in label_csvs:
         with open(path, newline="", encoding="utf-8-sig") as f:
@@ -91,17 +96,19 @@ def read_segments(label_csvs, segment_csvs, xml_walking):
                 if act in FINE_CLASSES:
                     segs[r["video"].strip()].append((int(r["start_frame"]), int(r["end_frame"]), act, "label"))
     own = {v for v, ss in segs.items() if ss}
-    n_xml = 0
+    n_xml = Counter()
+    mode = {"walking": xml_walking, "pulling": xml_pulling}
     for path in segment_csvs:  # count_labels.py xml 출력: xml, video, action, start_frame, end_frame, time, location
         with open(path, newline="", encoding="utf-8-sig") as f:
             for r in csv.DictReader(f):
-                if (r.get("action") or "").strip() != "walking" or xml_walking == "none":
+                act = (r.get("action") or "").strip()
+                if act not in mode or mode[act] == "none":
                     continue
                 v = os.path.basename((r.get("video") or "").strip())
-                if xml_walking == "unlabeled-videos" and v in own:
-                    continue  # 우리가 다시 표시한 영상은 xml walking을 쓰지 않음 (넘은 뒤 걷는 부분이 음성이 되지 않게)
-                segs[v].append((int(r["start_frame"]), int(r["end_frame"]), "walking", "xml"))
-                n_xml += 1
+                if mode[act] == "unlabeled-videos" and v in own:
+                    continue  # 우리가 다시 표시한 영상은 xml 구간을 쓰지 않음 (넘는 장면이 음성이 되지 않게)
+                segs[v].append((int(r["start_frame"]), int(r["end_frame"]), act, "xml"))
+                n_xml[act] += 1
     return segs, n_xml
 
 
@@ -119,12 +126,20 @@ def clip_info(name):
 class PoseExtractor:
     """사람 검출 → 원본 해상도에서 잘라 포즈 추정. ultralytics YOLO 사용."""
 
-    def __init__(self, det_model, pose_model, device, det_imgsz, pose_imgsz, det_conf, pad):
+    def __init__(self, det_model, pose_model, device, det_imgsz, pose_imgsz, det_conf, pad,
+                 track_memory=8, track_gate=1.0):
         from ultralytics import YOLO
         self.det, self.pose = YOLO(det_model), YOLO(pose_model)
         self.device, self.det_imgsz, self.pose_imgsz = device, det_imgsz, pose_imgsz
         self.det_conf, self.pad = det_conf, pad
-        self.prev = None  # 이전 프레임에서 고른 사람 박스 (같은 사람을 따라가기 위해)
+        self.track_memory, self.track_gate = track_memory, track_gate
+        self.reset()
+
+    def reset(self):
+        """영상이 바뀔 때 추적 상태 초기화"""
+        self.prev = None  # 마지막으로 고른 사람 박스 (같은 사람을 따라가기 위해)
+        self.miss = 0     # prev 이후 연속으로 놓친 프레임 수
+        self.stats = Counter()  # first / iou / near / held / lost / reacquire
 
     @staticmethod
     def _iou(a, b):
@@ -134,14 +149,44 @@ class PoseExtractor:
         return inter / ua if ua > 0 else 0.0
 
     def _pick(self, boxes):
-        if not len(boxes):
-            return None
-        if self.prev is not None:
-            ious = [self._iou(b, self.prev) for b in boxes]
-            if max(ious) > 0.3:
-                return boxes[int(np.argmax(ious))]
-        areas = [(b[2] - b[0]) * (b[3] - b[1]) for b in boxes]
-        return boxes[int(np.argmax(areas))]  # 처음이거나 놓쳤으면 가장 큰 사람
+        """같은 사람을 따라가도록 박스 하나를 고른다. 못 고르면 None.
+
+        - 처음(또는 track_memory 프레임 넘게 놓친 뒤): 가장 큰 박스
+        - 그 밖: 마지막 박스(prev)와 IoU가 0.3을 넘는 박스 중 IoU 최대,
+          없으면 중심이 prev 중심에서 가장 가까운 박스. 단, 거리가 gate 안일 때만
+          (gate = track_gate × prev 대각선 × (1 + 놓친 프레임 수) → 놓친 동안 움직였을 만큼 넓힘)
+        - gate 밖이거나 박스가 없으면 '놓침'. prev는 track_memory 프레임까지 기억했다가
+          그 뒤에는 지우고 다음 검출에서 가장 큰 박스로 다시 잡는다.
+        """
+        boxes = np.asarray(boxes, dtype=np.float64).reshape(-1, 4)
+        if self.prev is not None and self.miss > self.track_memory:
+            self.prev, self.miss = None, 0
+            self.stats["lost"] += 1
+        if self.prev is None:
+            if not len(boxes):
+                return None
+            areas = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
+            self.stats["first" if not self.stats else "reacquire"] += 1
+            return self._take(boxes[int(np.argmax(areas))])
+        if len(boxes):
+            ious = np.array([self._iou(b, self.prev) for b in boxes])
+            if ious.max() > 0.3:
+                self.stats["iou"] += 1
+                return self._take(boxes[int(np.argmax(ious))])
+            pc = (self.prev[:2] + self.prev[2:]) / 2
+            dist = np.linalg.norm((boxes[:, :2] + boxes[:, 2:]) / 2 - pc, axis=1)
+            diag = np.linalg.norm(self.prev[2:] - self.prev[:2])
+            j = int(np.argmin(dist))
+            if dist[j] <= self.track_gate * diag * (1 + self.miss):
+                self.stats["near"] += 1
+                return self._take(boxes[j])
+        self.miss += 1  # 놓침: prev는 그대로 기억
+        self.stats["held"] += 1
+        return None
+
+    def _take(self, box):
+        self.prev, self.miss = np.asarray(box, dtype=np.float64), 0
+        return self.prev
 
     def __call__(self, frame):
         """frame(BGR, 원본 해상도) → (17, 3) COCO 관절 [x, y, conf] 원본 좌표, 사람이 없으면 None"""
@@ -150,9 +195,7 @@ class PoseExtractor:
         boxes = r.boxes.xyxy.cpu().numpy() if r.boxes is not None else np.zeros((0, 4))
         box = self._pick(boxes)
         if box is None:
-            self.prev = None
             return None
-        self.prev = box
         bw, bh = box[2] - box[0], box[3] - box[1]
         x1, y1 = int(max(0, box[0] - bw * self.pad)), int(max(0, box[1] - bh * self.pad))
         x2, y2 = int(min(w, box[2] + bw * self.pad)), int(min(h, box[3] + bh * self.pad))
@@ -164,7 +207,9 @@ class PoseExtractor:
             return None
         kd = p.keypoints.data.cpu().numpy()  # (n, 17, 3)
         pb = p.boxes.xyxy.cpu().numpy()
-        k = kd[int(np.argmax((pb[:, 2] - pb[:, 0]) * (pb[:, 3] - pb[:, 1])))].copy()  # 잘라낸 영역에서 가장 큰 사람
+        # 잘라낸 영역에 사람이 여럿이면, 검출 박스(잘라낸 영역 좌표)와 가장 많이 겹치는 사람
+        db = np.array([box[0] - x1, box[1] - y1, box[2] - x1, box[3] - y1])
+        k = kd[int(np.argmax([self._iou(b, db) for b in pb]))].copy()
         k[:, 0] += x1
         k[:, 1] += y1
         return k
@@ -193,7 +238,7 @@ def extract_clip(path, f0, f1, step, extractor, thr, max_frames=None):
     f0, f1 = max(0, f0), min(n - 1, f1) if n > 0 else f1
     cap.set(cv2.CAP_PROP_POS_FRAMES, f0)
     frames, kps, raws = [], [], []
-    extractor.prev = None
+    extractor.reset()
     f = f0
     while f <= f1:
         ok, img = cap.read()
@@ -313,6 +358,8 @@ def main():
     ap.add_argument("--segments", nargs="*", default=[], help="count_labels.py xml 출력 CSV (xml walking 음성용)")
     ap.add_argument("--xml-walking", choices=["unlabeled-videos", "all", "none"], default="unlabeled-videos",
                     help="xml walking 구간을 음성으로 쓸 범위 (기본: 우리가 다시 표시하지 않은 영상만)")
+    ap.add_argument("--xml-pulling", choices=["none", "unlabeled-videos", "all"], default="none",
+                    help="xml pulling 구간을 음성(어려운 정상)으로 쓸 범위 (기본 off, 쓰면 unlabeled-videos 권장)")
     ap.add_argument("--out", default="ai/data/climb")
     ap.add_argument("--device", default="cpu", help="cpu / cuda / 0")
     ap.add_argument("--det-model", default="yolo11m.pt")
@@ -322,6 +369,10 @@ def main():
     ap.add_argument("--det-conf", type=float, default=0.3)
     ap.add_argument("--kp-thr", type=float, default=0.3, help="이보다 낮은 관절 신뢰도는 결측")
     ap.add_argument("--pad", type=float, default=0.15, help="사람 박스를 잘라낼 때 여백 비율")
+    ap.add_argument("--track-memory", type=int, default=8,
+                    help="사람을 놓쳐도 마지막 박스를 기억할 프레임 수 (추정한 프레임 기준, 15fps에서 8 ≈ 0.5초)")
+    ap.add_argument("--track-gate", type=float, default=1.0,
+                    help="이전 박스 중심에서 이 배수 × 박스 대각선 안의 가장 가까운 박스만 같은 사람으로 봄")
     ap.add_argument("--margin", type=float, default=3.0, help="라벨 구간 앞뒤로 읽을 초")
     ap.add_argument("--fps-step", type=int, default=2, help="2 → 30fps를 15fps로 (문 앞 데이터와 같게)")
     ap.add_argument("--win", type=int, default=48)
@@ -341,7 +392,7 @@ def main():
     videos = find_videos(args.videos)
     if not videos:
         sys.exit(f"영상이 없습니다: {args.videos}")
-    segs, n_xml = read_segments(args.labels, args.segments, args.xml_walking)
+    segs, n_xml = read_segments(args.labels, args.segments, args.xml_walking, args.xml_pulling)
     if args.raw_only:
         targets = sorted(videos)
     else:
@@ -353,11 +404,15 @@ def main():
         targets = targets[:args.limit_clips]
     if not targets:
         sys.exit("처리할 영상이 없습니다. --labels와 --videos의 파일명이 맞는지 확인하세요.")
-    print(f"영상 {len(targets)}개, 라벨 구간 {sum(len(segs[v]) for v in targets)}개 (xml walking {n_xml}개 포함), 장치 {args.device}")
+    print(f"영상 {len(targets)}개, 라벨 구간 {sum(len(segs[v]) for v in targets)}개 (xml walking {n_xml['walking']}개·pulling {n_xml['pulling']}개 포함), 장치 {args.device}")
 
     os.makedirs(os.path.join(args.out, "cache"), exist_ok=True)
+    # 추적 방식이나 모델이 바뀌면 예전 캐시를 쓰지 않도록 캐시에 같이 기록 (값이 다르면 다시 추정)
+    tracker_tag = (f"{TRACKER_VERSION}|{args.det_model}|{args.pose_model}|{args.det_imgsz}|{args.pose_imgsz}|"
+                   f"{args.det_conf}|{args.pad}|{args.track_memory}|{args.track_gate}")
     extractor = None
     clips, excluded, no_person, added = [], Counter(), Counter(), Counter()
+    tracking = {}
     for k, name in enumerate(targets, 1):
         import cv2
         cap = cv2.VideoCapture(videos[name])
@@ -371,7 +426,7 @@ def main():
         hit = False
         if os.path.exists(cache):
             c = np.load(cache)
-            hit = (int(c["f0"]) <= max(0, f0) and int(c["step"]) == args.fps_step
+            hit = (str(c["tracker"]) if "tracker" in c.files else "") == tracker_tag and (int(c["f0"]) <= max(0, f0) and int(c["step"]) == args.fps_step
                    and int(c["f1"]) >= min(n - 1, f1) - (args.fps_step - 1))  # step 간격 때문에 끝이 최대 step-1 모자랄 수 있음
         if hit:
             frames, kp = c["frames"], c["kp"]
@@ -381,15 +436,17 @@ def main():
         else:
             if extractor is None:
                 extractor = PoseExtractor(args.det_model, args.pose_model, args.device, args.det_imgsz,
-                                          args.pose_imgsz, args.det_conf, args.pad)
+                                          args.pose_imgsz, args.det_conf, args.pad, args.track_memory, args.track_gate)
             frames, kp, raw = extract_clip(videos[name], f0, f1, args.fps_step, extractor, args.kp_thr,
                                            args.max_frames or None)
             # 실제로 읽은 마지막 프레임까지만 캐시 범위로 기록 (--max-frames나 읽기 실패로 일찍 멈춘 경우 재사용 안 되게)
             last = int(frames[-1]) if len(frames) else max(0, f0) - 1
             np.savez_compressed(cache, frames=frames, kp=kp, raw_coco17=raw, f0=max(0, f0), f1=last,
-                                step=args.fps_step, fps=fps)
-            miss = int(np.isnan(kp[:, 0, 0]).sum() if len(kp) else 0)
-            print(f"[{k}/{len(targets)}] {name}  {len(frames)}프레임 추정, 사람 못 찾은 프레임 {miss}")
+                                step=args.fps_step, fps=fps, tracker=tracker_tag)
+            miss = int(np.isnan(kp[:, :15, 0]).all(axis=1).sum()) if len(kp) else 0  # 15개 관절이 모두 결측
+            tracking[name] = dict(extractor.stats)
+            print(f"[{k}/{len(targets)}] {name}  {len(frames)}프레임 추정, 사람 못 찾은 프레임 {miss} "
+                  f"({miss / max(len(frames), 1):.0%}), 추적 {dict(extractor.stats)}")
         no_person[name] = int(np.isnan(kp[:, :15, 0]).all(axis=1).sum()) if len(kp) else 0
         if args.raw_only:
             continue
@@ -452,7 +509,11 @@ def main():
             "contain_positive": {"enabled": args.contain_positive, "added_total": sum(added.values()),
                                  "by_clip": dict(added),
                                  "rule": "purity 통과 또는 (라벨 도구 양성 구간이 구간 안에 통째로 포함 + pulling·walking 없음)"},
-            "frames_without_person": dict(no_person), "viz": len(picks)}
+            "frames_without_person": dict(no_person),
+            "xml_segments": dict(n_xml),
+            "tracking": {"version": TRACKER_VERSION, "by_clip": tracking,
+                         "note": "이번 실행에서 새로 추정한 클립만 (캐시 사용 클립은 없음). held=놓친 프레임, lost=기억 초과로 초기화"},
+            "viz": len(picks)}
     with open(os.path.join(args.out, "meta.json"), "w", encoding="utf-8") as fp:
         json.dump(meta, fp, ensure_ascii=False, indent=2)
     if args.contain_positive:
