@@ -382,6 +382,9 @@ paths:
         클립(contracts 3.3, D-11)
         - `clip_status`: `PREPARING` 업로드 전(클립 준비 중) / `READY` 재생 가능 / `EXPIRED` 30일 보관 후 삭제
         - `READY`일 때만 `clip_url`·`clip_url_expires_at`이 있습니다. 저장 경로는 노출하지 않습니다
+        - `clip_url`은 백엔드가 서명한 만료 주소라 `<video src>`에 그대로 넣으면 됩니다(JWT 필요 없음)
+          - 로컬 개발: `http://localhost:8080/api/clips/{event_id}?expires=...&signature=...` (`GET /api/clips/{event_id}`가 서명을 확인하고 Range 요청 지원)
+          - 배포: 객체 스토리지 서명 URL
         - 재생 URL이 만료되면 이 API를 다시 호출해 새 URL을 받습니다
 
         `repeat_analysis`는 반복 이벤트 분석(D-15, BE-11 서호진, Should)에서 정하며 그 전까지 `null`입니다.
@@ -1580,7 +1583,10 @@ components:
         clip_url:
           type: [string, 'null']
           format: uri
-          description: 만료되는 재생 URL. `READY`일 때만 값이 있습니다
+          description: |
+            만료되는 재생 URL. `READY`일 때만 값이 있습니다. `<video src>`에 그대로 넣으면 됩니다.
+            로컬 개발은 `http://localhost:8080/api/clips/{event_id}?expires=...&signature=...`, 배포는 객체 스토리지 서명 URL입니다
+          examples: ["http://localhost:8080/api/clips/8f1c2a7e-3b9d-4f4e-9a51-2c6d0e7b1a10?expires=1793582400&signature=3q2-7wEXAMPLE"]
         clip_url_expires_at:
           type: [string, 'null']
           format: date-time
