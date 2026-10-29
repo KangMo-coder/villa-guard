@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>villa-guard 선배포 확인</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 24px 16px; background: #fafafa; color: #222; }
+  h1 { font-size: 20px; }
+  .ok { color: #1a7f37; } .bad { color: #c62828; }
+  pre { background: #fff; border: 1px solid #ddd; padding: 12px; border-radius: 8px; white-space: pre-wrap; word-break: break-all; }
+  button { padding: 8px 16px; font-size: 15px; }
+</style>
+</head>
+<body>
+<h1>villa-guard 선배포 확인</h1>
+<p id="state">확인 중...</p>
+<pre id="body"></pre>
+<button onclick="check()">다시 확인</button>
+<script>
+async function check() {
+  const state = document.getElementById('state');
+  const body = document.getElementById('body');
+  state.textContent = '확인 중...'; state.className = '';
+  try {
+    const res = await fetch('/api/health', { cache: 'no-store' });
+    const json = await res.json();
+    body.textContent = JSON.stringify(json, null, 2);
+    const ok = res.ok && json.db === 'UP';
+    state.textContent = ok ? '서버와 DB 모두 정상이에요.' : '서버는 응답했지만 DB 연결에 문제가 있어요.';
+    state.className = ok ? 'ok' : 'bad';
+  } catch (e) {
+    body.textContent = String(e);
+    state.textContent = '서버에 연결하지 못했어요.'; state.className = 'bad';
+  }
+}
+check();
+</script>
+</body>
+</html>

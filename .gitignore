@@ -44,3 +44,8 @@ coverage/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# 배포 비밀 정보와 빌드 결과물
+infra/deploy/.env
+infra/deploy/app.jar
+*.pem
