@@ -32,7 +32,7 @@ paths:
       description: |
         주민·운영자가 같은 API를 씁니다. 화면 이동은 응답의 `user.role`로 나눕니다.
         아이디나 비밀번호가 틀리면 어느 쪽이 틀렸는지 알리지 않고 `401 LOGIN_FAILED`를 돌려줍니다.
-        토큰은 응답 본문으로만 주며 쿠키는 쓰지 않습니다(D-09). 구현은 BE-3.
+        토큰은 응답 본문으로만 주며 쿠키는 쓰지 않습니다(D-09).
       operationId: login
       security: []
       requestBody:
@@ -66,7 +66,7 @@ paths:
       summary: U01·A01·U07 내 정보
       description: |
         로그인한 사용자의 계정·역할·세대를 돌려줍니다. 허용 역할: RESIDENT, OPERATOR.
-        운영자는 세대가 없으므로 `unit`이 `null`입니다. 구현은 BE-3.
+        운영자는 세대가 없으므로 `unit`이 `null`입니다.
       operationId: getMe
       security:
         - bearerAuth: []
@@ -106,7 +106,7 @@ paths:
       description: |
         로그인한 주민의 세대에 매핑된 세대 전용(PRIVATE) 영역 이벤트만 돌려줍니다. 공용(COMMON) 영역 이벤트는 넣지 않습니다(D-04).
         허용 역할: RESIDENT. 운영자가 호출하면 `403 FORBIDDEN`입니다.
-        정렬은 `started_at` 최신순입니다. 구현은 서호진(작업 명세 미배정 항목, 10/23 BE 합의).
+        정렬은 `started_at` 최신순입니다.
 
         목록의 상태 값
         - `viewed`: 로그인한 사용자 본인이 상세(U04)를 연 적이 있는지(D-08)
@@ -197,6 +197,226 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+
+  /api/me/telegram:
+    post:
+      tags: [주민]
+      summary: U07 텔레그램 연결 시작
+      description: |
+        일회용 연결 코드를 발급하고 코드를 담은 봇 딥링크를 돌려줍니다(아키텍처 흐름 C). 주민은 코드 입력 없이 딥링크로 봇을 열고 Start만 누릅니다.
+        - 코드 유효기간은 10분입니다. 한 번만 쓸 수 있습니다
+        - 다시 발급하면 그 사용자의 이전 미사용 코드는 무효가 됩니다
+        - 이미 연결된 상태면 `409 TELEGRAM_ALREADY_LINKED`입니다. 다른 텔레그램 계정으로 바꾸려면 먼저 해제합니다
+        허용 역할: RESIDENT. 운영자가 호출하면 `403 FORBIDDEN`입니다(운영자 수신처는 설정값, D-10).
+      operationId: startTelegramLink
+      security:
+        - bearerAuth: []
+      responses:
+        '201':
+          description: 연결 코드 발급. 상태는 `PENDING`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TelegramLinkStart'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: 이미 연결됨 (`TELEGRAM_ALREADY_LINKED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: TELEGRAM_ALREADY_LINKED
+                message: 이미 텔레그램이 연결되어 있어요. 해제 후 다시 연결해 주세요.
+    get:
+      tags: [주민]
+      summary: U07 텔레그램 연결 상태
+      description: |
+        U07이 연결 대기 중에 주기적으로 조회해 연결됨으로 바꿉니다. 연결됨은 이 응답으로만 표시합니다(화면 정의서 5.4).
+        상태 판단은 api-conventions 8.3을 따릅니다. 허용 역할: RESIDENT.
+      operationId: getTelegramLink
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 연결 상태
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TelegramLinkStatus'
+              examples:
+                linked:
+                  summary: 연결됨
+                  value: { status: LINKED, linked_at: '2026-11-02T21:00:00+09:00', expires_at: null }
+                pending:
+                  summary: 연결 대기
+                  value: { status: PENDING, linked_at: null, expires_at: '2026-11-02T21:10:00+09:00' }
+                expired:
+                  summary: 코드 만료
+                  value: { status: EXPIRED, linked_at: null, expires_at: null }
+                not_linked:
+                  summary: 미연결
+                  value: { status: NOT_LINKED, linked_at: null, expires_at: null }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    delete:
+      tags: [주민]
+      summary: U07 텔레그램 연결 해제·취소
+      description: |
+        연결됨이면 `chat_id` 연결을 지워 이후 텔레그램 알림을 보내지 않습니다. 웹 이벤트 내역은 그대로입니다.
+        아직 쓰지 않은 연결 코드도 함께 무효로 합니다. 그래서 연결 대기 중에 호출하면 연결 취소가 되고 이후 그 링크로 Start를 눌러도 연결되지 않습니다.
+        이미 미연결이어도 `204`를 돌려줍니다(재시도 안전). 로그아웃과는 별개입니다.
+        FE 버튼 이름: 연결 대기(`PENDING`)에서는 '연결 취소', 연결됨(`LINKED`)에서는 '연결 해제'. 둘 다 이 API를 호출합니다.
+        허용 역할: RESIDENT.
+      operationId: deleteTelegramLink
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: 해제 또는 취소됨. 이후 상태는 `NOT_LINKED`
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/events:
+    post:
+      tags: [워커]
+      summary: 워커 이벤트 생성 (contracts 3.1)
+      description: |
+        `docs/contracts.md` 3.1을 옮긴 것입니다. 계약이 우선이며 이 정의와 다르면 contracts를 따릅니다.
+        - 같은 `event_id`로 다시 보내면 새로 저장하지 않고 `200`과 현재 상태를 돌려주며 알림도 다시 보내지 않습니다(1.4)
+        - `ended_at`, `clip_url`은 보내지 않습니다
+        - 알림 대상·정책 판단과 알림 작업 기록까지 한 뒤 응답하고 텔레그램 발송은 응답과 분리합니다(5장)
+      operationId: createEvent
+      security:
+        - workerKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkerEventCreate'
+      responses:
+        '201':
+          description: 새로 만듦
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkerEventAck'
+              example: { event_id: 8f1c2a7e-3b9d-4f4e-9a51-2c6d0e7b1a10, status: OPEN }
+        '200':
+          description: 이미 받은 `event_id`. 현재 상태를 돌려줌
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkerEventAck'
+        '400':
+          description: 형식 오류(`INVALID_REQUEST`) 또는 영역이 카메라 소속이 아님(`ZONE_CAMERA_MISMATCH`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: ZONE_CAMERA_MISMATCH
+                message: zone-201-door는 cam-01의 영역이 아닙니다
+        '401':
+          $ref: '#/components/responses/WorkerUnauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/events/{event_id}:
+    patch:
+      tags: [워커]
+      summary: 워커 이벤트 종료·등급 상향 (contracts 3.2)
+      description: |
+        `docs/contracts.md` 3.2를 옮긴 것입니다. 계약이 우선입니다.
+        - [Must] `ended_at`은 마지막 감지 시각이며 한 번만 설정합니다. 설정되면 상태는 `ENDED`
+        - [Must] `confidence`는 최댓값이 바뀌었을 때만 보냅니다
+        - [Should] `level`·`action`은 CAUTION → SUSPECT 상향 때만. 내리지 않습니다. `action`은 상향과 함께만 바꿀 수 있습니다(예: `LOITERING` → `INTRUSION_ATTEMPT`)
+        - `ENDED`에서 등급을 바꾸거나 `ended_at`을 다른 값으로 바꾸면 `409 EVENT_ENDED`. 같은 `ended_at`이 다시 오면 재시도로 보고 `200`
+        같은 경로의 `GET`은 주민·운영자 JWT용 상세 조회입니다(api-conventions 2장).
+      operationId: updateEvent
+      security:
+        - workerKey: []
+      parameters:
+        - $ref: '#/components/parameters/EventId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkerEventUpdate'
+            example: { ended_at: '2026-11-02T22:14:48+09:00', confidence: 0.95 }
+      responses:
+        '200':
+          description: 갱신된 이벤트
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkerEvent'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/WorkerUnauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: 종료된 이벤트 변경 (`EVENT_ENDED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: EVENT_ENDED
+                message: 종료된 이벤트는 등급이나 종료 시각을 바꿀 수 없습니다
+
+  /api/cameras/{camera_id}/heartbeat:
+    post:
+      tags: [워커]
+      summary: 워커 수신 상태 보고 (contracts 3.5)
+      description: |
+        `docs/contracts.md` 3.5를 옮긴 것입니다. 계약이 우선입니다. [Should]
+        - 워커가 카메라마다 60초마다 보냅니다
+        - 첫 프레임을 받기 전에는 `last_frame_at`과 `fps`가 `null`입니다. 백엔드는 `null` heartbeat를 처음 받은 시각부터 5분 넘게 `null`이 이어지면 영상 수신 중단으로 봅니다
+        - 프레임을 받다가 끊기면 `last_frame_at`은 마지막 프레임 시각을 그대로 보내고 `fps`는 `0`입니다
+        - 워커가 재시작해서 `null`이 다시 와도 이전에 프레임을 받은 적이 있으면 백엔드는 마지막 프레임 시각을 유지합니다
+        - 백엔드는 1분마다 점검해 영상 수신 중단(`last_frame_at`이 5분 넘게 멈춤)과 워커 통신 중단(heartbeat가 5분 넘게 없음)을 구분합니다(D-10, 아키텍처 흐름 D)
+      operationId: reportHeartbeat
+      security:
+        - workerKey: []
+      parameters:
+        - $ref: '#/components/parameters/CameraId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Heartbeat'
+            examples:
+              receiving:
+                summary: 정상 수신
+                value: { last_frame_at: '2026-11-02T22:15:00+09:00', fps: 14.8, worker_version: 0.1.0 }
+              before_first_frame:
+                summary: 첫 프레임 전
+                value: { last_frame_at: null, fps: null, worker_version: 0.1.0 }
+              stalled:
+                summary: 프레임이 끊김
+                value: { last_frame_at: '2026-11-02T22:15:00+09:00', fps: 0, worker_version: 0.1.0 }
+      responses:
+        '204':
+          description: 받음
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/WorkerUnauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
 components:
   securitySchemes:
@@ -440,6 +660,178 @@ components:
               items:
                 $ref: '#/components/schemas/MyEventSummary'
 
+    TelegramLinkStatusValue:
+      type: string
+      description: 텔레그램 연결 상태(api-conventions 8.3). LINKED 연결됨, PENDING 연결 대기, EXPIRED 코드 만료, NOT_LINKED 미연결
+      enum: [LINKED, PENDING, EXPIRED, NOT_LINKED]
+
+    TelegramLinkStart:
+      type: object
+      required: [status, deep_link, expires_at]
+      properties:
+        status:
+          type: string
+          enum: [PENDING]
+        deep_link:
+          type: string
+          format: uri
+          description: 연결 코드를 담은 봇 딥링크. FE는 이 주소를 그대로 엽니다
+          examples: ["https://t.me/villa_guard_bot?start=Ab3dEf9hJk2mNp4qRs6tUv8w"]
+        expires_at:
+          type: string
+          format: date-time
+          description: 코드 만료 시각(발급 후 10분)
+          examples: ["2026-11-02T21:10:00+09:00"]
+
+    TelegramLinkStatus:
+      type: object
+      required: [status, linked_at, expires_at]
+      properties:
+        status:
+          $ref: '#/components/schemas/TelegramLinkStatusValue'
+        linked_at:
+          type: [string, 'null']
+          format: date-time
+          description: 연결된 시각. `LINKED`일 때만 값이 있음
+        expires_at:
+          type: [string, 'null']
+          format: date-time
+          description: 대기 중인 코드의 만료 시각. `PENDING`일 때만 값이 있음
+
+    WorkerEventCreate:
+      type: object
+      description: contracts 3.1 요청 본문
+      required: [event_id, camera_id, zone_id, level, action, started_at, confidence, model_version]
+      properties:
+        event_id:
+          type: string
+          format: uuid
+          description: 워커가 만든 UUID v4
+          examples: ["8f1c2a7e-3b9d-4f4e-9a51-2c6d0e7b1a10"]
+        camera_id:
+          type: string
+          examples: ["cam-01"]
+        zone_id:
+          type: string
+          description: 해당 카메라에 속한 영역
+          examples: ["zone-201-door"]
+        level:
+          description: Must 단계 워커는 `SUSPECT`만 보냅니다(contracts 3.1)
+          allOf:
+            - $ref: '#/components/schemas/Level'
+        action:
+          description: Must 단계 워커는 `INTRUSION_ATTEMPT`만 보냅니다(contracts 4장)
+          allOf:
+            - $ref: '#/components/schemas/Action'
+        started_at:
+          type: string
+          format: date-time
+          description: 조건을 충족한 연속 구간의 첫 구간 시작 시각. +09:00, 초 단위
+          examples: ["2026-11-02T22:14:05+09:00"]
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+          examples: [0.91]
+        model_version:
+          type: string
+          examples: ["door-gru-0.1"]
+        debug:
+          type: [object, 'null']
+          description: 디버깅용. 백엔드는 검증하지 않고 화면에 표시하지 않습니다
+          examples: [{ "track_id": 3, "fine_code": null }]
+
+    WorkerEventUpdate:
+      type: object
+      description: |
+        contracts 3.2 요청 본문. 바꿀 필드만 보냅니다.
+        `action`은 등급 상향과 함께만 보낼 수 있어 `action`이 있으면 `level`도 있어야 합니다.
+        현재 이벤트가 `CAUTION`인지와 `ENDED`가 아닌지는 서버가 확인합니다.
+      minProperties: 1
+      dependentRequired:
+        action: [level]
+      properties:
+        ended_at:
+          type: string
+          format: date-time
+          description: 마지막 감지 시각
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+        level:
+          type: string
+          const: SUSPECT
+          description: CAUTION → SUSPECT 상향 때만 보냅니다. 내리지 않으므로 SUSPECT만 허용합니다
+        action:
+          description: 상향과 함께만 보냅니다(예 `LOITERING` → `INTRUSION_ATTEMPT`)
+          allOf:
+            - $ref: '#/components/schemas/Action'
+
+    EventStatus:
+      type: string
+      description: 이벤트 상태(contracts). OPEN 진행 중, ENDED 종료
+      enum: [OPEN, ENDED]
+
+    WorkerEventAck:
+      type: object
+      description: contracts 3.1 응답
+      required: [event_id, status]
+      properties:
+        event_id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/EventStatus'
+
+    WorkerEvent:
+      type: object
+      description: contracts 3.2 응답(갱신된 이벤트)
+      required: [event_id, camera_id, zone_id, level, action, status, started_at, ended_at, confidence, model_version]
+      properties:
+        event_id:
+          type: string
+          format: uuid
+        camera_id:
+          type: string
+        zone_id:
+          type: string
+        level:
+          $ref: '#/components/schemas/Level'
+        action:
+          $ref: '#/components/schemas/Action'
+        status:
+          $ref: '#/components/schemas/EventStatus'
+        started_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: [string, 'null']
+          format: date-time
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+        model_version:
+          type: string
+
+    Heartbeat:
+      type: object
+      description: contracts 3.5 요청 본문
+      required: [last_frame_at, fps, worker_version]
+      properties:
+        last_frame_at:
+          type: [string, 'null']
+          format: date-time
+          description: 마지막으로 받은 프레임 시각. 첫 프레임 전이면 `null`
+        fps:
+          type: [number, 'null']
+          minimum: 0
+          description: 최근 수신 fps. 첫 프레임 전이면 `null`, 끊기면 `0`
+        worker_version:
+          type: string
+          examples: ["0.1.0"]
+
   parameters:
     Page:
       name: page
@@ -458,6 +850,24 @@ components:
         minimum: 1
         maximum: 100
         default: 20
+
+    CameraId:
+      name: camera_id
+      in: path
+      required: true
+      description: 카메라 ID (contracts의 문자열 ID)
+      schema:
+        type: string
+      example: cam-01
+
+    EventId:
+      name: event_id
+      in: path
+      required: true
+      description: 워커가 만든 이벤트 UUID
+      schema:
+        type: string
+        format: uuid
 
   responses:
     InvalidRequest:
@@ -508,3 +918,12 @@ components:
           example:
             code: REPORT_ALREADY_EXISTS
             message: 이미 오탐 신고한 이벤트예요.
+    WorkerUnauthorized:
+      description: 워커 키 없음 또는 불일치 (`UNAUTHORIZED`, contracts 1.1)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: UNAUTHORIZED
+            message: 워커 키가 올바르지 않습니다
