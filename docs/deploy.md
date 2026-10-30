@@ -78,7 +78,7 @@ infra/
 | `docker-compose.yml` | `app`(내부 8080만 노출, `.env` 읽음, 메모리 상한 768MiB)과 `nginx`(80 공개). 둘 다 `restart: unless-stopped`라 인스턴스를 다시 켜면 자동으로 뜹니다 |
 | `nginx.conf` | `/api/`와 `/health`는 `app:8080`으로 프록시, 나머지는 `web/` 정적 파일. 업로드 상한 60MB(클립 50MB보다 크게 두어 초과 요청을 Spring이 계약대로 413으로 응답) |
 | `web/index.html` | 접속하면 `/api/health`를 불러 "서버와 DB 모두 정상이에요." 또는 실패 원인을 보여 줍니다 |
-| `.env.example` | `DB_URL=jdbc:mysql://<RDS 엔드포인트>:3306/villa_guard?serverTimezone=Asia/Seoul&characterEncoding=UTF-8`, `DB_USER`, `DB_PASSWORD` 자리 |
+| `.env.example` | `DB_URL=jdbc:mysql://<RDS 엔드포인트>:3306/villa_guard?connectionTimeZone=Asia/Seoul&forceConnectionTimeZoneToSession=true&characterEncoding=UTF-8`, `DB_USER`, `DB_PASSWORD` 자리 |
 
 `.gitignore`(레포 루트)에 `infra/deploy/.env`, `infra/deploy/app.jar`, `*.pem`을 추가했습니다. 루트 `.gitignore`의 `.env`·`!.env.example` 규칙과 `infra/smoke/.gitignore`의 `build/` 규칙도 함께 적용됩니다.
 
@@ -157,10 +157,11 @@ docker compose ps    # app, nginx 모두 Up
 ### 5.5 확인
 
 ```bash
-curl -s localhost/api/health     # "db":"UP", "db_version":"8.4.x"
+curl -s localhost/api/health     # "db":"UP", "db_version":"8.4.x", "db_time_zone":"Asia/Seoul", db_time이 한국 시간
 free -h
 docker stats --no-stream
 ```
+앱 연결의 DB 시간대는 `/api/health`의 `db_time`·`db_time_zone`으로 확인합니다(앱 연결에서 `SELECT NOW(), @@session.time_zone`을 실행한 값). `DB_URL`의 `connectionTimeZone=Asia/Seoul&forceConnectionTimeZoneToSession=true`가 세션 시간대를 맞추며 이 옵션이 없으면 RDS 기본값(UTC)이라 `DEFAULT CURRENT_TIMESTAMP` 컬럼이 9시간 어긋납니다(tables.md 1장). mysql 클라이언트로 직접 접속하면 UTC가 나오는 것이 정상입니다.
 
 브라우저와 휴대폰(LTE)에서 `http://<서버 IP>` 접속 → "서버와 DB 모두 정상이에요."
 
@@ -235,4 +236,6 @@ docker compose logs -f app       # 오류 없는지 보고 Ctrl+C
 - [ ] BE-3 jar로 교체 후 메모리 재측정, 로그인까지 동작 확인 (최종 완료 기준)
 - [ ] 자동 배포 (GitHub Actions + SSH 또는 self-hosted runner, 이미지는 GHCR)
 - [ ] 컨테이너를 root가 아닌 사용자로 실행
+- [ ] BE 기능 배포 전에 `villa_guard`에만 권한이 있는 앱 전용 DB 계정을 만들어 `DB_USER`를 교체 (권한 범위는 스키마 생성 방식에 맞춰 BE-3·BE-7과 정함)
+- [ ] BE-3 jar 배포 때 `.env`에 `JWT_SECRET`, `WORKER_API_KEY` 추가 (`.env.example`은 BE-3 PR에서 추가)
 - [ ] 새 PC에서 로컬 실행 한 번에 성공하는 절차 (완료 기준)

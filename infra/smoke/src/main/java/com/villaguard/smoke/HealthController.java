@@ -27,6 +27,8 @@ public class HealthController {
             Integer one = jdbc.queryForObject("SELECT 1", Integer.class);
             body.put("db", Integer.valueOf(1).equals(one) ? "UP" : "DOWN");
             body.put("db_version", jdbc.queryForObject("SELECT VERSION()", String.class));
+            body.put("db_time", jdbc.queryForObject("SELECT NOW()", String.class));
+            body.put("db_time_zone", jdbc.queryForObject("SELECT @@session.time_zone", String.class));
             return ResponseEntity.ok(body);
         } catch (Exception e) {
             body.put("status", "DOWN");
