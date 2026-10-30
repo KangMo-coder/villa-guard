@@ -1,0 +1,24 @@
+# 로컬 개발용 (SPRING_PROFILES_ACTIVE=local)
+# DB는 backend/docker-compose.yml의 MySQL 8.4. 환경 변수가 있으면 그 값을 쓰고, 없으면 아래 개발용 기본값을 씀
+# 아래 기본값은 로컬 전용이며 배포에 쓰지 않는다.
+
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:mysql://localhost:3306/villa_guard?connectionTimeZone=Asia/Seoul&forceConnectionTimeZoneToSession=true&characterEncoding=UTF-8}
+    username: ${DB_USER:villa}
+    password: ${DB_PASSWORD:villa}
+
+app:
+  jwt:
+    secret: ${JWT_SECRET:local-dev-only-jwt-secret-0123456789abcdef}
+  worker:
+    api-key: ${WORKER_API_KEY:local-dev-only-worker-key-0123456789abcdef}
+
+springdoc:
+  # Swagger UI(/swagger-ui.html)가 docs/openapi.yaml을 띄움 (빌드 때 static/openapi.yaml로 복사됨)
+  # springdoc은 api-docs를 끄면 Swagger UI도 같이 꺼져서 api-docs도 켜 둠 (자동 생성 문서는 쓰지 않음)
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true
+    url: /openapi.yaml

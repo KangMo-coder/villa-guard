@@ -1,0 +1,142 @@
+package com.villaguard.support;
+
+import static org.mockito.BDDMockito.given;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.Optional;
+
+import javax.crypto.spec.SecretKeySpec;
+
+import com.villaguard.auth.AuthService;
+import com.villaguard.security.JwtConfig;
+import com.villaguard.security.JwtTokenProvider;
+import com.villaguard.security.SecurityConfig;
+import com.villaguard.user.Building;
+import com.villaguard.user.Role;
+import com.villaguard.user.Unit;
+import com.villaguard.user.User;
+import com.villaguard.user.UserRepository;
+import org.junit.jupiter.api.BeforeEach;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
+import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.servlet.MockMvc;
+
+/**
+ * 웹 계층 테스트 공통 설정.
+ * 컨트롤러 + 실제 보안 설정(SecurityConfig·JwtConfig)을 올리고, DB 대신 UserRepository를 목으로 바꾼다.
+ * 시드는 BE-7 기준(세대당 대표 계정)과 같은 모양으로 주민 1명·운영자 1명을 만든다.
+ */
+@WebMvcTest
+@ActiveProfiles("test")
+@Import({ SecurityConfig.class, JwtConfig.class, JwtTokenProvider.class, AuthService.class })
+public abstract class WebSecurityTestSupport {
+
+	protected static final String PASSWORD = "password1234";
+
+	/** 테스트 속도를 위해 해시는 한 번만 만든다 */
+	private static final String PASSWORD_HASH = new BCryptPasswordEncoder().encode(PASSWORD);
+
+	protected static final String RESIDENT_LOGIN_ID = "resident201";
+
+	protected static final String OPERATOR_LOGIN_ID = "operator01";
+
+	protected static final long RESIDENT_ID = 3L;
+
+	protected static final long OPERATOR_ID = 1L;
+
+	protected static final long UNIT_ID = 2L;
+
+	protected static final long BUILDING_ID = 1L;
+
+	/** 주민·운영자 API용 오류 문구 (openapi Unauthorized·Forbidden) */
+	protected static final String MSG_UNAUTHORIZED = "다시 로그인해 주세요.";
+
+	protected static final String MSG_FORBIDDEN = "접근 권한이 없어요.";
+
+	@Autowired
+	protected MockMvc mockMvc;
+
+	@Autowired
+	protected JwtTokenProvider tokenProvider;
+
+	@Autowired
+	protected JwtEncoder jwtEncoder;
+
+	@MockitoBean
+	protected UserRepository userRepository;
+
+	protected User resident;
+
+	protected User operator;
+
+	@BeforeEach
+	void setUpUsers() {
+		Building building = new Building("샘플빌라");
+		ReflectionTestUtils.setField(building, "id", BUILDING_ID);
+		Unit unit = new Unit(building, "201호");
+		ReflectionTestUtils.setField(unit, "id", UNIT_ID);
+
+		this.resident = new User(unit, Role.RESIDENT, RESIDENT_LOGIN_ID, PASSWORD_HASH);
+		ReflectionTestUtils.setField(this.resident, "id", RESIDENT_ID);
+		this.operator = new User(null, Role.OPERATOR, OPERATOR_LOGIN_ID, PASSWORD_HASH);
+		ReflectionTestUtils.setField(this.operator, "id", OPERATOR_ID);
+
+		for (User user : new User[] { this.resident, this.operator }) {
+			given(this.userRepository.findByLoginId(user.getLoginId())).willReturn(Optional.of(user));
+			given(this.userRepository.findById(user.getId())).willReturn(Optional.of(user));
+			given(this.userRepository.findWithUnitById(user.getId())).willReturn(Optional.of(user));
+		}
+	}
+
+	protected String bearer(User user) {
+		return "Bearer " + this.tokenProvider.issue(user);
+	}
+
+	/** 이미 만료된 토큰 (서명은 정상) */
+	protected String expiredBearer(User user) {
+		Instant past = Instant.now().minusSeconds(8 * 24 * 3600);
+		JwtClaimsSet claims = JwtClaimsSet.builder()
+			.subject(String.valueOf(user.getId()))
+			.issuedAt(past)
+			.expiresAt(past.plusSeconds(7 * 24 * 3600))
+			.claim(JwtTokenProvider.CLAIM_ROLE, user.getRole().name())
+			.claim(JwtTokenProvider.CLAIM_TOKEN_VERSION, user.getTokenVersion())
+			.build();
+		return "Bearer " + encode(this.jwtEncoder, claims);
+	}
+
+	/** 다른 키로 서명한 토큰 (위조) */
+	protected String foreignSignedBearer(User user) {
+		JwtEncoder foreign = NimbusJwtEncoder
+			.withSecretKey(new SecretKeySpec(
+					"another-secret-key-not-used-by-server-0123".getBytes(StandardCharsets.UTF_8), "HmacSHA256"))
+			.algorithm(MacAlgorithm.HS256)
+			.build();
+		JwtClaimsSet claims = JwtClaimsSet.builder()
+			.subject(String.valueOf(user.getId()))
+			.issuedAt(Instant.now())
+			.expiresAt(Instant.now().plusSeconds(3600))
+			.claim(JwtTokenProvider.CLAIM_TOKEN_VERSION, user.getTokenVersion())
+			.build();
+		return "Bearer " + encode(foreign, claims);
+	}
+
+	private static String encode(JwtEncoder encoder, JwtClaimsSet claims) {
+		return encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims))
+			.getTokenValue();
+	}
+
+}

@@ -1,0 +1,51 @@
+# 공통 설정 (배포 기본값)
+# 배포에서는 프로필 없이 실행하고, 비밀 값은 모두 환경 변수(.env)로 받는다. 레포에 실제 값을 넣지 않는다.
+# 로컬 개발은 SPRING_PROFILES_ACTIVE=local (application-local.yml)
+
+server:
+  port: 8080
+
+spring:
+  application:
+    name: villa-guard
+  datasource:
+    # 시간대 옵션 필수: connectionTimeZone=Asia/Seoul&forceConnectionTimeZoneToSession=true (tables.md 1장)
+    url: ${DB_URL}
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 5
+      # DB가 아직 안 붙어도 앱은 뜨게 함 (/health로 앱 상태 확인 가능, PR #58과 같은 설정)
+      initialization-fail-timeout: -1
+  jpa:
+    open-in-view: false
+    hibernate:
+      # 스키마는 docs/schema.sql 기준으로 만든다(BE-7). JPA가 테이블을 만들거나 바꾸지 않게 함
+      ddl-auto: none
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.MySQLDialect
+        # 기동할 때 DB 메타데이터를 읽지 않음 → DB 연결 전에도 앱 기동 가능
+        boot.allow_jdbc_metadata_access: false
+  jackson:
+    # API 필드 이름은 snake_case (api-conventions 4장)
+    property-naming-strategy: SNAKE_CASE
+    # 값이 없는 필드도 빼지 않고 null로 보냄 (api-conventions 4장)
+    default-property-inclusion: always
+
+app:
+  jwt:
+    # HS256 서명 키. 32바이트 이상 (D-09)
+    secret: ${JWT_SECRET}
+    # access token 유효기간 7일, refresh token 없음 (D-09)
+    expires-in: 7d
+  worker:
+    # AI 워커 전용 키 X-Worker-Key. 32자 이상 (contracts 1.1)
+    api-key: ${WORKER_API_KEY}
+
+springdoc:
+  # 배포에서는 Swagger를 끈다. 로컬 프로필에서만 켬
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false

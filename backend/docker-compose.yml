@@ -1,0 +1,22 @@
+# 로컬 개발용 MySQL 8.4 (배포 설정은 infra/deploy)
+# 실행: docker compose up -d
+# 테이블 생성·시드는 BE-7에서 정한다.
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: villa_guard
+      MYSQL_USER: villa
+      MYSQL_PASSWORD: villa
+      MYSQL_ROOT_PASSWORD: root
+      TZ: Asia/Seoul
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+
+volumes:
+  mysql-data:
