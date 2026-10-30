@@ -1,6 +1,7 @@
 # 로컬 개발용 MySQL 8.4 (배포 설정은 infra/deploy)
 # 실행: docker compose up -d
-# 테이블 생성·시드는 BE-7에서 정한다.
+# 테이블·시드는 여기서 넣지 않는다. 앱을 local 프로필로 켜면 Flyway가 적용한다(BE-7, README '로컬').
+# DB를 처음 상태로 되돌리려면: docker compose down -v (데이터 볼륨까지 지움) → up -d → 앱 다시 기동
 services:
   mysql:
     image: mysql:8.4

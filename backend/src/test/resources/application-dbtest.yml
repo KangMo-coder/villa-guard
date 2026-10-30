@@ -1,0 +1,16 @@
+# DB 테스트 전용 (MySqlTestSupport). test 프로필과 함께 켠다
+# DB 접속 정보는 Testcontainers MySQL에서 받는다 (@DynamicPropertySource)
+
+spring:
+  flyway:
+    # local과 같이 스키마 + 시드를 적용
+    enabled: true
+    locations: classpath:db/migration,classpath:db/seed
+  jpa:
+    hibernate:
+      # 엔티티 매핑이 실제 테이블(Flyway로 만든 것)과 어긋나면 컨텍스트가 뜨지 않게 해서 테스트로 잡는다
+      ddl-auto: validate
+    properties:
+      hibernate:
+        # validate는 DB 메타데이터를 읽어야 해서 테스트에서만 켬 (배포 기본값은 false)
+        boot.allow_jdbc_metadata_access: true

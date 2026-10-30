@@ -27,10 +27,20 @@ dependencies {
 	implementation 'org.springframework.boot:spring-boot-starter-security-oauth2-resource-server'
 	// Swagger UI. springdoc 3.x가 Spring Boot 4용 (3.2.0은 Spring Boot 4.1.2 기준으로 빌드됨)
 	implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.0'
+	// 스키마 버전 관리 (BE-7). docs/schema.sql을 V1로 적용하고 이후 변경은 V2, V3 ... 파일로 추가
+	// 버전은 Spring Boot가 관리함 (4.1.2 → Flyway 12.4.0). MySQL은 flyway-mysql 모듈이 따로 필요
+	implementation 'org.springframework.boot:spring-boot-starter-flyway'
+	implementation 'org.flywaydb:flyway-mysql'
 	runtimeOnly 'com.mysql:mysql-connector-j'
 
 	testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
 	testImplementation 'org.springframework.boot:spring-boot-starter-security-test'
+	// DB 테스트 (BE-7): 실제 MySQL 8.4 컨테이너에 Flyway로 스키마·시드를 적용해 확인
+	// H2는 schema.sql의 REGEXP_LIKE·JSON·CHECK 때문에 쓸 수 없음 (tables.md 1.1 A6)
+	// Docker가 꺼져 있으면 DB 테스트만 건너뜀 (disabledWithoutDocker). 버전은 Spring Boot가 관리 (Testcontainers 2.0.5)
+	testImplementation 'org.springframework.boot:spring-boot-testcontainers'
+	testImplementation 'org.testcontainers:testcontainers-junit-jupiter'
+	testImplementation 'org.testcontainers:testcontainers-mysql'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
@@ -39,10 +49,17 @@ tasks.named('jar') {
 	enabled = false
 }
 
-// Swagger UI가 레포의 docs/openapi.yaml(BE-2 명세)을 그대로 띄우도록 정적 파일로 복사
 tasks.named('processResources') {
+	// Swagger UI가 레포의 docs/openapi.yaml(BE-2 명세)을 그대로 띄우도록 정적 파일로 복사
 	from('../docs/openapi.yaml') {
 		into 'static'
+	}
+	// 스키마 원본은 레포에 docs/schema.sql 하나만 둔다(BE-6). 빌드 때 Flyway 첫 버전(V1)으로 복사
+	// 주의: 한 번 적용된 뒤에는 docs/schema.sql을 고치면 체크섬이 달라져 앱이 기동하지 않음
+	//       테이블 변경은 src/main/resources/db/migration/V2__설명.sql처럼 새 파일로 추가 (README '스키마 변경')
+	from('../docs/schema.sql') {
+		into 'db/migration'
+		rename { 'V1__schema.sql' }
 	}
 }
 
