@@ -25,6 +25,29 @@ tags:
     description: AI 워커 전용 API (`X-Worker-Key`, contracts.md)
 
 paths:
+  /health:
+    get:
+      tags: [공용]
+      summary: 상태 확인
+      description: |
+        서버가 떠 있는지 확인합니다. 배포 헬스 체크와 선배포(BE-5)에 씁니다. 인증 없음.
+      operationId: getHealth
+      security: []
+      responses:
+        '200':
+          description: 정상
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [UP]
+              example:
+                status: UP
+
   /api/auth/login:
     post:
       tags: [인증]
@@ -331,6 +354,135 @@ paths:
           $ref: '#/components/responses/NotFound'
 
   /api/events/{event_id}:
+    get:
+      tags: [공용]
+      summary: U04 이벤트 상세
+      description: |
+        이벤트 상세와 클립 재생 URL, 응답·신고·판정 상태를 돌려줍니다. 주민·운영자가 같이 씁니다(A07·A08에서 운영자도 사용).
+
+        권한
+        - RESIDENT: 내 세대에 매핑된 세대 전용(PRIVATE) 영역 이벤트만. 다른 세대나 공용(COMMON) 영역 이벤트는 `403 FORBIDDEN`(D-04)
+        - OPERATOR: 모든 이벤트
+
+        역할별로 다른 값
+        - `confidence`, `model_version`, `operator_checked_at`, `report.reporter_user_id`, `verdict.operator_id`는 운영자에게만 값이 있고 주민에게는 `null`입니다(D-05)
+        - `verdict`는 운영자에게는 항상 보이고, 주민에게는 오탐 신고한 이벤트의 판정만 보입니다(D-06, U03과 같은 기준). 주민에게 보일 때는 판정 근거(`verdict.note`)도 함께 줍니다(화면 정의서 v0.6 U04·A08 주민 공개)
+
+        열람 기록(D-08)
+        - 이 API를 호출하면 그 사용자의 열람 기록(`event_view`)을 남깁니다. 처음이면 `first_viewed_at`, 다시 열면 `last_viewed_at`을 갱신합니다
+        - 열람은 확인 상태(`confirmed`)를 바꾸지 않습니다. 확인 완료는 응답을 저장할 때입니다
+        - `my_view`에는 이번 호출로 갱신된 값이 들어갑니다
+
+        응답·신고 상태(U03과 같은 기준)
+        - `confirmed`: 이 이벤트에 응답이 있는지. 세대 단위
+        - `current_response`: 이벤트 기준 가장 최근 응답(`user_response`에서 id가 가장 큰 행). 없으면 `null`
+        - `response_locked`: 오탐 신고가 접수돼 응답을 바꿀 수 없으면 `true`
+        - `report_status`: 오탐 신고 상태. 신고가 없으면 `null`. 신고 내용은 `report`에 있습니다
+
+        클립(contracts 3.3, D-11)
+        - `clip_status`: `PREPARING` 업로드 전(클립 준비 중) / `READY` 재생 가능 / `EXPIRED` 30일 보관 후 삭제
+        - `READY`일 때만 `clip_url`·`clip_url_expires_at`이 있습니다. 저장 경로는 노출하지 않습니다
+        - `clip_url`은 백엔드가 서명한 만료 주소라 `<video src>`에 그대로 넣으면 됩니다(JWT 필요 없음)
+          - 로컬 개발: `http://localhost:8080/api/clips/{event_id}?expires=...&signature=...` (`GET /api/clips/{event_id}`가 서명을 확인하고 Range 요청 지원)
+          - 배포: 객체 스토리지 서명 URL
+        - 재생 URL이 만료되면 이 API를 다시 호출해 새 URL을 받습니다
+
+        `repeat_analysis`는 반복 이벤트 분석(D-15, BE-11 서호진, Should)에서 정하며 그 전까지 `null`입니다.
+      operationId: getEvent
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/EventId'
+      responses:
+        '200':
+          description: 이벤트 상세
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventDetail'
+              examples:
+                resident_unanswered:
+                  summary: 주민 · 응답 전 · 클립 준비 중
+                  value:
+                    event_id: 8f1c2a7e-3b9d-4f4e-9a51-2c6d0e7b1a10
+                    camera_id: cam-01
+                    zone_id: zone-201-door
+                    zone_name: 201호 현관
+                    zone_type: PRIVATE
+                    units:
+                      - unit_id: 2
+                        name: 201호
+                    level: SUSPECT
+                    action: INTRUSION_ATTEMPT
+                    status: OPEN
+                    started_at: '2026-11-02T22:14:05+09:00'
+                    ended_at: null
+                    received_at: '2026-11-02T22:14:06+09:00'
+                    confidence: null
+                    model_version: null
+                    clip_status: PREPARING
+                    clip_url: null
+                    clip_url_expires_at: null
+                    my_view:
+                      first_viewed_at: '2026-11-02T22:15:30+09:00'
+                      last_viewed_at: '2026-11-02T22:15:30+09:00'
+                    confirmed: false
+                    current_response: null
+                    response_locked: false
+                    report_status: null
+                    report: null
+                    verdict: null
+                    operator_checked_at: null
+                    repeat_analysis: null
+                operator_reported:
+                  summary: 운영자 · 오탐 신고 접수 · 클립 재생 가능
+                  value:
+                    event_id: 8f1c2a7e-3b9d-4f4e-9a51-2c6d0e7b1a10
+                    camera_id: cam-01
+                    zone_id: zone-201-door
+                    zone_name: 201호 현관
+                    zone_type: PRIVATE
+                    units:
+                      - unit_id: 2
+                        name: 201호
+                    level: SUSPECT
+                    action: INTRUSION_ATTEMPT
+                    status: ENDED
+                    started_at: '2026-11-02T22:14:05+09:00'
+                    ended_at: '2026-11-02T22:14:48+09:00'
+                    received_at: '2026-11-02T22:14:06+09:00'
+                    confidence: 0.95
+                    model_version: door-gru-0.1
+                    clip_status: READY
+                    clip_url: https://storage.example.com/clips/8f1c2a7e.mp4?X-Amz-Expires=600&X-Amz-Signature=example
+                    clip_url_expires_at: '2026-11-03T09:10:00+09:00'
+                    my_view:
+                      first_viewed_at: '2026-11-03T09:00:00+09:00'
+                      last_viewed_at: '2026-11-03T09:00:00+09:00'
+                    confirmed: true
+                    current_response:
+                      response: NORMAL
+                      user_id: 3
+                      created_at: '2026-11-02T22:20:11+09:00'
+                    response_locked: true
+                    report_status: PENDING
+                    report:
+                      report_id: 12
+                      reason: VISITOR_DELIVERY
+                      detail: 택배 기사님이었어요
+                      training_consent: true
+                      status: PENDING
+                      reporter_user_id: 3
+                      created_at: '2026-11-02T22:20:11+09:00'
+                    verdict: null
+                    operator_checked_at: null
+                    repeat_analysis: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
     patch:
       tags: [워커]
       summary: 워커 이벤트 종료·등급 상향 (contracts 3.2)
@@ -376,6 +528,277 @@ paths:
                 code: EVENT_ENDED
                 message: 종료된 이벤트는 등급이나 종료 시각을 바꿀 수 없습니다
 
+  /api/events/{event_id}/response:
+    post:
+      tags: [주민]
+      summary: U04 응답 저장
+      description: |
+        '실제 의심 상황이에요'(`SUSPICIOUS`)와 '잘 모르겠어요'(`UNSURE`)를 저장합니다.
+        '정상이에요'(`NORMAL`)는 받지 않습니다. 오탐 신고(`POST /api/events/{event_id}/report`, U05)와 한 트랜잭션으로만 저장합니다(D-06).
+
+        - 허용 역할: RESIDENT, 내 세대 이벤트만. 운영자나 공용 영역 이벤트는 `403 FORBIDDEN`
+        - 응답은 이력으로 쌓이고 가장 최근 응답이 현재 응답입니다. 신고 전까지 바꿀 수 있습니다(D-06)
+        - 응답이 생기면 확인 완료(`confirmed: true`)가 됩니다(D-08)
+        - 오탐 신고가 접수된 이벤트는 응답이 잠겨 `409 RESPONSE_LOCKED`입니다
+        - `SUSPICIOUS`로 저장되면 이벤트당 1회 운영자 텔레그램 알림이 나갑니다(D-10, Should, 서호진 알림 모듈 호출)
+      operationId: createResponse
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/EventId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResponseRequest'
+            example:
+              response: SUSPICIOUS
+      responses:
+        '201':
+          description: 응답 저장
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseResult'
+              example:
+                event_id: 8f1c2a7e-3b9d-4f4e-9a51-2c6d0e7b1a10
+                confirmed: true
+                current_response:
+                  response: SUSPICIOUS
+                  user_id: 3
+                  created_at: '2026-11-02T22:20:11+09:00'
+                response_locked: false
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: 오탐 신고 후 응답 변경 시도 (`RESPONSE_LOCKED`)
+
+  /api/events/{event_id}/report:
+    post:
+      tags: [주민]
+      summary: U05 오탐 신고
+      description: |
+        '정상이에요'를 고른 뒤 U05에서 제출합니다. `NORMAL` 응답과 신고(`fp_report`)를 한 트랜잭션으로 저장합니다(D-06).
+        제출하지 않으면(취소·실패) 아무것도 저장하지 않고 기존 응답이 유지됩니다.
+
+        - 허용 역할: RESIDENT, 내 세대 이벤트만. 운영자나 공용 영역 이벤트는 `403 FORBIDDEN`
+        - 신고는 이벤트당 1회입니다(D-07). 여러 기기에서 동시에 보내도 한 건만 저장되고 나머지는 `409 REPORT_ALREADY_EXISTS`입니다. FE는 이미 반영된 것으로 보고 상세를 다시 조회합니다
+        - 신고 후에는 응답이 잠깁니다(`response_locked: true`)
+        - `training_consent`: 학습 활용 동의. 기본 `false`이며 동의하지 않은 신고는 운영자 검토에만 씁니다(D-11)
+        - 응답 본문은 U06(접수 결과)에 그대로 쓸 수 있습니다
+      operationId: createReport
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/EventId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReportRequest'
+            example:
+              reason: VISITOR_DELIVERY
+              detail: 택배 기사님이었어요
+              training_consent: true
+      responses:
+        '201':
+          description: 신고 접수
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportResult'
+              example:
+                event_id: 8f1c2a7e-3b9d-4f4e-9a51-2c6d0e7b1a10
+                confirmed: true
+                current_response:
+                  response: NORMAL
+                  user_id: 3
+                  created_at: '2026-11-02T22:20:11+09:00'
+                response_locked: true
+                report_status: PENDING
+                report:
+                  report_id: 12
+                  reason: VISITOR_DELIVERY
+                  detail: 택배 기사님이었어요
+                  training_consent: true
+                  status: PENDING
+                  reporter_user_id: 3
+                  created_at: '2026-11-02T22:20:11+09:00'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: 이미 신고한 이벤트 (`REPORT_ALREADY_EXISTS`)
+
+  /api/events/{event_id}/clip:
+    post:
+      tags: [워커]
+      summary: 워커 클립 업로드 (contracts 3.3)
+      description: |
+        `docs/contracts.md` 3.3을 옮긴 것입니다. 계약이 우선입니다.
+        - 백엔드 경유 업로드(A안). 백엔드가 파일을 저장하고 `clip_url`을 채웁니다. 워커는 `clip_url`을 만들지 않습니다
+        - 파일: MP4, H.264(yuv420p), 긴 변 1280px 이하, 15fps, `-movflags +faststart`, 50MB 이하
+        - 같은 이벤트에 다시 올리면 덮어씁니다(재시도 안전)
+        - 이벤트 상태(`OPEN`·`ENDED`)와 관계없이 받습니다
+        - 주민·운영자에게는 `GET /api/events/{event_id}`의 만료되는 재생 URL로만 줍니다
+      operationId: uploadClip
+      security:
+        - workerKey: []
+      parameters:
+        - $ref: '#/components/parameters/EventId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, clip_started_at, clip_ended_at]
+              properties:
+                file:
+                  type: string
+                  contentMediaType: video/mp4
+                  description: MP4 클립(50MB 이하)
+                clip_started_at:
+                  type: string
+                  format: date-time
+                  description: '`started_at` − 5초'
+                  examples: ["2026-11-02T22:14:00+09:00"]
+                clip_ended_at:
+                  type: string
+                  format: date-time
+                  description: '`ended_at` + 5초'
+                  examples: ["2026-11-02T22:14:53+09:00"]
+      responses:
+        '201':
+          description: 저장 완료
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClipUploadResult'
+              example:
+                event_id: 8f1c2a7e-3b9d-4f4e-9a51-2c6d0e7b1a10
+                clip_ready: true
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/WorkerUnauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          description: 클립 50MB 초과 (`PAYLOAD_TOO_LARGE`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: PAYLOAD_TOO_LARGE
+                message: 클립은 50MB 이하만 올릴 수 있습니다
+
+  /api/clips/{event_id}:
+    get:
+      tags: [공용]
+      summary: U04·A08 클립 재생 (로컬 개발용)
+      description: |
+        개발 중 클립을 로컬 폴더에 저장할 때 `clip_url`이 가리키는 재생 주소입니다(아키텍처 v0.3: 개발 중에는 백엔드의 인증된 재생 API가 만료 URL 역할).
+        배포 후 객체 스토리지를 쓰면 `clip_url`이 스토리지 서명 URL이 되고 이 API는 쓰지 않습니다.
+        - `<video src>`는 `Authorization` 헤더를 보낼 수 없어서 JWT 대신 상세 API가 발급한 `expires`·`signature` 쿼리로 확인합니다
+        - FE는 이 주소를 직접 만들지 않고 상세 응답의 `clip_url`을 그대로 씁니다
+        - 탐색(시크)을 위해 `Range` 요청을 지원합니다(`206`)
+      operationId: streamClip
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/EventId'
+        - name: expires
+          in: query
+          required: true
+          description: 만료 시각(Unix 초)
+          schema:
+            type: integer
+            format: int64
+        - name: signature
+          in: query
+          required: true
+          description: 서버가 발급한 서명
+          schema:
+            type: string
+        - name: Range
+          in: header
+          required: false
+          schema:
+            type: string
+          example: bytes=0-
+      responses:
+        '200':
+          description: 클립 전체
+          content:
+            video/mp4: {}
+        '206':
+          description: 클립 일부(Range 요청)
+          content:
+            video/mp4: {}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+          description: 재생 URL 서명 불일치 또는 만료 (`UNAUTHORIZED`). 상세 API를 다시 호출해 새 URL을 받습니다
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/cameras/{camera_id}/config:
+    get:
+      tags: [워커]
+      summary: 워커 카메라 설정 (contracts 3.4)
+      description: |
+        `docs/contracts.md` 3.4를 옮긴 것입니다. 계약이 우선입니다.
+        - 워커가 시작할 때와 5분마다 읽고, `updated_at`이 바뀌면 영역을 교체합니다
+        - 좌표는 원본 전체 프레임 기준 0~1, 좌상단 원점(D-16). 워커가 `width`·`height`를 곱해 픽셀로 바꿉니다
+        - `door_lock_point`: 세대 전용(`PRIVATE`)은 항상 있고, 공용(`COMMON`)은 없으면 `null`(D-16)
+        - 세대 매핑은 넣지 않습니다. 알림 대상은 백엔드만 압니다(D-05)
+        - Must 단계는 시드 데이터로 응답합니다(감시영역 지정 A06은 Should)
+      operationId: getCameraConfig
+      security:
+        - workerKey: []
+      parameters:
+        - $ref: '#/components/parameters/CameraId'
+      responses:
+        '200':
+          description: 카메라 설정
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CameraConfig'
+              example:
+                camera_id: cam-01
+                width: 1920
+                height: 1080
+                zones:
+                  - zone_id: zone-201-door
+                    type: PRIVATE
+                    rect: { x: 0.42, y: 0.18, width: 0.20, height: 0.55 }
+                    door_lock_point: { x: 0.55, y: 0.47 }
+                  - zone_id: zone-common-entrance
+                    type: COMMON
+                    rect: { x: 0.05, y: 0.10, width: 0.30, height: 0.80 }
+                    door_lock_point: null
+                updated_at: '2026-11-01T10:00:00+09:00'
+        '401':
+          $ref: '#/components/responses/WorkerUnauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
   /api/cameras/{camera_id}/heartbeat:
     post:
       tags: [워커]
@@ -417,6 +840,175 @@ paths:
           $ref: '#/components/responses/WorkerUnauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+
+  /api/operator/reports:
+    get:
+      tags: [운영자]
+      summary: A08 신고 목록
+      description: |
+        오탐 신고 목록입니다(D-06). 기본은 검토 대기(`PENDING`)이며 접수 시각이 오래된 순으로 정렬합니다(먼저 들어온 신고부터 검토).
+        클립과 상세는 `GET /api/events/{event_id}`로 봅니다. 허용 역할: OPERATOR.
+      operationId: listReports
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          description: 검토 상태. 생략하면 `PENDING`
+          schema:
+            $ref: '#/components/schemas/ReportStatus'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: 신고 목록
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportListResponse'
+              example:
+                items:
+                  - report_id: 12
+                    event_id: 8f1c2a7e-3b9d-4f4e-9a51-2c6d0e7b1a10
+                    camera_id: cam-01
+                    zone_id: zone-201-door
+                    zone_name: 201호 현관
+                    units:
+                      - unit_id: 2
+                        name: 201호
+                    level: SUSPECT
+                    action: INTRUSION_ATTEMPT
+                    started_at: '2026-11-02T22:14:05+09:00'
+                    clip_status: READY
+                    reason: VISITOR_DELIVERY
+                    detail: 택배 기사님이었어요
+                    training_consent: true
+                    status: PENDING
+                    reporter_user_id: 3
+                    created_at: '2026-11-02T22:20:11+09:00'
+                    verdict: null
+                page: 0
+                size: 20
+                total_count: 1
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/operator/events/{event_id}/verdict:
+    post:
+      tags: [운영자]
+      summary: A08 판정 저장
+      description: |
+        운영자 판정과 근거를 저장합니다(D-06). A08 신고 건은 필수이고, A07 일반 이벤트도 같은 API로 판정할 수 있습니다(선택). 허용 역할: OPERATOR.
+        - 판정은 이벤트당 1회이며 저장하면 잠깁니다. 재판정은 없습니다(결정 문서 v2.8). 다시 보내면 `409 VERDICT_ALREADY_EXISTS`
+        - `note`(판정 근거)는 필수이며 비었거나 공백만 있으면 `400 INVALID_REQUEST`(`errors[].field = note`)
+        - 신고가 있는 이벤트면 판정 저장과 함께 신고 상태를 `REVIEWED`로 바꿉니다(한 트랜잭션)
+        - 판정 근거(`note`)는 신고한 주민의 상세 화면(U04)에도 공개됩니다(화면 정의서 v0.6 A08 주민 공개 안내)
+        - 저장 후 `GET /api/events/{event_id}`의 `verdict`와 U03 목록에 반영됩니다(주민에게는 신고한 이벤트의 판정만 보임)
+      operationId: createVerdict
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/EventId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VerdictRequest'
+            example:
+              verdict: FALSE_POSITIVE
+              note: 택배 상자를 들고 초인종을 누른 뒤 문 앞에 두고 떠남. 문 손잡이 조작 없음
+      responses:
+        '201':
+          description: 판정 저장
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VerdictResult'
+              example:
+                event_id: 8f1c2a7e-3b9d-4f4e-9a51-2c6d0e7b1a10
+                verdict:
+                  verdict: FALSE_POSITIVE
+                  note: 택배 상자를 들고 초인종을 누른 뒤 문 앞에 두고 떠남. 문 손잡이 조작 없음
+                  operator_id: 1
+                  created_at: '2026-11-03T09:05:00+09:00'
+                report_status: REVIEWED
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+          description: 입력 오류 (`INVALID_REQUEST`). 판정 값 오류, 근거 누락·공백이면 `errors[].field = note`
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: 이미 판정한 이벤트 (`VERDICT_ALREADY_EXISTS`)
+
+  /api/operator/export:
+    get:
+      tags: [운영자]
+      summary: 판정 완료 데이터 내보내기
+      description: |
+        판정 완료 데이터를 ZIP 하나로 내려받습니다(D-12, 화면 정의서 8.1). 화면은 없고 운영자가 수동으로 호출합니다(자동 재학습 없음). 허용 역할: OPERATOR.
+        - 대상: 판정 시각(`reviewed_at`)이 `from` 이상 `to` 미만인 이벤트. 판정 없는 이벤트는 넣지 않습니다
+        - ZIP 구성
+          - `events.json` 또는 `events.csv`(`format`에 따름): 이벤트당 1행, 항목은 `ExportRecord`
+          - `clips/<event_id>.mp4`: 학습 동의(`training_consent = true`)했고 아직 삭제되지 않은 클립만(D-11)
+        - `clip_file`은 ZIP 안 클립 경로이며 클립을 넣지 않은 행은 `null`입니다. 서버 저장 경로나 재생 URL은 쓰지 않습니다
+        - 클립은 30일 후 삭제되므로(D-11) 학습에 쓸 데이터는 그 안에 내보냅니다
+        - 재학습 입력을 클립에서 다시 만들 수 있게 클립 구간(`clip_started_at`·`clip_ended_at`)과 영역 정보(`zone_type`·`rect`·`door_lock_point`·`camera_width`·`camera_height`)를 함께 줍니다. 영역 정보는 내보내는 시점의 값입니다
+        - 필드 이름은 화면 정의서 8.1(AI 파트)을 따릅니다. DB 컬럼과 다른 곳: `operator_decision`=`verdict`, `decision_basis`=`note`, `reviewed_at`=판정 시각, `report_memo`=신고 `detail`
+      operationId: exportVerdicts
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: from
+          in: query
+          required: true
+          description: 판정 시각 시작(포함). `+`는 `%2B`로 인코딩합니다
+          schema:
+            type: string
+            format: date-time
+          example: '2026-11-01T00:00:00+09:00'
+        - name: to
+          in: query
+          required: true
+          description: 판정 시각 끝(포함하지 않음)
+          schema:
+            type: string
+            format: date-time
+          example: '2026-12-01T00:00:00+09:00'
+        - name: format
+          in: query
+          description: ZIP 안 메타데이터 형식. 기본 `json`
+          schema:
+            type: string
+            enum: [json, csv]
+            default: json
+      responses:
+        '200':
+          description: |
+            내보내기 ZIP. 파일 이름은 `Content-Disposition`으로 줍니다(예 `export_20261101_20261201.zip`).
+            대상이 없어도 빈 메타데이터 파일이 든 ZIP을 돌려줍니다.
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+              example: attachment; filename="export_20261101_20261201.zip"
+          content:
+            application/zip: {}
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
 
 components:
   securitySchemes:
@@ -831,6 +1423,547 @@ components:
         worker_version:
           type: string
           examples: ["0.1.0"]
+
+    ZoneType:
+      type: string
+      description: 감시영역 유형(D-04). PRIVATE 세대 전용, COMMON 공용
+      enum: [PRIVATE, COMMON]
+
+    ClipStatus:
+      type: string
+      description: |
+        클립 상태(contracts 3.3, D-11). PREPARING 업로드 전(클립 준비 중), READY 재생 가능, EXPIRED 30일 보관 후 삭제(보관 만료).
+        DB에 상태 컬럼은 없고 `event.clip_key`·`clip_deleted_at`으로 계산합니다(tables.md 3.8)
+      enum: [PREPARING, READY, EXPIRED]
+
+    ReportReason:
+      type: string
+      description: 오탐 신고 사유(U05, `fp_report.reason` CHECK). RESIDENT_ENTRY 입주민·가족 출입, VISITOR_DELIVERY 방문객·배달·택배, MAINTENANCE 시설 점검·관리 작업, OTHER 기타
+      enum: [RESIDENT_ENTRY, VISITOR_DELIVERY, MAINTENANCE, OTHER]
+
+    UnitRef:
+      type: object
+      required: [unit_id, name]
+      properties:
+        unit_id:
+          type: integer
+          format: int64
+          examples: [2]
+        name:
+          type: string
+          examples: ["201호"]
+
+    CurrentResponse:
+      type: object
+      description: 현재 응답(이벤트 기준 가장 최근 응답, D-06)
+      required: [response, user_id, created_at]
+      properties:
+        response:
+          $ref: '#/components/schemas/UserResponse'
+        user_id:
+          type: integer
+          format: int64
+          description: 응답한 사용자
+          examples: [3]
+        created_at:
+          type: string
+          format: date-time
+          examples: ["2026-11-02T22:20:11+09:00"]
+
+    ReportDetail:
+      type: object
+      description: 오탐 신고 내용(D-06, D-07, D-11)
+      required: [report_id, reason, detail, training_consent, status, reporter_user_id, created_at]
+      properties:
+        report_id:
+          type: integer
+          format: int64
+          examples: [12]
+        reason:
+          $ref: '#/components/schemas/ReportReason'
+        detail:
+          type: [string, 'null']
+          description: 추가 설명(선택)
+          examples: ["택배 기사님이었어요"]
+        training_consent:
+          type: boolean
+          description: 학습 활용 동의(D-11). 동의하지 않은 신고는 운영자 검토에만 씁니다
+        status:
+          $ref: '#/components/schemas/ReportStatus'
+        reporter_user_id:
+          type: [integer, 'null']
+          format: int64
+          description: 신고자. 운영자에게만 값이 있습니다
+          examples: [3]
+        created_at:
+          type: string
+          format: date-time
+          description: 신고 접수 시각
+          examples: ["2026-11-02T22:20:11+09:00"]
+
+    VerdictDetail:
+      type: object
+      description: 운영자 판정(D-06). 이벤트당 1회이며 저장 후 바뀌지 않습니다
+      required: [verdict, note, operator_id, created_at]
+      properties:
+        verdict:
+          $ref: '#/components/schemas/Verdict'
+        note:
+          type: string
+          description: 판정 근거. 신고한 주민에게도 공개됩니다(화면 정의서 v0.6 A08 주민 공개 안내)
+          examples: ["택배 상자를 들고 초인종을 누른 뒤 문 앞에 두고 떠남"]
+        operator_id:
+          type: [integer, 'null']
+          format: int64
+          description: 판정한 운영자. 운영자에게만 값이 있습니다
+          examples: [1]
+        created_at:
+          type: string
+          format: date-time
+          description: 판정 시각
+          examples: ["2026-11-03T09:05:00+09:00"]
+
+    EventDetail:
+      type: object
+      description: U04 이벤트 상세
+      required: [event_id, camera_id, zone_id, zone_name, zone_type, units, level, action, status, started_at, ended_at, received_at, confidence, model_version, clip_status, clip_url, clip_url_expires_at, my_view, confirmed, current_response, response_locked, report_status, report, verdict, operator_checked_at, repeat_analysis]
+      properties:
+        event_id:
+          type: string
+          format: uuid
+          examples: ["8f1c2a7e-3b9d-4f4e-9a51-2c6d0e7b1a10"]
+        camera_id:
+          type: string
+          examples: ["cam-01"]
+        zone_id:
+          type: string
+          examples: ["zone-201-door"]
+        zone_name:
+          type: string
+          description: 위치 표시명
+          examples: ["201호 현관"]
+        zone_type:
+          $ref: '#/components/schemas/ZoneType'
+        units:
+          type: array
+          description: 이 영역에 매핑된 세대. 공용 영역은 빈 배열
+          items:
+            $ref: '#/components/schemas/UnitRef'
+        level:
+          $ref: '#/components/schemas/Level'
+        action:
+          $ref: '#/components/schemas/Action'
+        status:
+          $ref: '#/components/schemas/EventStatus'
+        started_at:
+          type: string
+          format: date-time
+          description: 감지 시각
+          examples: ["2026-11-02T22:14:05+09:00"]
+        ended_at:
+          type: [string, 'null']
+          format: date-time
+          description: 마지막 감지 시각. 진행 중이면 `null`
+          examples: ["2026-11-02T22:14:48+09:00"]
+        received_at:
+          type: string
+          format: date-time
+          description: 백엔드 수신 시각. `started_at`과 1분 이상 차이 나면 지연 도착(D-10)
+          examples: ["2026-11-02T22:14:06+09:00"]
+        confidence:
+          type: [number, 'null']
+          minimum: 0
+          maximum: 1
+          description: 모델 신뢰도. 운영자에게만 값이 있습니다(D-05)
+          examples: [0.95]
+        model_version:
+          type: [string, 'null']
+          description: 모델 버전. 운영자에게만 값이 있습니다
+          examples: ["door-gru-0.1"]
+        clip_status:
+          $ref: '#/components/schemas/ClipStatus'
+        clip_url:
+          type: [string, 'null']
+          format: uri
+          description: |
+            만료되는 재생 URL. `READY`일 때만 값이 있습니다. `<video src>`에 그대로 넣으면 됩니다.
+            로컬 개발은 `http://localhost:8080/api/clips/{event_id}?expires=...&signature=...`, 배포는 객체 스토리지 서명 URL입니다
+          examples: ["http://localhost:8080/api/clips/8f1c2a7e-3b9d-4f4e-9a51-2c6d0e7b1a10?expires=1793582400&signature=3q2-7wEXAMPLE"]
+        clip_url_expires_at:
+          type: [string, 'null']
+          format: date-time
+          description: 재생 URL 만료 시각. `READY`일 때만 값이 있습니다
+        my_view:
+          type: object
+          description: 로그인한 사용자 본인의 열람 기록(이번 호출로 갱신된 값)
+          required: [first_viewed_at, last_viewed_at]
+          properties:
+            first_viewed_at:
+              type: string
+              format: date-time
+            last_viewed_at:
+              type: string
+              format: date-time
+        confirmed:
+          type: boolean
+          description: 이 이벤트에 응답이 있는지(미확인 false / 확인 완료 true). 세대 단위
+        current_response:
+          description: 현재 응답. 응답이 없으면 `null`
+          oneOf:
+            - $ref: '#/components/schemas/CurrentResponse'
+            - type: 'null'
+        response_locked:
+          type: boolean
+          description: 오탐 신고가 접수돼 응답을 바꿀 수 없으면 `true`
+        report_status:
+          description: 오탐 신고 상태. 신고가 없으면 `null`
+          oneOf:
+            - $ref: '#/components/schemas/ReportStatus'
+            - type: 'null'
+        report:
+          description: 오탐 신고 내용. 신고가 없으면 `null`
+          oneOf:
+            - $ref: '#/components/schemas/ReportDetail'
+            - type: 'null'
+        verdict:
+          description: 운영자 판정. 판정 전이면 `null`. 주민에게는 오탐 신고한 이벤트의 판정만 보입니다(D-06)
+          oneOf:
+            - $ref: '#/components/schemas/VerdictDetail'
+            - type: 'null'
+        operator_checked_at:
+          type: [string, 'null']
+          format: date-time
+          description: 운영자 확인 처리 시각(A07, Should). 운영자에게만 값이 있습니다
+        repeat_analysis:
+          type: [object, 'null']
+          description: 반복 이벤트 분석 결과(D-15, BE-11 서호진). 모양이 정해지기 전까지 `null`
+
+    ResponseRequest:
+      type: object
+      required: [response]
+      properties:
+        response:
+          type: string
+          description: SUSPICIOUS 실제 의심 상황이에요, UNSURE 잘 모르겠어요. NORMAL은 받지 않습니다(오탐 신고 API 사용)
+          enum: [SUSPICIOUS, UNSURE]
+
+    ResponseResult:
+      type: object
+      required: [event_id, confirmed, current_response, response_locked]
+      properties:
+        event_id:
+          type: string
+          format: uuid
+        confirmed:
+          type: boolean
+          description: 응답을 저장했으므로 항상 `true`
+        current_response:
+          $ref: '#/components/schemas/CurrentResponse'
+        response_locked:
+          type: boolean
+          description: 응답 저장 후에도 신고 전이라 `false`
+
+    ReportRequest:
+      type: object
+      required: [reason, training_consent]
+      properties:
+        reason:
+          $ref: '#/components/schemas/ReportReason'
+        detail:
+          type: [string, 'null']
+          maxLength: 1000
+          description: 추가 설명(선택)
+        training_consent:
+          type: boolean
+          default: false
+          description: 학습 활용 동의(D-11)
+
+    ReportResult:
+      type: object
+      description: 오탐 신고 결과. U06(접수 결과)에 그대로 씁니다
+      required: [event_id, confirmed, current_response, response_locked, report_status, report]
+      properties:
+        event_id:
+          type: string
+          format: uuid
+        confirmed:
+          type: boolean
+        current_response:
+          $ref: '#/components/schemas/CurrentResponse'
+        response_locked:
+          type: boolean
+          const: true
+        report_status:
+          $ref: '#/components/schemas/ReportStatus'
+        report:
+          $ref: '#/components/schemas/ReportDetail'
+
+    ReportListItem:
+      type: object
+      description: A08 신고 목록 한 줄
+      required: [report_id, event_id, camera_id, zone_id, zone_name, units, level, action, started_at, clip_status, reason, detail, training_consent, status, reporter_user_id, created_at, verdict]
+      properties:
+        report_id:
+          type: integer
+          format: int64
+        event_id:
+          type: string
+          format: uuid
+        camera_id:
+          type: string
+        zone_id:
+          type: string
+        zone_name:
+          type: string
+        units:
+          type: array
+          items:
+            $ref: '#/components/schemas/UnitRef'
+        level:
+          $ref: '#/components/schemas/Level'
+        action:
+          $ref: '#/components/schemas/Action'
+        started_at:
+          type: string
+          format: date-time
+          description: 감지 시각
+        clip_status:
+          $ref: '#/components/schemas/ClipStatus'
+        reason:
+          $ref: '#/components/schemas/ReportReason'
+        detail:
+          type: [string, 'null']
+        training_consent:
+          type: boolean
+        status:
+          $ref: '#/components/schemas/ReportStatus'
+        reporter_user_id:
+          type: integer
+          format: int64
+        created_at:
+          type: string
+          format: date-time
+          description: 신고 접수 시각
+        verdict:
+          description: 판정 값. 검토 대기면 `null`
+          oneOf:
+            - $ref: '#/components/schemas/Verdict'
+            - type: 'null'
+
+    ReportListResponse:
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/ReportListItem'
+
+    VerdictRequest:
+      type: object
+      required: [verdict, note]
+      properties:
+        verdict:
+          $ref: '#/components/schemas/Verdict'
+        note:
+          type: string
+          minLength: 1
+          description: 판정 근거(필수, 공백만은 안 됨)
+
+    VerdictResult:
+      type: object
+      required: [event_id, verdict, report_status]
+      properties:
+        event_id:
+          type: string
+          format: uuid
+        verdict:
+          $ref: '#/components/schemas/VerdictDetail'
+        report_status:
+          description: 신고가 있으면 `REVIEWED`, 신고 없는 이벤트(A07 일반 판정)는 `null`
+          oneOf:
+            - $ref: '#/components/schemas/ReportStatus'
+            - type: 'null'
+
+    ExportRecord:
+      type: object
+      description: |
+        내보내기 ZIP의 `events.json`(배열) 또는 `events.csv`(행) 한 건. 화면 정의서 8.1 출력 항목입니다.
+        CSV에서 `null`은 빈 칸입니다.
+      required: [event_id, camera_id, zone_id, level, action, started_at, ended_at, confidence, model_version, clip_file, clip_started_at, clip_ended_at, zone_type, rect, door_lock_point, camera_width, camera_height, user_response, report_reason, report_memo, training_consent, operator_decision, decision_basis, reviewed_at]
+      properties:
+        event_id:
+          type: string
+          format: uuid
+        camera_id:
+          type: string
+        zone_id:
+          type: string
+        level:
+          $ref: '#/components/schemas/Level'
+        action:
+          $ref: '#/components/schemas/Action'
+        started_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: [string, 'null']
+          format: date-time
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+        model_version:
+          type: string
+        clip_file:
+          type: [string, 'null']
+          description: ZIP 안 클립 경로. 동의 없음·준비 전·보관 만료면 `null`
+          examples: ["clips/8f1c2a7e-3b9d-4f4e-9a51-2c6d0e7b1a10.mp4"]
+        clip_started_at:
+          type: [string, 'null']
+          format: date-time
+          description: 클립 시작 시각(`started_at` − 5초). 클립 안에서 이벤트 구간 위치를 계산할 때 씁니다. `clip_file`이 `null`이면 `null`
+          examples: ["2026-11-02T22:14:00+09:00"]
+        clip_ended_at:
+          type: [string, 'null']
+          format: date-time
+          description: 클립 끝 시각(`ended_at` + 5초). `clip_file`이 `null`이면 `null`
+          examples: ["2026-11-02T22:14:53+09:00"]
+        zone_type:
+          $ref: '#/components/schemas/ZoneType'
+        rect:
+          $ref: '#/components/schemas/Rect'
+          description: 감시영역 사각형(0~1 정규화, D-16). 내보내는 시점의 값
+        door_lock_point:
+          description: 도어락 위치(0~1 정규화, D-16). 모델 입력의 16번째 점. 공용 영역은 없으면 `null`. 내보내는 시점의 값
+          oneOf:
+            - $ref: '#/components/schemas/Point'
+            - type: 'null'
+        camera_width:
+          type: integer
+          minimum: 1
+          description: 카메라 원본 가로 해상도(px). 정규화 좌표를 픽셀로 바꿀 때 씁니다
+          examples: [1920]
+        camera_height:
+          type: integer
+          minimum: 1
+          description: 카메라 원본 세로 해상도(px)
+          examples: [1080]
+        user_response:
+          description: 현재 응답. 없으면 `null`
+          oneOf:
+            - $ref: '#/components/schemas/UserResponse'
+            - type: 'null'
+        report_reason:
+          description: 신고 사유. 신고가 없으면 `null`
+          oneOf:
+            - $ref: '#/components/schemas/ReportReason'
+            - type: 'null'
+        report_memo:
+          type: [string, 'null']
+          description: 신고 추가 설명
+        training_consent:
+          type: boolean
+          description: 신고가 없으면 `false`
+        operator_decision:
+          $ref: '#/components/schemas/Verdict'
+        decision_basis:
+          type: string
+          description: 판정 근거
+        reviewed_at:
+          type: string
+          format: date-time
+          description: 판정 시각
+
+    ClipUploadResult:
+      type: object
+      description: contracts 3.3 응답
+      required: [event_id, clip_ready]
+      properties:
+        event_id:
+          type: string
+          format: uuid
+        clip_ready:
+          type: boolean
+          const: true
+
+    Rect:
+      type: object
+      description: 감시영역 사각형. 원본 전체 프레임 기준 0~1, 좌상단 원점(D-16). `x + width ≤ 1`, `y + height ≤ 1`
+      required: [x, y, width, height]
+      properties:
+        x:
+          type: number
+          minimum: 0
+          exclusiveMaximum: 1
+        y:
+          type: number
+          minimum: 0
+          exclusiveMaximum: 1
+        width:
+          type: number
+          exclusiveMinimum: 0
+          maximum: 1
+        height:
+          type: number
+          exclusiveMinimum: 0
+          maximum: 1
+
+    Point:
+      type: object
+      description: 도어락 위치 한 점. 0~1 정규화(D-16)
+      required: [x, y]
+      properties:
+        x:
+          type: number
+          minimum: 0
+          maximum: 1
+        y:
+          type: number
+          minimum: 0
+          maximum: 1
+
+    CameraZone:
+      type: object
+      required: [zone_id, type, rect, door_lock_point]
+      properties:
+        zone_id:
+          type: string
+        type:
+          $ref: '#/components/schemas/ZoneType'
+        rect:
+          $ref: '#/components/schemas/Rect'
+        door_lock_point:
+          description: 세대 전용(`PRIVATE`)은 항상 있음. 공용(`COMMON`)은 없으면 `null`
+          oneOf:
+            - $ref: '#/components/schemas/Point'
+            - type: 'null'
+
+    CameraConfig:
+      type: object
+      description: contracts 3.4 응답
+      required: [camera_id, width, height, zones, updated_at]
+      properties:
+        camera_id:
+          type: string
+        width:
+          type: integer
+          minimum: 1
+          description: 원본 가로 해상도(px)
+        height:
+          type: integer
+          minimum: 1
+          description: 원본 세로 해상도(px)
+        zones:
+          type: array
+          items:
+            $ref: '#/components/schemas/CameraZone'
+        updated_at:
+          type: string
+          format: date-time
+          description: 영역이 마지막으로 바뀐 시각. 바뀌면 워커가 영역을 교체합니다
 
   parameters:
     Page:
