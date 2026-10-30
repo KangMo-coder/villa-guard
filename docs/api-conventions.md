@@ -1,7 +1,7 @@
 # API 공통 규약 (BE-2)
 
 > 상태: **초안** · BE-2 · 작성 서호진 · 리뷰 남주연, 이창현, 강원모
-> 기준: 결정 문서 v2.9, `docs/contracts.md`(확정), 노션 공통 규약 'API 목록(초안)'·'데이터 모델', `docs/tables.md`(#45), 화면 정의서 10/16(8.2절 화면별 API 요청), 작업 명세 BE 분담(10/13 재분배)
+> 기준: 결정 문서 v2.11, `docs/contracts.md`(확정), 노션 공통 규약 'API 목록(초안)'·'데이터 모델', `docs/tables.md`(#45), 화면 정의서 10/16(8.2절 화면별 API 요청), 작업 명세 BE 분담(10/13 재분배)
 > 주민·운영자 웹 API를 BE 담당 두 명이 나눠 정의해도 모양이 같도록 맞추는 규칙입니다.
 > AI 워커 API 6개는 `docs/contracts.md`로 확정된 계약이라 그대로 따릅니다. 주민·운영자 API는 노션 공통 규약 'API 목록(초안)'에서 출발해 BE-2에서 확정하며 바꾼 곳은 8장에 표시합니다.
 
@@ -11,7 +11,7 @@
 
 - 모든 API는 `/api`로 시작합니다. 상태 확인 `GET /health`만 예외입니다.
 - 요청·응답 본문은 기본적으로 JSON(UTF-8)입니다. 파일 업로드는 `multipart/form-data`, 파일 다운로드(예: 내보내기)는 해당 파일 형식의 Content-Type을 씁니다.
-- 배포 환경에서는 HTTPS로만 호출합니다.
+- 시연 배포는 HTTP 기준입니다(D-14). 학과 AWS에서 443 포트를 열 수 있으면 HTTPS로 바꿉니다.
 
 ## 2. 경로 규칙
 
@@ -223,7 +223,7 @@ ErrorResponse:
 | 선택 | 텔레그램 | `POST /api/telegram/webhook` | 텔레그램 서버가 호출. webhook으로 바꿀 때만 (아래 참고) (추가) | BE-9 |
 
 - **`repeat_analysis`:** 새 경로가 아니라 `GET /api/events/{event_id}`와 A07 목록 응답에 붙는 필드입니다. 판단 근거(집계 기간, 영역, 이벤트 수·목록)를 담습니다(D-15, contracts 5장). 필드 모양은 서호진이 정하고 상세·목록 API 담당과 맞춥니다.
-- **텔레그램 webhook:** 개발·시연은 long polling으로 하고 배포 후 webhook으로 바꿀 수 있습니다(D-03). 바꾸면 텔레그램 서버가 이 경로로 Start 메시지를 보냅니다. FE는 호출하지 않으며 JWT 대신 텔레그램 `X-Telegram-Bot-Api-Secret-Token` 헤더로 확인합니다.
+- **텔레그램 webhook:** 개발·시연은 long polling으로 합니다. 학과 AWS는 HTTP 기준이라 long polling을 유지하고 공개 HTTPS 주소가 생기면 webhook으로 바꿀 수 있습니다(D-03, D-14). 바꾸면 텔레그램 서버가 이 경로로 Start 메시지를 보냅니다. FE는 호출하지 않으며 JWT 대신 텔레그램 `X-Telegram-Bot-Api-Secret-Token` 헤더로 확인합니다.
 - **API가 아닌 서버 내부 작업(서호진):** 아래는 서버 안에서 처리되어 API 명세에는 넣지 않습니다.
     - 알림 발송 작업자와 재시도(notification outbox)
     - 카메라 끊김 감지 스케줄러와 장애·복구 알림(D-10)
