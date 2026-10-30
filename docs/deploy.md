@@ -76,7 +76,7 @@ infra/
 | `application.yml` | DB 접속 정보를 환경 변수 `DB_URL`·`DB_USER`·`DB_PASSWORD`로 받습니다. 연결 풀 5개. `initialization-fail-timeout: -1`로 DB가 안 붙어도 앱은 떠서 `/api/health`로 원인을 볼 수 있습니다 |
 | `Dockerfile` | `eclipse-temurin:21-jre`에 `app.jar`를 넣어 실행합니다. `TZ=Asia/Seoul`, `JAVA_OPTS="-Xms128m -Xmx512m"` |
 | `docker-compose.yml` | `app`(내부 8080만 노출, `.env` 읽음, 메모리 상한 768MiB)과 `nginx`(80 공개). 둘 다 `restart: unless-stopped`라 인스턴스를 다시 켜면 자동으로 뜹니다 |
-| `nginx.conf` | `/api/`는 `app:8080`으로 프록시, 나머지는 `web/` 정적 파일. 업로드 상한 20MB |
+| `nginx.conf` | `/api/`와 `/health`는 `app:8080`으로 프록시, 나머지는 `web/` 정적 파일. 업로드 상한 60MB(클립 50MB보다 크게 두어 초과 요청을 Spring이 계약대로 413으로 응답) |
 | `web/index.html` | 접속하면 `/api/health`를 불러 "서버와 DB 모두 정상이에요." 또는 실패 원인을 보여 줍니다 |
 | `.env.example` | `DB_URL=jdbc:mysql://<RDS 엔드포인트>:3306/villa_guard?serverTimezone=Asia/Seoul&characterEncoding=UTF-8`, `DB_USER`, `DB_PASSWORD` 자리 |
 
