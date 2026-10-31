@@ -14,8 +14,12 @@ public enum ErrorCode {
 	LOGIN_FAILED(HttpStatus.UNAUTHORIZED, "아이디 또는 비밀번호를 확인해 주세요."),
 	FORBIDDEN(HttpStatus.FORBIDDEN, "접근 권한이 없어요."),
 	NOT_FOUND(HttpStatus.NOT_FOUND, "대상을 찾을 수 없어요."),
-	// PAYLOAD_TOO_LARGE(413)는 클립 업로드(BE-9)에서 contracts 문구와 함께 추가
-	// INTERNAL_ERROR 문구는 명세에 정해진 예시가 없어 임시 문구 (PR에서 확인 요청)
+	/** 경로는 있지만 HTTP 메서드가 다름 (#60 리뷰: api-conventions 6.2에 추가 예정) */
+	METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "지원하지 않는 요청 방식이에요."),
+	/** Content-Type이 맞지 않음 (#60 리뷰: api-conventions 6.2에 추가 예정) */
+	UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "지원하지 않는 요청 형식이에요."),
+	// PAYLOAD_TOO_LARGE(413)는 클립 업로드(BE-9)에서 contracts 문구와 함께 추가.
+	// Spring 7의 HttpStatus 413 이름은 CONTENT_TOO_LARGE라서 업로드 크기 초과는 직접 PAYLOAD_TOO_LARGE로 매핑해야 함
 	INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "서버 오류가 발생했어요. 잠시 후 다시 시도해 주세요.");
 
 	private final HttpStatus status;

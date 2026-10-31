@@ -88,6 +88,10 @@ public class SecurityConfig {
 			if (swaggerEnabled) {
 				auth.requestMatchers(SWAGGER).permitAll();
 			}
+			else {
+				// 배포(Swagger 꺼짐)에서는 jar에 들어 있는 openapi.yaml도 로그인 사용자에게 내주지 않음 (#60 리뷰)
+				auth.requestMatchers(SWAGGER).denyAll();
+			}
 			auth
 				// 내 정보는 주민·운영자 모두. 그 아래 /api/me/** 는 주민 전용 (api-conventions 2장)
 				.requestMatchers(HttpMethod.GET, "/api/me").hasAnyRole(resident, operator)
