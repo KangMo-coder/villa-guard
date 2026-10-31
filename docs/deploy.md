@@ -210,6 +210,8 @@ docker compose logs -f app       # 오류 없는지 보고 Ctrl+C
 | S3 | 역할로 ls·업로드·삭제 성공 |
 | 바깥 HTTPS | `api.telegram.org` 302 (연결 정상) |
 | 컨테이너 | app·nginx 모두 Up |
+| DB 세션 시간대 (10/31) | `/api/health`의 db_time_zone `Asia/Seoul`, db_time 한국 시간 (스모크 앱) |
+| JVM·nginx (10/31) | 컨테이너 시간 KST, JAVA_OPTS `-Duser.timezone=Asia/Seoul`, `/health`가 앱으로 전달됨 |
 
 메모리 (스모크 앱, 요청 없는 상태)
 
