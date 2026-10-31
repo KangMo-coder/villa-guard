@@ -1,0 +1,14 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: villa-guard-smoke
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 5
+      # DB가 안 붙어도 앱은 뜨게 해서 /api/health로 원인을 볼 수 있게 해요
+      initialization-fail-timeout: -1
