@@ -5,7 +5,7 @@
 
 사용법 (레포 루트에서, 한 줄로 npz + 스켈레톤 그림까지):
   python ai/tools/extract_pose.py --videos <영상 폴더> --labels ai/labeling/labels_place08.csv <다른 라벨 CSV ...> \
-      --segments segments_outsidedoor_05.csv --out ai/data/climb --device cuda
+      --segments segments_outsidedoor_05.csv --exclude-clips ai/labeling/exclude_clips.csv --out ai/data/climb --device cuda
 
   # CPU로 1클립만 먼저 시험 (가벼운 모델)
   python ai/tools/extract_pose.py --videos <영상 폴더> --labels ai/labeling/labels_place08.csv --out runs/pose_test \
@@ -81,6 +81,22 @@ def find_videos(roots):
                     sys.exit(f"같은 파일명이 여러 폴더에 있습니다: {name}")
                 out[name] = p
     return out
+
+
+def read_exclude(paths):
+    """제외 목록 CSV(열: video, reason) → {영상 파일명: 사유}. 확장자 없이 적어도 됨."""
+    out = {}
+    for path in paths:
+        with open(path, newline="", encoding="utf-8-sig") as f:
+            for r in csv.DictReader(f):
+                v = os.path.basename((r.get("video") or "").strip())
+                if v and not v.startswith("#"):
+                    out[v] = (r.get("reason") or "").strip()
+    return out
+
+
+def is_excluded(name, excl):
+    return name in excl or os.path.splitext(name)[0] in excl
 
 
 def read_segments(label_csvs, segment_csvs, xml_walking, xml_pulling="none"):
@@ -356,6 +372,8 @@ def main():
     ap.add_argument("--videos", nargs="+", required=True, help="영상 파일 또는 폴더 (하위 폴더 포함)")
     ap.add_argument("--labels", nargs="*", default=[], help="라벨 도구 CSV (video, action, start_frame, end_frame)")
     ap.add_argument("--segments", nargs="*", default=[], help="count_labels.py xml 출력 CSV (xml walking 음성용)")
+    ap.add_argument("--exclude-clips", nargs="*", default=[],
+                    help="제외 목록 CSV (열: video, reason). 추적 오류 등으로 쓰지 않을 영상. 예: ai/labeling/exclude_clips.csv")
     ap.add_argument("--xml-walking", choices=["unlabeled-videos", "all", "none"], default="unlabeled-videos",
                     help="xml walking 구간을 음성으로 쓸 범위 (기본: 우리가 다시 표시하지 않은 영상만)")
     ap.add_argument("--xml-pulling", choices=["none", "unlabeled-videos", "all"], default="none",
@@ -400,6 +418,14 @@ def main():
         no_video = sorted(set(segs) - set(videos))
         if no_video:
             print(f"※ 라벨은 있지만 영상이 없는 {len(no_video)}개는 건너뜀: {no_video[:3]}{' ...' if len(no_video) > 3 else ''}")
+    excl = read_exclude(args.exclude_clips)
+    excluded_clips = {v: (excl.get(v) or excl.get(os.path.splitext(v)[0], "")) for v in targets if is_excluded(v, excl)}
+    if excluded_clips:
+        targets = [v for v in targets if v not in excluded_clips]
+        print(f"※ 제외 목록으로 {len(excluded_clips)}개 영상 제외: {sorted(excluded_clips)}")
+    unmatched = sorted(v for v in excl if not any(v in (t, os.path.splitext(t)[0]) for t in excluded_clips))
+    if unmatched:
+        print(f"※ 제외 목록에 있지만 이번 입력에 없는 영상 {len(unmatched)}개 (오타 확인): {unmatched[:3]}")
     if args.limit_clips:
         targets = targets[:args.limit_clips]
     if not targets:
@@ -510,6 +536,7 @@ def main():
                                  "by_clip": dict(added),
                                  "rule": "purity 통과 또는 (라벨 도구 양성 구간이 구간 안에 통째로 포함 + pulling·walking 없음)"},
             "frames_without_person": dict(no_person),
+            "excluded_clips": excluded_clips,
             "xml_segments": dict(n_xml),
             "tracking": {"version": TRACKER_VERSION, "by_clip": tracking,
                          "note": "이번 실행에서 새로 추정한 클립만 (캐시 사용 클립은 없음). held=놓친 프레임, lost=기억 초과로 초기화"},
