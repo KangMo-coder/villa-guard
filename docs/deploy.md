@@ -239,3 +239,6 @@ docker compose logs -f app       # 오류 없는지 보고 Ctrl+C
 - [ ] BE 기능 배포 전에 `villa_guard`에만 권한이 있는 앱 전용 DB 계정을 만들어 `DB_USER`를 교체 (권한 범위는 스키마 생성 방식에 맞춰 BE-3·BE-7과 정함)
 - [ ] BE-3 jar 배포 때 `.env`에 `JWT_SECRET`, `WORKER_API_KEY` 추가 (`.env.example`은 BE-3 PR에서 추가)
 - [ ] 새 PC에서 로컬 실행 한 번에 성공하는 절차 (완료 기준)
+- [ ] 첫 배포 때 스키마(V1)와 기본 시드(V1.1)를 함께 적용 (V2 이후에 1.1을 넣으면 Flyway 검증 실패)
+- [ ] 첫 배포 직후 시드 계정 비밀번호를 UPDATE로 바꾸고 token_version 올리기 (새 해시는 레포에 두지 않음, 바꾸기 전에는 서버 주소 공유하지 않기)
+- [ ] RDS에 villa_app 계정 생성(villa_guard.* 전체 권한)하고 DB_USER 교체
