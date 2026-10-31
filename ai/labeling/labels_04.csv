@@ -1,0 +1,113 @@
+﻿video,action,start_frame,end_frame,start_sec,end_sec,labeler,note
+150-5_cam01_trespass02_place01_night_spring.mp4,pulling,7899,8032,263.563,268.001,유나영,
+150-5_cam01_trespass02_place01_night_spring.mp4,pulling,9291,9475,310.010,316.149,유나영,추가 pulling 장면 9291-9475
+150-5_cam01_trespass02_place01_night_summer.mp4,pulling,8129,8349,271.238,278.578,유나영,추가 pulling 장면 8129-8349
+150-5_cam02_trespass02_place01_night_spring.mp4,pulling,9320,9496,310.977,316.850,유나영,추가 pulling 장면 9320-9496
+150-5_cam02_trespass02_place01_night_summer.mp4,pulling,8150,8350,271.938,278.612,유나영,추가 pulling 장면 8150-8350
+150-6_cam01_trespass02_place01_night_spring.mp4,pulling,8972,9091,299.366,303.336,유나영,추가 pulling 장면 8972-9091
+150-6_cam01_trespass02_place01_night_summer.mp4,pulling,9181,9361,306.339,312.345,유나영,추가 pulling 장면 9181-9361
+150-6_cam02_trespass02_place01_night_spring.mp4,pulling,9089,9116,303.270,304.171,유나영,"pulling 장면이 있으나, 몸이 가려져 잘 보이지 않음"
+150-6_cam02_trespass02_place01_night_summer.mp4,pulling,9287,9383,309.876,313.079,유나영,추가 pulling 장면 9287-9383
+151-1_cam01_trespass01_place03_night_spring.mp4,climb_wall,2994,3128,99.900,104.371,유나영,attempt=fail;담을 넘으려고 시도하였으나 실패한 장면
+151-1_cam01_trespass01_place03_night_spring.mp4,climb_wall,8214,8367,274.074,279.179,유나영,도움닫기 하는 부분이 가려짐
+151-1_cam01_trespass01_place03_night_spring.mp4,walking,8755,8842,292.125,295.028,유나영,
+151-1_cam01_trespass01_place03_night_spring.mp4,walking,8931,8976,297.998,299.499,유나영,
+151-1_cam01_trespass01_place03_night_summer.mp4,climb_wall,7679,8006,256.223,267.134,유나영,
+151-1_cam01_trespass01_place03_night_summer.mp4,walking,8459,8512,282.249,284.017,유나영,
+151-1_cam02_trespass01_place03_night_spring.mp4,climb_wall,8191,8354,273.306,278.745,유나영,
+151-1_cam02_trespass01_place03_night_spring.mp4,walking,8690,8802,289.956,293.693,유나영,
+151-1_cam02_trespass01_place03_night_spring.mp4,walking,8914,8990,297.430,299.966,유나영,
+151-1_cam02_trespass01_place03_night_summer.mp4,climb_wall,7683,7967,256.356,265.832,유나영,
+151-2_cam01_trespass01_place03_night_spring.mp4,climb_wall,6668,6783,222.489,226.326,유나영,
+151-2_cam01_trespass01_place03_night_summer.mp4,climb_wall,7896,8026,263.463,267.801,유나영,
+151-2_cam02_trespass01_place03_night_spring.mp4,climb_wall,6671,6772,222.589,225.959,유나영,
+151-2_cam02_trespass01_place03_night_summer.mp4,climb_wall,7904,8020,263.730,267.601,유나영,
+151-3_cam01_trespass01_place03_night_spring.mp4,climb_wall,6016,6231,200.734,207.908,유나영,
+151-3_cam01_trespass01_place03_night_summer.mp4,climb_wall,7754,7883,258.725,263.029,유나영,
+151-3_cam02_trespass01_place03_night_spring.mp4,climb_wall,6040,6242,201.535,208.275,유나영,
+151-3_cam02_trespass01_place03_night_summer.mp4,climb_wall,8021,8160,267.634,272.272,유나영,
+151-4_cam01_trespass01_place03_night_spring.mp4,climb_wall,6012,6341,200.600,211.578,유나영,
+151-4_cam01_trespass01_place03_night_summer.mp4,climb_wall,7078,7185,236.169,239.739,유나영,
+151-4_cam02_trespass01_place03_night_spring.mp4,climb_wall,6021,6344,200.901,211.678,유나영,
+151-4_cam02_trespass01_place03_night_summer.mp4,climb_wall,7050,7165,235.235,239.072,유나영,runup_start=7005;runup=run
+151-5_cam01_trespass01_place03_night_spring.mp4,climb_wall,6469,6631,215.849,221.254,유나영,착지 모습이 벽 뒤에 가려짐
+151-5_cam01_trespass01_place03_night_summer.mp4,climb_wall,6667,6771,222.456,225.926,유나영,
+151-5_cam02_trespass01_place03_night_spring.mp4,climb_wall,6462,6607,215.615,220.454,유나영,
+151-5_cam02_trespass01_place03_night_summer.mp4,climb_wall,6664,6769,222.355,225.859,유나영,
+151-6_cam01_trespass01_place03_night_spring.mp4,climb_wall,6407,7060,213.780,235.569,유나영,담 위에 앉아있다가 뛰어내림
+151-6_cam01_trespass01_place03_night_summer.mp4,climb_wall,6704,7416,223.690,247.447,유나영,
+151-6_cam02_trespass01_place03_night_spring.mp4,climb_wall,6392,7055,213.280,235.402,유나영,
+151-6_cam02_trespass01_place03_night_summer.mp4,climb_wall,6721,7449,224.257,248.548,유나영,runup_start=6663;runup=run
+152-1_cam01_trespass02_place02_day_spring.mp4,pulling,6095,6209,203.370,207.174,유나영,추가 pulling 지점
+152-1_cam01_trespass02_place02_day_spring.mp4,pulling,6260,6387,208.875,213.113,유나영,추가 pulling 지점
+152-1_cam01_trespass02_place02_day_spring.mp4,pulling,6758,6924,225.492,231.031,유나영,추가 pulling 지점
+152-1_cam01_trespass02_place02_day_spring.mp4,pulling,6963,7186,232.332,239.773,유나영,추가 pulling 지점
+152-1_cam01_trespass02_place02_day_spring.mp4,pulling,7986,8122,266.466,271.004,유나영,추가 pulling 지점
+152-1_cam01_trespass02_place02_day_summer.mp4,pulling,3579,3711,119.419,123.824,유나영,
+152-1_cam01_trespass02_place02_day_summer.mp4,pulling,5268,5391,175.776,179.880,유나영,
+152-1_cam01_trespass02_place02_day_summer.mp4,pulling,6426,6531,214.414,217.918,유나영,
+152-1_cam01_trespass02_place02_day_summer.mp4,pulling,6624,6909,221.021,230.530,유나영,
+152-1_cam02_trespass02_place02_day_spring.mp4,pulling,2033,2211,67.834,73.774,유나영,추가 pulling 지점
+152-1_cam02_trespass02_place02_day_spring.mp4,pulling,2893,3062,96.530,102.169,유나영,추가 pulling 지점
+152-1_cam02_trespass02_place02_day_spring.mp4,pulling,6096,6373,203.403,212.646,유나영,추가 pulling 지점
+152-1_cam02_trespass02_place02_day_spring.mp4,pulling,6760,6928,225.559,231.164,유나영,추가 pulling 지점
+152-1_cam02_trespass02_place02_day_spring.mp4,pulling,6961,7130,232.265,237.904,유나영,추가 pulling 지점
+152-1_cam02_trespass02_place02_day_spring.mp4,pulling,7991,8048,266.633,268.535,유나영,
+152-1_cam02_trespass02_place02_day_summer.mp4,pulling,3584,3702,119.586,123.523,유나영,추가 pulling 지점
+152-1_cam02_trespass02_place02_day_summer.mp4,pulling,4140,4285,138.138,142.976,유나영,추가 pulling 지점
+152-1_cam02_trespass02_place02_day_summer.mp4,pulling,5270,5411,175.842,180.547,유나영,추가 pulling 지점
+152-1_cam02_trespass02_place02_day_summer.mp4,pulling,6426,6978,214.414,232.833,유나영,추가 pulling 지점
+152-2_cam01_trespass02_place02_day_spring.mp4,pulling,2031,2175,67.768,72.573,유나영,
+152-2_cam01_trespass02_place02_day_spring.mp4,pulling,2988,3175,99.700,105.939,유나영,
+152-2_cam01_trespass02_place02_day_spring.mp4,pulling,7170,7247,239.239,241.808,유나영,
+152-2_cam01_trespass02_place02_day_spring.mp4,pulling,7310,7378,243.910,246.179,유나영,
+152-2_cam01_trespass02_place02_day_spring.mp4,pulling,7562,7720,252.319,257.591,유나영,
+152-2_cam01_trespass02_place02_day_summer.mp4,pulling,2175,2279,72.573,76.043,유나영,
+152-2_cam01_trespass02_place02_day_summer.mp4,pulling,5129,5317,171.138,177.411,유나영,
+152-2_cam01_trespass02_place02_day_summer.mp4,pulling,6899,7176,230.197,239.439,유나영,
+152-2_cam01_trespass02_place02_day_summer.mp4,pulling,7393,7513,246.680,250.684,유나영,"xml climbwall 오류(실제 pulling), 구간은 xml 그대로"
+152-2_cam02_trespass02_place02_day_spring.mp4,pulling,1177,1352,39.273,45.112,유나영,당기는 모습이 아예 안보임
+152-2_cam02_trespass02_place02_day_spring.mp4,pulling,2026,2175,67.601,72.573,유나영,
+152-2_cam02_trespass02_place02_day_spring.mp4,pulling,2999,3196,100.067,106.640,유나영,
+152-2_cam02_trespass02_place02_day_spring.mp4,pulling,7175,7254,239.406,242.042,유나영,
+152-2_cam02_trespass02_place02_day_spring.mp4,pulling,7304,7415,243.710,247.414,유나영,
+152-2_cam02_trespass02_place02_day_spring.mp4,pulling,7545,7747,251.751,258.492,유나영,
+152-2_cam02_trespass02_place02_day_summer.mp4,pulling,5157,5336,172.072,178.045,유나영,
+152-2_cam02_trespass02_place02_day_summer.mp4,pulling,6925,7195,231.064,240.073,유나영,
+152-3_cam01_trespass02_place02_day_spring.mp4,pulling,7157,7270,238.805,242.576,유나영,
+152-3_cam01_trespass02_place02_day_spring.mp4,pulling,7453,7639,248.682,254.888,유나영,
+152-3_cam01_trespass02_place02_day_spring.mp4,pulling,7819,7993,260.894,266.700,유나영,
+152-3_cam01_trespass02_place02_day_summer.mp4,pulling,7233,7399,241.341,246.880,유나영,
+152-3_cam02_trespass02_place02_day_spring.mp4,pulling,7453,7663,248.682,255.689,유나영,
+152-3_cam02_trespass02_place02_day_spring.mp4,pulling,7823,8009,261.027,267.234,유나영,
+152-3_cam02_trespass02_place02_day_summer.mp4,pulling,7238,7407,241.508,247.147,유나영,
+152-4_cam01_trespass02_place02_day_spring.mp4,pulling,1632,1819,54.454,60.694,유나영,
+152-4_cam01_trespass02_place02_day_spring.mp4,pulling,1901,1953,63.430,65.165,유나영,
+152-4_cam01_trespass02_place02_day_spring.mp4,pulling,2756,2923,91.959,97.531,유나영,
+152-4_cam01_trespass02_place02_day_spring.mp4,pulling,3306,3417,110.310,114.014,유나영,
+152-4_cam01_trespass02_place02_day_spring.mp4,pulling,3599,3692,120.087,123.190,유나영,
+152-4_cam01_trespass02_place02_day_spring.mp4,pulling,3940,4045,131.465,134.968,유나영,
+152-4_cam01_trespass02_place02_day_spring.mp4,pulling,4609,4724,153.787,157.624,유나영,
+152-4_cam01_trespass02_place02_day_spring.mp4,pulling,7618,7884,254.187,263.063,유나영,
+152-4_cam01_trespass02_place02_day_spring.mp4,pulling,8004,8153,267.067,272.038,유나영,
+152-4_cam01_trespass02_place02_day_spring.mp4,pulling,8570,8720,285.952,290.957,유나영,
+152-4_cam01_trespass02_place02_day_summer.mp4,pulling,1153,1269,38.472,42.342,유나영,
+152-4_cam01_trespass02_place02_day_summer.mp4,pulling,1721,1873,57.424,62.496,유나영,
+152-4_cam01_trespass02_place02_day_summer.mp4,pulling,2552,2702,85.152,90.157,유나영,
+152-4_cam01_trespass02_place02_day_summer.mp4,pulling,3052,3242,101.835,108.175,유나영,
+152-4_cam01_trespass02_place02_day_summer.mp4,pulling,4163,4325,138.905,144.311,유나영,
+152-4_cam01_trespass02_place02_day_summer.mp4,pulling,5235,5345,174.674,178.345,유나영,
+152-4_cam01_trespass02_place02_day_summer.mp4,pulling,5409,5464,180.480,182.315,유나영,
+152-4_cam01_trespass02_place02_day_summer.mp4,pulling,7269,7583,242.542,253.019,유나영,
+152-4_cam02_trespass02_place02_day_spring.mp4,pulling,2753,2923,91.858,97.531,유나영,
+152-4_cam02_trespass02_place02_day_spring.mp4,pulling,3605,3714,120.287,123.924,유나영,
+152-4_cam02_trespass02_place02_day_spring.mp4,pulling,3958,4048,132.065,135.068,유나영,
+152-4_cam02_trespass02_place02_day_spring.mp4,pulling,7619,7729,254.221,257.891,유나영,
+152-4_cam02_trespass02_place02_day_spring.mp4,pulling,7781,7885,259.626,263.096,유나영,
+152-4_cam02_trespass02_place02_day_spring.mp4,pulling,8029,8163,267.901,272.372,유나영,
+152-4_cam02_trespass02_place02_day_spring.mp4,pulling,8584,8712,286.419,290.690,유나영,
+152-4_cam02_trespass02_place02_day_summer.mp4,pulling,1723,1886,57.491,62.930,유나영,
+152-4_cam02_trespass02_place02_day_summer.mp4,pulling,3060,3258,102.102,108.709,유나영,
+152-4_cam02_trespass02_place02_day_summer.mp4,pulling,4179,4339,139.439,144.778,유나영,
+152-4_cam02_trespass02_place02_day_summer.mp4,pulling,7269,7557,242.542,252.152,유나영,
+152-4_cam02_trespass02_place02_day_summer.mp4,pulling,7869,7916,262.562,264.131,유나영,
