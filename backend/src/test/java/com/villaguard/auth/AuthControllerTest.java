@@ -85,6 +85,16 @@ class AuthControllerTest extends WebSecurityTestSupport {
 	}
 
 	@Test
+	@DisplayName("로그인 실패: BCrypt 한도(72바이트)를 넘는 100자 비밀번호도 500이 아니라 401 LOGIN_FAILED (#60 리뷰)")
+	void tooLongPassword() throws Exception {
+		this.mockMvc
+			.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+				.content(body(RESIDENT_LOGIN_ID, "a".repeat(100))))
+			.andExpect(status().isUnauthorized())
+			.andExpect(jsonPath("$.code").value("LOGIN_FAILED"));
+	}
+
+	@Test
 	@DisplayName("입력 오류: 아이디가 비어 있으면 400 INVALID_REQUEST와 칸별 errors(login_id)")
 	void blankLoginId() throws Exception {
 		this.mockMvc

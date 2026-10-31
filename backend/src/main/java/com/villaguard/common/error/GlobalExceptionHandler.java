@@ -55,19 +55,23 @@ public class GlobalExceptionHandler {
 
 	/**
 	 * 그 밖의 예외.
-	 * - Spring MVC 표준 오류(405 메서드 불일치, 415 Content-Type 오류 등)는 상태 코드를 그대로 둔다.
-	 *   공통 코드 표(6.2)에 없는 상태는 HTTP 상태 이름(예: METHOD_NOT_ALLOWED)을 code로 쓴다.
+	 * - Spring MVC 표준 오류는 상태 코드를 그대로 둔다. 405·415는 고정 한국어 문구(#60 리뷰),
+	 *   그 밖에 공통 코드 표(6.2)에 없는 4xx는 HTTP 상태 이름을 code로 쓴다.
 	 * - 예상하지 못한 오류는 500. 응답에는 내부 내용(예외 이름, 스택)을 넣지 않고 로그로만 남긴다.
 	 */
 	@ExceptionHandler(Exception.class)
 	public ResponseEntity<ErrorResponse> handleOthers(Exception e) {
 		if (e instanceof org.springframework.web.ErrorResponse springError) {
 			HttpStatusCode status = springError.getStatusCode();
-			if (status.value() == 400) {
-				return ResponseEntity.badRequest().body(ErrorResponse.of(ErrorCode.INVALID_REQUEST));
-			}
-			if (status.value() == 404) {
-				return ResponseEntity.status(status).body(ErrorResponse.of(ErrorCode.NOT_FOUND));
+			ErrorCode known = switch (status.value()) {
+				case 400 -> ErrorCode.INVALID_REQUEST;
+				case 404 -> ErrorCode.NOT_FOUND;
+				case 405 -> ErrorCode.METHOD_NOT_ALLOWED;
+				case 415 -> ErrorCode.UNSUPPORTED_MEDIA_TYPE;
+				default -> null;
+			};
+			if (known != null) {
+				return ResponseEntity.status(known.status()).body(ErrorResponse.of(known));
 			}
 			if (status.is4xxClientError()) {
 				HttpStatus resolved = HttpStatus.resolve(status.value());
