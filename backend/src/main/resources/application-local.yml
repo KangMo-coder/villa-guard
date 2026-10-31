@@ -8,10 +8,9 @@ spring:
     username: ${DB_USER:villa}
     password: ${DB_PASSWORD:villa}
   flyway:
-    # 앱 기동 때 스키마(db/migration)와 시드(db/seed)를 적용. 이미 적용된 버전은 건너뜀
+    # 앱 기동 때 스키마(db/migration)·기본 시드(db/seed-base)·샘플 시드(db/seed-sample)를 적용. 이미 적용된 버전은 건너뜀
     # DB가 꺼져 있으면 기동하지 않으므로 먼저 docker compose up -d
-    enabled: true
-    locations: classpath:db/migration,classpath:db/seed
+    locations: classpath:db/migration,classpath:db/seed-base,classpath:db/seed-sample
 
 app:
   jwt:

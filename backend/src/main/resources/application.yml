@@ -15,7 +15,7 @@ spring:
     password: ${DB_PASSWORD}
     hikari:
       maximum-pool-size: 5
-      # DB가 아직 안 붙어도 앱은 뜨게 함 (/health로 앱 상태 확인 가능, PR #58과 같은 설정)
+      # 커넥션 풀은 DB 없이도 만들어지게 둠 (PR #58과 같은 설정). 단 Flyway가 켜져 있으면 기동 때 DB 연결이 필요함
       initialization-fail-timeout: -1
   jpa:
     open-in-view: false
@@ -29,11 +29,11 @@ spring:
         # 기동할 때 DB 메타데이터를 읽지 않음 → DB 연결 전에도 앱 기동 가능
         boot.allow_jdbc_metadata_access: false
   flyway:
-    # 배포에서는 일단 끔. Flyway는 기동할 때 DB에 붙어야 해서 켜면 DB 없이는 앱이 뜨지 않음(위 initialization-fail-timeout과 반대)
-    # 배포에서 켤지와 앱 DB 계정 권한은 BE-5와 정함. 켤 때는 환경 변수 SPRING_FLYWAY_ENABLED=true
-    enabled: false
-    # 스키마만 적용. 시드(classpath:db/seed)는 local 프로필에서만 추가
-    locations: classpath:db/migration
+    # 배포에서도 기동할 때 스키마를 적용 (#61 리뷰, 서호진·강원모 10/31)
+    # Flyway는 기동할 때 DB에 붙어야 해서 DB가 없으면 앱이 뜨지 않음 (RDS는 항상 켜져 있고 컨테이너는 다시 뜸)
+    enabled: true
+    # 스키마 + 기본 시드(건물·세대·계정·카메라·감시영역). 샘플 이벤트(db/seed-sample)는 local 프로필에서만 추가
+    locations: classpath:db/migration,classpath:db/seed-base
     # 운영 DB를 통째로 지우는 flyway clean은 막아 둠 (Spring Boot 기본값과 같음, 명시만 함)
     clean-disabled: true
   jackson:

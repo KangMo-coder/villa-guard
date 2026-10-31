@@ -1,5 +1,6 @@
 package com.villaguard.support;
 
+import com.villaguard.common.time.KstTime;
 import org.testcontainers.mysql.MySQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
@@ -10,7 +11,7 @@ import org.springframework.test.context.DynamicPropertySource;
 
 /**
  * DB 테스트 공통 설정 (BE-7).
- * 실제 MySQL 8.4 컨테이너를 띄우고 앱 전체를 올려 Flyway가 스키마(V1)·시드(V1_1)를 적용하게 한다.
+ * 실제 MySQL 8.4 컨테이너를 띄우고 앱 전체를 올려 Flyway가 스키마(V1)·기본 시드(V1.1)·샘플 시드(V1.2)를 적용하게 한다.
  * H2는 schema.sql의 REGEXP_LIKE·JSON·CHECK 때문에 쓰지 않는다 (tables.md 1.1 A6).
  *
  * <p>
@@ -21,12 +22,20 @@ import org.springframework.test.context.DynamicPropertySource;
  * 컨테이너는 처음 쓰일 때 한 번만 띄우고 테스트 클래스끼리 같이 쓴다.
  * 클래스마다 다시 띄우면 Spring이 캐시한 컨텍스트가 꺼진 컨테이너를 가리키게 되기 때문이다.
  * 테스트가 끝나면 Testcontainers(Ryuk)가 컨테이너를 정리한다.
+ *
+ * <p>
+ * {@code @SpringBootTest}는 {@code main()}을 거치지 않으므로, main과 같은 {@link KstTime#useAsJvmDefault()}를 여기서도
+ * 불러 배포와 같은 조건(JVM 기본 시간대 Asia/Seoul)에서 돌게 한다. 노트북이 어떤 시간대든 결과가 같다.
  */
 @SpringBootTest
 @ActiveProfiles({ "test", "dbtest" })
 public abstract class MySqlTestSupport {
 
-	/** 시드 계정 공통 비밀번호 (db/seed/V1_1__seed.sql) */
+	static {
+		KstTime.useAsJvmDefault();
+	}
+
+	/** 시드 계정 공통 비밀번호 (db/seed-base/V1_1__seed_base.sql) */
 	protected static final String SEED_PASSWORD = "villa1234!";
 
 	/** 로컬 docker-compose.yml과 같은 이미지·DB 이름. JDBC 시간대 옵션도 application-local.yml과 같게 둔다 */

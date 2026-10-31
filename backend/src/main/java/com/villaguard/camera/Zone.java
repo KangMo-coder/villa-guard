@@ -2,6 +2,7 @@ package com.villaguard.camera;
 
 import java.time.LocalDateTime;
 
+import com.villaguard.common.jpa.AssignedIdEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Embedded;
 import jakarta.persistence.Entity;
@@ -22,7 +23,7 @@ import org.hibernate.generator.EventType;
  */
 @Entity
 @Table(name = "zone")
-public class Zone {
+public class Zone extends AssignedIdEntity<String> {
 
 	@Id
 	@Column(length = 64)

@@ -5,6 +5,7 @@ import java.time.LocalDateTime;
 
 import com.villaguard.camera.Camera;
 import com.villaguard.camera.Zone;
+import com.villaguard.common.jpa.AssignedIdEntity;
 import com.villaguard.user.User;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -29,7 +30,7 @@ import org.hibernate.generator.EventType;
  */
 @Entity
 @Table(name = "event")
-public class Event {
+public class Event extends AssignedIdEntity<String> {
 
 	/**
 	 * DB 타입이 CHAR(36)이라 스키마 검증(ddl-auto=validate, DB 테스트)용으로 타입을 적어 둔다.

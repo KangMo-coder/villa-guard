@@ -29,7 +29,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 시드 데이터 확인 (BE-7, db/seed/V1_1__seed.sql).
+ * 시드 데이터 확인 (BE-7, db/seed-base/V1_1__seed_base.sql + db/seed-sample/V1_2__seed_sample.sql).
  * 작업 명세 출력: 건물 1, 세대 4, 주민 + 운영자 1, 카메라 2, 영역 4(세대 전용 3, 공용 1), 이벤트 10(CAUTION·SUSPECT, 응답·판정 일부)
  * 주민 수는 노션 결정 문서 D-09(세대당 대표 계정 1개)를 따라 4명이다.
  */
@@ -165,6 +165,13 @@ class SeedDataTest extends MySqlTestSupport {
 		assertThat(events).hasSize(6)
 			.allSatisfy(e -> assertThat(e.getZone().getType()).isEqualTo(ZoneType.PRIVATE));
 		assertThat(events).extracting(Event::getLevel).contains(EventLevel.CAUTION, EventLevel.SUSPECT);
+	}
+
+	@Test
+	@DisplayName("주의(CAUTION) 이벤트의 행동은 contracts 4장 기본 등급에 맞춰 LOITERING이다")
+	void cautionEventsAreLoitering() {
+		assertThat(count("SELECT COUNT(*) FROM event WHERE level = 'CAUTION'")).isEqualTo(3);
+		assertThat(count("SELECT COUNT(*) FROM event WHERE level = 'CAUTION' AND action <> 'LOITERING'")).isZero();
 	}
 
 	@Test

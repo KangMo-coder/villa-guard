@@ -2,6 +2,7 @@ package com.villaguard.event;
 
 import java.time.LocalDateTime;
 
+import com.villaguard.common.jpa.AssignedIdEntity;
 import com.villaguard.user.User;
 import jakarta.persistence.Column;
 import jakarta.persistence.EmbeddedId;
@@ -20,7 +21,7 @@ import org.hibernate.annotations.Generated;
  */
 @Entity
 @Table(name = "event_view")
-public class EventView {
+public class EventView extends AssignedIdEntity<EventViewId> {
 
 	@EmbeddedId
 	private EventViewId id;

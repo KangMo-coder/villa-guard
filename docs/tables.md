@@ -8,7 +8,7 @@
 |---|---|
 | `docs/tables.md` | 이 문서. 테이블별 컬럼·타입·키·인덱스와 근거 |
 | `docs/erd.png` | ERD 그림 (원본 `docs/erd.mmd`, Mermaid) |
-| `docs/schema.sql` | 이 문서와 같은 내용의 DDL. 앱이 Flyway V1으로 적용 (BE-7). 적용 후에는 고치지 않고 `backend/src/main/resources/db/migration`에 V2부터 추가 |
+| `docs/schema.sql` | 이 문서와 같은 내용의 DDL (V1 시점 기준 문서). 앱이 적용하는 파일은 `backend/src/main/resources/db/migration/V1__schema.sql`(내용 같음). 이후 변경은 같은 폴더에 V2부터 추가 (BE-7) |
 | `docs/schema-test.sh` | DDL 제약·인덱스 검증 테스트 (80개 항목) |
 
 ---
@@ -38,7 +38,7 @@
 | A2 | MVP는 세대당 대표 계정 1개 (D-09) → 한 이벤트에 응답이 겹치지 않음 | 테이블은 1:N이라 그대로 두되, 다인 세대 응답 규칙을 앱에 추가 |
 | A3 | 판정은 재판정 없이 이벤트당 1회 (**확정**, 강원모 10/21) | `operator_verdict` UK를 풀고 판정 이력 테이블 추가 |
 | A4 | enum 값(등급·행동·응답·판정·신고 사유)이 정해져 있다 | 값을 추가할 때마다 CHECK 제약을 ALTER. **신고 사유 4개는 아직 미확정**(5장 #6) |
-| A5 | 스키마는 `schema.sql`을 Flyway V1으로 적용해 만든다 (BE-7) | JPA `ddl-auto`로 만들면 CHECK 제약이 전부 빠짐 (Hibernate는 CHECK를 생성하지 않음) |
+| A5 | 스키마는 Flyway V1(`V1__schema.sql`, `schema.sql`과 같은 내용)으로 만든다 (BE-7) | JPA `ddl-auto`로 만들면 CHECK 제약이 전부 빠짐 (Hibernate는 CHECK를 생성하지 않음) |
 | A6 | 테스트 DB도 MySQL이다 (BE-7: Testcontainers MySQL 8.4) | H2에서는 `REGEXP_LIKE`·`JSON` 등으로 `schema.sql`이 실패할 수 있음 |
 
 ### 1.2 DB가 못 막아서 앱에서 지켜야 하는 규칙
@@ -385,14 +385,14 @@ ORDER BY v.created_at;
 ## 6. 범위 밖
 
 - 반복 이벤트 분석 결과 저장(D-15) → BE-11에서 정합니다.
-- 시드 데이터 → BE-7 `backend/src/main/resources/db/seed` (local 프로필에서만 적용). 세대당 대표 계정 1개(4세대 기준), 카메라·감시영역·도어락 위치 포함 (D-03, D-09).
-- 실제 스키마 생성 방식 → BE-7에서 Flyway로 정함 (`docs/schema.sql`이 V1).
+- 시드 데이터 → BE-7. 기본 시드 `db/seed-base`(건물·세대·계정·카메라·감시영역, 배포 포함)와 샘플 시드 `db/seed-sample`(이벤트·응답·신고·판정, local·테스트만). 세대당 대표 계정 1개(4세대 기준), 카메라·감시영역·도어락 위치 포함 (D-03, D-09).
+- 실제 스키마 생성 방식 → BE-7에서 Flyway로 정함 (V1 = `V1__schema.sql`).
 
 ## 변경 이력
 
 | 버전 | 일자 | 내용 | 작성 |
 |---|---|---|---|
-| v0.4 | 2026-10-31 | BE-7 반영: 스키마는 Flyway V1으로 적용(A5, 파일 표), 테스트 DB는 Testcontainers MySQL(A6), 시드 위치(6장). 3.13 5분 재발송 제한 기준 확정 표시(결정 문서 v2.9) | 남주연 |
+| v0.4 | 2026-10-31 | BE-7 반영: 스키마는 Flyway V1(`V1__schema.sql`)으로 적용하고 `schema.sql`은 V1 시점 기준 문서(A5, 파일 표), 테스트 DB는 Testcontainers MySQL(A6), 시드 위치(기본·샘플, 6장). 3.13 5분 재발송 제한 기준 확정 표시(결정 문서 v2.9) | 남주연 |
 | v0.3 | 2026-10-22 | 서호진 리뷰 반영: 시간대 규칙(1장), 5분 재발송 제한 기준·알림 상태 전이·발송 직전 수신처 확인·dedup 처리(3.13, 1.2), 텔레그램 계정 연결 담당 서호진(3.4), 5장 확인 결과 | 남주연 |
 | v0.2 | 2026-10-21 | 재판정 없음 확정 반영 (3.12, 1.1 A3, 5장 #5) | 남주연 |
 | v0.1 | 2026-10-20 | 초안: 테이블 13개, 인덱스, DDL·검증 테스트 (MySQL 8.4에서 80개 통과). 설계 가정(1.1)과 앱 검증 규칙(1.2) 명시 | 남주연 |

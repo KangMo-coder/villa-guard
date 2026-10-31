@@ -2,6 +2,7 @@ package com.villaguard.camera;
 
 import java.time.LocalDateTime;
 
+import com.villaguard.common.jpa.AssignedIdEntity;
 import com.villaguard.user.Unit;
 import jakarta.persistence.Column;
 import jakarta.persistence.EmbeddedId;
@@ -20,7 +21,7 @@ import org.hibernate.annotations.Generated;
  */
 @Entity
 @Table(name = "zone_unit")
-public class ZoneUnit {
+public class ZoneUnit extends AssignedIdEntity<ZoneUnitId> {
 
 	@EmbeddedId
 	private ZoneUnitId id;

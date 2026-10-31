@@ -1,6 +1,7 @@
 package com.villaguard.db;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.within;
 
 import java.math.BigDecimal;
@@ -17,6 +18,7 @@ import com.villaguard.camera.Zone;
 import com.villaguard.camera.ZoneType;
 import com.villaguard.camera.ZoneUnit;
 import com.villaguard.camera.ZoneUnitId;
+import com.villaguard.common.time.KstTime;
 import com.villaguard.event.ClipStatus;
 import com.villaguard.event.Event;
 import com.villaguard.event.EventAction;
@@ -41,11 +43,14 @@ import com.villaguard.user.Role;
 import com.villaguard.user.Unit;
 import com.villaguard.user.User;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.jpa.repository.support.SimpleJpaRepository;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -193,6 +198,64 @@ class EntityMappingTest extends MySqlTestSupport {
 		assertThat(loaded.getUser().getId()).isEqualTo(3L);
 		assertThat(loaded.getCreatedAt()).isBefore(loaded.getExpiresAt());
 		assertThat(loaded.getUsedAt()).isNull();
+	}
+
+	@Test
+	@DisplayName("DB 기본값으로 처음 채운 컬럼도 앱이 값을 바꿔 저장할 수 있다 (next_attempt_at·config_updated_at·last_viewed_at)")
+	void generatedColumnsCanBeUpdated() {
+		// 처음 INSERT 때는 DB 기본값(CURRENT_TIMESTAMP)이 들어가고, 이후 UPDATE에서는 앱 값이 저장되어야 함
+		// (BE-9 알림 재시도 시각, BE-8 영역 변경 시각, BE-10 다시 열람한 시각)
+		LocalDateTime later = KstTime.now().plusMinutes(5);
+		User resident = this.em.find(User.class, 3L);
+		Event event = this.em.find(Event.class, "e0000000-0000-4000-8000-000000000002");
+		Notification notification = new Notification(NotificationType.RESIDENT_INTRUSION, event, null, resident,
+				123456789L, "RESIDENT_INTRUSION:update-test");
+		this.em.persist(notification);
+		flushAndClear();
+
+		Notification savedNotification = this.em.find(Notification.class, notification.getId());
+		Camera camera = this.em.find(Camera.class, "cam-02");
+		EventView view = this.em.find(EventView.class,
+				new EventViewId("e0000000-0000-4000-8000-000000000002", 3L));
+		// 상태를 바꾸는 메서드는 각 기능 작업에서 추가하므로 여기서는 필드에 직접 넣는다
+		ReflectionTestUtils.setField(savedNotification, "nextAttemptAt", later);
+		ReflectionTestUtils.setField(camera, "configUpdatedAt", later);
+		ReflectionTestUtils.setField(view, "lastViewedAt", later);
+		flushAndClear();
+
+		assertThat(this.em.find(Notification.class, notification.getId()).getNextAttemptAt()).isEqualTo(later);
+		assertThat(this.em.find(Camera.class, "cam-02").getConfigUpdatedAt()).isEqualTo(later);
+		assertThat(this.em.find(EventView.class, new EventViewId("e0000000-0000-4000-8000-000000000002", 3L))
+			.getLastViewedAt()).isEqualTo(later);
+	}
+
+	@Test
+	@DisplayName("id를 직접 넣는 엔티티: save()는 새 객체를 항상 INSERT로 저장하고, 같은 id면 덮어쓰지 않고 예외가 난다")
+	void assignedIdSaveNeverOverwrites() {
+		// Spring Data 저장소와 같은 동작 (BE-4·9에서 만들 저장소도 이 방식으로 저장됨)
+		SimpleJpaRepository<Event, String> events = new SimpleJpaRepository<>(Event.class, this.em);
+		Camera camera = this.em.find(Camera.class, "cam-01");
+		Zone zone = this.em.find(Zone.class, "zone-201-door");
+
+		Event fresh = newEvent(UUID.randomUUID().toString(), camera, zone);
+		assertThat(fresh.isNew()).isTrue();
+		events.save(fresh);
+		events.flush();
+		assertThat(fresh.isNew()).isFalse();
+		assertThat(this.em.find(Event.class, "e0000000-0000-4000-8000-000000000001").isNew()).isFalse();
+
+		// 같은 event_id로 다시 들어온 이벤트 (contracts 1.4 재전송): merge로 덮어쓰지 않고 PK 중복으로 실패
+		this.em.clear();
+		Event duplicate = newEvent("e0000000-0000-4000-8000-000000000001", camera, zone);
+		assertThatThrownBy(() -> {
+			events.save(duplicate);
+			events.flush();
+		}).isInstanceOf(PersistenceException.class);
+	}
+
+	private static Event newEvent(String id, Camera camera, Zone zone) {
+		return new Event(id, camera, zone, EventLevel.SUSPECT, EventAction.INTRUSION_ATTEMPT,
+				KstTime.now().minusMinutes(1), d("0.900"), "test-model", null);
 	}
 
 }

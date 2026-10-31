@@ -3,6 +3,7 @@ package com.villaguard.camera;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
+import com.villaguard.common.jpa.AssignedIdEntity;
 import com.villaguard.user.Building;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -22,7 +23,7 @@ import org.hibernate.annotations.Generated;
  */
 @Entity
 @Table(name = "camera")
-public class Camera {
+public class Camera extends AssignedIdEntity<String> {
 
 	@Id
 	@Column(length = 64)

@@ -3,9 +3,8 @@
 
 spring:
   flyway:
-    # local과 같이 스키마 + 시드를 적용
-    enabled: true
-    locations: classpath:db/migration,classpath:db/seed
+    # local과 같이 스키마 + 기본 시드 + 샘플 시드를 적용
+    locations: classpath:db/migration,classpath:db/seed-base,classpath:db/seed-sample
   jpa:
     hibernate:
       # 엔티티 매핑이 실제 테이블(Flyway로 만든 것)과 어긋나면 컨텍스트가 뜨지 않게 해서 테스트로 잡는다

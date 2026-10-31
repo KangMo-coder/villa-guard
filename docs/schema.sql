@@ -3,12 +3,11 @@
 -- 대상: MySQL 8.4 LTS (8.0.16 이상에서도 동작: CHECK 제약 사용)
 -- 설명 문서: docs/tables.md · 그림: docs/erd.png
 --
--- 이 파일은 기준 DDL이며, 앱은 빌드 때 이 파일을 Flyway 첫 버전
--- (backend: db/migration/V1__schema.sql)으로 복사해 적용합니다 (BE-7).
---  - 한 번 적용된 DB가 생긴 뒤에는 이 파일을 고치지 않습니다 (주석 포함).
---    고치면 체크섬이 달라져 앱이 기동하지 않습니다.
---  - 테이블 변경은 backend/src/main/resources/db/migration/V2__설명.sql처럼
---    새 파일로 추가하고, tables.md에 반영합니다.
+-- 이 파일은 V1 시점의 기준 문서입니다 (리뷰·schema-test.sh용).
+-- 앱이 실제로 적용하는 파일은 backend/src/main/resources/db/migration/V1__schema.sql이며
+-- 내용은 이 파일과 같습니다 (BE-7, Flyway).
+--  - 이 파일을 고쳐도 DB에는 반영되지 않습니다.
+--  - 테이블 변경은 같은 폴더에 V2__설명.sql처럼 새 파일로 추가하고, tables.md에 반영합니다.
 --
 -- 공통 규칙
 --  - 엔진 InnoDB, 문자셋 utf8mb4
@@ -26,7 +25,7 @@
 --  A2 MVP는 세대당 대표 계정 1개 (테이블은 세대 1 : 사용자 N 유지)
 --  A3 판정은 이벤트당 1회, 재판정 없음 (operator_verdict.event_id UNIQUE)
 --  A4 enum 값이 고정됨 → 값 추가 시 CHECK를 ALTER해야 함. 신고 사유 4개는 미확정
---  A5 이 파일을 Flyway V1으로 적용해 스키마를 만듦 (BE-7)
+--  A5 Flyway V1(V1__schema.sql)으로 스키마를 만듦 (BE-7)
 --     JPA ddl-auto로 만들면 CHECK 제약이 전부 빠짐
 --  A6 테스트 DB도 MySQL (H2에서는 REGEXP_LIKE·JSON 때문에 실패할 수 있음)
 --     → BE-7에서 Testcontainers MySQL 8.4로 테스트

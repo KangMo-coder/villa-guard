@@ -9,6 +9,7 @@ import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
+import java.util.TimeZone;
 
 import com.villaguard.support.MySqlTestSupport;
 import org.junit.jupiter.api.DisplayName;
@@ -35,13 +36,15 @@ class SchemaMigrationTest extends MySqlTestSupport {
 	private JdbcTemplate jdbc;
 
 	@Test
-	@DisplayName("Flyway가 스키마 V1과 시드 V1.1을 순서대로 적용했다")
+	@DisplayName("Flyway가 스키마 V1, 기본 시드 V1.1, 샘플 시드 V1.2를 순서대로 적용했다")
 	void flywayHistory() {
 		List<Map<String, Object>> rows = this.jdbc
-			.queryForList("SELECT version, success FROM flyway_schema_history WHERE version IS NOT NULL "
+			.queryForList("SELECT version, script, success FROM flyway_schema_history WHERE version IS NOT NULL "
 					+ "ORDER BY installed_rank");
 
-		assertThat(rows).extracting(r -> r.get("version")).containsExactly("1", "1.1");
+		assertThat(rows).extracting(r -> r.get("version")).containsExactly("1", "1.1", "1.2");
+		assertThat(rows).extracting(r -> r.get("script"))
+			.containsExactly("V1__schema.sql", "V1_1__seed_base.sql", "V1_2__seed_sample.sql");
 		assertThat(rows).allSatisfy(r -> assertThat(r.get("success")).isIn(true, 1));
 	}
 
@@ -90,6 +93,16 @@ class SchemaMigrationTest extends MySqlTestSupport {
 		LocalDateTime dbNow = this.jdbc.queryForObject("SELECT NOW()", LocalDateTime.class);
 		LocalDateTime kstNow = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
 		assertThat(dbNow).isCloseTo(kstNow, within(1, ChronoUnit.MINUTES));
+	}
+
+	@Test
+	@DisplayName("JVM 기본 시간대도 한국 시간이다: 앱의 LocalDateTime.now()가 DB NOW()와 같다 (배포 이미지 기본값 UTC 대비)")
+	void jvmTimeZoneIsKst() {
+		// main()과 같은 KstTime.useAsJvmDefault()를 MySqlTestSupport가 부른다
+		assertThat(TimeZone.getDefault().getID()).isEqualTo("Asia/Seoul");
+
+		LocalDateTime dbNow = this.jdbc.queryForObject("SELECT NOW()", LocalDateTime.class);
+		assertThat(LocalDateTime.now()).isCloseTo(dbNow, within(1, ChronoUnit.MINUTES));
 	}
 
 }

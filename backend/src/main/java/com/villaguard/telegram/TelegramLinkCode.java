@@ -2,6 +2,7 @@ package com.villaguard.telegram;
 
 import java.time.LocalDateTime;
 
+import com.villaguard.common.jpa.AssignedIdEntity;
 import com.villaguard.user.User;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -19,7 +20,7 @@ import org.hibernate.annotations.Generated;
  */
 @Entity
 @Table(name = "telegram_link_code")
-public class TelegramLinkCode {
+public class TelegramLinkCode extends AssignedIdEntity<String> {
 
 	@Id
 	@Column(length = 64)
@@ -48,6 +49,12 @@ public class TelegramLinkCode {
 		this.code = code;
 		this.user = user;
 		this.expiresAt = expiresAt;
+	}
+
+	/** Persistable용 id (= code) */
+	@Override
+	public String getId() {
+		return this.code;
 	}
 
 	public String getCode() {
