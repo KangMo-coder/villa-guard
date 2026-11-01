@@ -1,0 +1,51 @@
+plugins {
+	id 'java'
+	id 'org.springframework.boot' version '4.1.2'
+	id 'io.spring.dependency-management' version '1.1.7'
+}
+
+group = 'com.villaguard'
+version = '0.0.1-SNAPSHOT'
+
+java {
+	toolchain {
+		// 배포 이미지(eclipse-temurin:21-jre, PR #58)와 맞춤
+		languageVersion = JavaLanguageVersion.of(21)
+	}
+}
+
+repositories {
+	mavenCentral()
+}
+
+dependencies {
+	implementation 'org.springframework.boot:spring-boot-starter-webmvc'
+	implementation 'org.springframework.boot:spring-boot-starter-validation'
+	implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
+	implementation 'org.springframework.boot:spring-boot-starter-security'
+	// JWT 발급·검증 (Spring Security의 OAuth2 Resource Server 모듈, Nimbus JOSE)
+	implementation 'org.springframework.boot:spring-boot-starter-security-oauth2-resource-server'
+	// Swagger UI. springdoc 3.x가 Spring Boot 4용 (3.2.0은 Spring Boot 4.1.2 기준으로 빌드됨)
+	implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.0'
+	runtimeOnly 'com.mysql:mysql-connector-j'
+
+	testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
+	testImplementation 'org.springframework.boot:spring-boot-starter-security-test'
+	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+// 배포는 bootJar 하나만 씀(PR #58). plain jar는 만들지 않아 build/libs에 jar가 하나만 남게 함
+tasks.named('jar') {
+	enabled = false
+}
+
+// Swagger UI가 레포의 docs/openapi.yaml(BE-2 명세)을 그대로 띄우도록 정적 파일로 복사
+tasks.named('processResources') {
+	from('../docs/openapi.yaml') {
+		into 'static'
+	}
+}
+
+tasks.named('test') {
+	useJUnitPlatform()
+}

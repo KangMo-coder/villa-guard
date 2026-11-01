@@ -1,0 +1,6 @@
+# 테스트 전용 값 (실제 키 아님)
+app:
+  jwt:
+    secret: test-only-jwt-secret-0123456789abcdefghij
+  worker:
+    api-key: test-only-worker-key-0123456789abcdefghij
