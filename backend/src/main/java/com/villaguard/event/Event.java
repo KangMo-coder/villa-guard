@@ -1,0 +1,230 @@
+package com.villaguard.event;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+
+import com.villaguard.camera.Camera;
+import com.villaguard.camera.Zone;
+import com.villaguard.common.jpa.AssignedIdEntity;
+import com.villaguard.user.User;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.Table;
+import org.hibernate.annotations.Generated;
+import org.hibernate.generator.EventType;
+
+/**
+ * 감지 이벤트 (docs/schema.sql event, D-05, contracts 2장·3.1~3.3).
+ * <ul>
+ * <li>id는 워커가 만든 UUID v4 문자열 (멱등 처리 기준, contracts 1.4). 알림 링크 {FRONT_URL}/events/{id}에도 쓴다</li>
+ * <li>대상 세대는 저장하지 않고 zone → zone_unit으로 정한다 (D-05)</li>
+ * <li>클립 상태는 컬럼이 없고 clip_key·clip_deleted_at으로 계산한다 ({@link #getClipStatus()})</li>
+ * </ul>
+ * 수신·종료(BE-4), 클립 저장(BE-9), 운영자 확인(BE-8)에서 상태를 바꾸는 메서드를 추가한다.
+ */
+@Entity
+@Table(name = "event")
+public class Event extends AssignedIdEntity<String> {
+
+	/**
+	 * DB 타입이 CHAR(36)이라 스키마 검증(ddl-auto=validate, DB 테스트)용으로 타입을 적어 둔다.
+	 * 이 id를 참조하는 FK(@JoinColumn event_id)에도 같은 columnDefinition을 붙인다.
+	 */
+	@Id
+	@Column(columnDefinition = "char(36)")
+	private String id;
+
+	@ManyToOne(fetch = FetchType.LAZY, optional = false)
+	@JoinColumn(name = "camera_id", nullable = false)
+	private Camera camera;
+
+	@ManyToOne(fetch = FetchType.LAZY, optional = false)
+	@JoinColumn(name = "zone_id", nullable = false)
+	private Zone zone;
+
+	@Enumerated(EnumType.STRING)
+	@Column(nullable = false, length = 10)
+	private EventLevel level;
+
+	@Enumerated(EnumType.STRING)
+	@Column(nullable = false, length = 20)
+	private EventAction action;
+
+	@Enumerated(EnumType.STRING)
+	@Column(nullable = false, length = 10)
+	private EventStatus status = EventStatus.OPEN;
+
+	/** 조건 충족 구간의 첫 구간 시작 (5분 재발송 제한 기준, D-10) */
+	@Column(name = "started_at", nullable = false)
+	private LocalDateTime startedAt;
+
+	/** 마지막 감지 시각. PATCH로 한 번만 설정 (contracts 3.2) */
+	@Column(name = "ended_at")
+	private LocalDateTime endedAt;
+
+	/** 백엔드 수신 시각. DB 기본값으로 채움 (지연 도착 'N분 전 감지', D-10) */
+	@Generated
+	@Column(name = "received_at", nullable = false, updatable = false)
+	private LocalDateTime receivedAt;
+
+	/** 0~1, 구간 최댓값. 운영자 화면에만 표시 */
+	@Column(nullable = false, precision = 4, scale = 3)
+	private BigDecimal confidence;
+
+	@Column(name = "model_version", nullable = false, length = 50)
+	private String modelVersion;
+
+	/** 워커가 보낸 디버그 정보 JSON 원문. 검증·표시하지 않는다 (contracts 3.1) */
+	@Column(columnDefinition = "json")
+	private String debug;
+
+	/** 저장소 내부 키. API에는 만료되는 재생 URL로만 내려준다 (contracts 3.3) */
+	@Column(name = "clip_key", length = 255)
+	private String clipKey;
+
+	/** started_at − 5초 */
+	@Column(name = "clip_started_at")
+	private LocalDateTime clipStartedAt;
+
+	/** ended_at + 5초 */
+	@Column(name = "clip_ended_at")
+	private LocalDateTime clipEndedAt;
+
+	@Column(name = "clip_size_bytes")
+	private Integer clipSizeBytes;
+
+	@Column(name = "clip_uploaded_at")
+	private LocalDateTime clipUploadedAt;
+
+	/** [Should] 30일 보관 후 삭제 시각 (D-11) */
+	@Column(name = "clip_deleted_at")
+	private LocalDateTime clipDeletedAt;
+
+	/** 운영자 처리 상태 (D-08: 주민 확인 상태와 별도). 시각과 처리자는 함께 존재 */
+	@Column(name = "operator_checked_at")
+	private LocalDateTime operatorCheckedAt;
+
+	@ManyToOne(fetch = FetchType.LAZY)
+	@JoinColumn(name = "operator_checked_by")
+	private User operatorCheckedBy;
+
+	@Generated(event = { EventType.INSERT, EventType.UPDATE })
+	@Column(name = "updated_at", nullable = false)
+	private LocalDateTime updatedAt;
+
+	protected Event() {
+	}
+
+	/** 워커 이벤트 POST(contracts 3.1)로 새 이벤트를 만든다. 상태는 OPEN */
+	public Event(String id, Camera camera, Zone zone, EventLevel level, EventAction action, LocalDateTime startedAt,
+			BigDecimal confidence, String modelVersion, String debug) {
+		this.id = id;
+		this.camera = camera;
+		this.zone = zone;
+		this.level = level;
+		this.action = action;
+		this.startedAt = startedAt;
+		this.confidence = confidence;
+		this.modelVersion = modelVersion;
+		this.debug = debug;
+	}
+
+	/** 클립 상태 (openapi ClipStatus). 보관 만료가 업로드 여부보다 먼저다 */
+	public ClipStatus getClipStatus() {
+		if (this.clipDeletedAt != null) {
+			return ClipStatus.EXPIRED;
+		}
+		return (this.clipKey != null) ? ClipStatus.READY : ClipStatus.PREPARING;
+	}
+
+	public String getId() {
+		return this.id;
+	}
+
+	public Camera getCamera() {
+		return this.camera;
+	}
+
+	public Zone getZone() {
+		return this.zone;
+	}
+
+	public EventLevel getLevel() {
+		return this.level;
+	}
+
+	public EventAction getAction() {
+		return this.action;
+	}
+
+	public EventStatus getStatus() {
+		return this.status;
+	}
+
+	public LocalDateTime getStartedAt() {
+		return this.startedAt;
+	}
+
+	public LocalDateTime getEndedAt() {
+		return this.endedAt;
+	}
+
+	public LocalDateTime getReceivedAt() {
+		return this.receivedAt;
+	}
+
+	public BigDecimal getConfidence() {
+		return this.confidence;
+	}
+
+	public String getModelVersion() {
+		return this.modelVersion;
+	}
+
+	public String getDebug() {
+		return this.debug;
+	}
+
+	public String getClipKey() {
+		return this.clipKey;
+	}
+
+	public LocalDateTime getClipStartedAt() {
+		return this.clipStartedAt;
+	}
+
+	public LocalDateTime getClipEndedAt() {
+		return this.clipEndedAt;
+	}
+
+	public Integer getClipSizeBytes() {
+		return this.clipSizeBytes;
+	}
+
+	public LocalDateTime getClipUploadedAt() {
+		return this.clipUploadedAt;
+	}
+
+	public LocalDateTime getClipDeletedAt() {
+		return this.clipDeletedAt;
+	}
+
+	public LocalDateTime getOperatorCheckedAt() {
+		return this.operatorCheckedAt;
+	}
+
+	public User getOperatorCheckedBy() {
+		return this.operatorCheckedBy;
+	}
+
+	public LocalDateTime getUpdatedAt() {
+		return this.updatedAt;
+	}
+
+}

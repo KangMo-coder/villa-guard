@@ -1,5 +1,7 @@
 package com.villaguard.user;
 
+import java.time.LocalDateTime;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
@@ -9,10 +11,11 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import org.hibernate.annotations.Generated;
 
 /**
  * 세대 (docs/schema.sql unit, 건물 1 : N 세대).
- * BE-3에서는 /api/me에 필요한 컬럼만 매핑한다. 나머지 컬럼은 BE-7에서 채운다.
+ * 같은 건물 안에서 이름(예: 201호)은 겹치지 않는다(uk_unit_building_name).
  */
 @Entity
 @Table(name = "unit")
@@ -29,6 +32,11 @@ public class Unit {
 	/** 예: 201호 */
 	@Column(nullable = false, length = 20)
 	private String name;
+
+	/** DB 기본값으로 채움 */
+	@Generated
+	@Column(name = "created_at", nullable = false, updatable = false)
+	private LocalDateTime createdAt;
 
 	protected Unit() {
 	}
@@ -48,6 +56,10 @@ public class Unit {
 
 	public String getName() {
 		return this.name;
+	}
+
+	public LocalDateTime getCreatedAt() {
+		return this.createdAt;
 	}
 
 }
