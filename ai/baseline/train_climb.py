@@ -77,14 +77,14 @@ def window_flags(X, empty_thr=0.2, jump_thr=3.0, coord_thr=10.0):
     return empty, jump, coord
 
 
-def apply_filters(d, name, cls_names, log):
-    empty, jump, coord = window_flags(d["X"])
+def apply_filters(d, name, cls_names, log, empty_thr=0.2):
+    empty, jump, coord = window_flags(d["X"], empty_thr=empty_thr)
     bad = empty | jump | coord
     stat = defaultdict(lambda: Counter())
     for i in range(len(bad)):
         key = f"{d['place'][i]}/{cls_names[i]}"
         stat[key]["전체"] += 1
-        stat[key]["빈 프레임>20%"] += int(empty[i])
+        stat[key][f"빈 프레임>{empty_thr:.0%}"] += int(empty[i])
         stat[key]["골반 점프>3"] += int(jump[i])
         stat[key]["좌표 크기>10"] += int(coord[i])
         stat[key]["제외(합)"] += int(bad[i])
@@ -233,6 +233,7 @@ def main():
     ap.add_argument("--test-place", default="", help="--fold 대신 테스트 장소 직접 지정 (예: PLACE08)")
     ap.add_argument("--exclude-clips", nargs="*", default=[], help="제외 목록 CSV (열: video, reason)")
     ap.add_argument("--no-filter", action="store_true", help="필터(빈 프레임·골반 점프·좌표 크기) 끄기")
+    ap.add_argument("--empty-thr", type=float, default=0.2, help="빈 프레임 비율이 이보다 크면 제외 (기본 0.2)")
     ap.add_argument("--val-ratio", type=float, default=0.15)
     ap.add_argument("--leg-drop", type=float, default=0.5, help="무릎·발목 제거 증강 확률 (0이면 끔)")
     ap.add_argument("--doorlock-drop", type=float, default=0.5, help="unified: 문 앞 구간 도어락 결측 확률")
@@ -262,17 +263,19 @@ def main():
         c = subset(c, ~m)
     else:
         log["제외 클립"] = "없음 (추적 오류 클립이 섞여 있을 수 있음)"
+    c_all = c  # 필터 전 (테스트를 필터 없이도 평가하기 위해 보관)
     if not args.no_filter:
-        c = apply_filters(c, "월담", [CLIMB_FINE[f] for f in c["y_fine"]], log.setdefault("필터", {}))
+        c = apply_filters(c, "월담", [CLIMB_FINE[f] for f in c["y_fine"]], log.setdefault("필터", {}), args.empty_thr)
     if test_place not in set(c["place"]):
         raise SystemExit(f"테스트 장소 {test_place}가 데이터에 없습니다: {sorted(set(c['place']))}")
     c_te = subset(c, c["place"] == test_place)
+    c_te_all = subset(c_all, c_all["place"] == test_place)
     c_trall = subset(c, c["place"] != test_place)
     vmask = group_val_split(c_trall["group"], c_trall["place"], args.val_ratio, 0)
     c_tr, c_va = subset(c_trall, ~vmask), subset(c_trall, vmask)
     def count(d):
         return {f"{pl}/{CLIMB_FINE[f]}": int(n) for (pl, f), n in sorted(Counter(zip(d["place"], d["y_fine"].tolist())).items())}
-    log["분할(월담)"] = {"train": count(c_tr), "val": count(c_va), "test": count(c_te),
+    log["분할(월담)"] = {"train": count(c_tr), "val": count(c_va), "test": count(c_te), "test(필터 없음)": count(c_te_all),
                        "val 장면": sorted(set(c_va["group"]))}
     print("월담 train:", count(c_tr))
     print("월담 val  :", count(c_va))
@@ -293,7 +296,7 @@ def main():
         door = {s: load(os.path.join(args.door, f"{s}.npz")) for s in ("train", "val", "test")}
         if not args.no_filter:
             for s in door:
-                door[s] = apply_filters(door[s], f"문 앞 {s}", [names[v] for v in door[s]["y"]], log["필터"])
+                door[s] = apply_filters(door[s], f"문 앞 {s}", [names[v] for v in door[s]["y"]], log["필터"], args.empty_thr)
         for d in door.values():
             d["yy"] = d["y"].astype(int)
             d["is_door"] = np.ones(len(d["y"]), bool)
@@ -330,6 +333,9 @@ def main():
         pc = predict(model, c_te["X"], device)
         prob_climb = pc[:, 1] if args.mode == "binary" else pc[:, 3]
         r["월담 테스트"] = climb_report(c_te, prob_climb, args.th)
+        if not args.no_filter:
+            pa = predict(model, c_te_all["X"], device)
+            r["월담 테스트(필터 없음)"] = climb_report(c_te_all, pa[:, 1] if args.mode == "binary" else pa[:, 3], args.th)
         legless = predict(model, strip(c_te["X"], LEG_JOINTS), device)
         r["월담 테스트(다리 제거)"] = climb_report(c_te, legless[:, 1] if args.mode == "binary" else legless[:, 3], args.th)
         if args.mode == "unified":
@@ -364,6 +370,9 @@ def main():
             "월담 recall": summarize(pick(["월담 테스트", "월담 recall"])),
             "월담 PR-AUC": summarize(pick(["월담 테스트", "월담 PR-AUC"])),
             "월담 recall(다리 제거)": summarize(pick(["월담 테스트(다리 제거)", "월담 recall"]))}
+    if not args.no_filter:
+        for k in ("월담 F1", "월담 precision", "월담 recall", "월담 PR-AUC"):
+            summ[f"[필터 없는 테스트] {k}"] = summarize(pick(["월담 테스트(필터 없음)", k]))
     for f in CLIMB_FINE:
         v = summarize(pick(["월담 테스트", "세부별 월담 판정 비율", f, "월담 판정"]))
         if v:
