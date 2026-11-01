@@ -18,6 +18,8 @@ public enum ErrorCode {
 	METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "지원하지 않는 요청 방식이에요."),
 	/** Content-Type이 맞지 않음 (#60 리뷰: api-conventions 6.2에 추가 예정) */
 	UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "지원하지 않는 요청 형식이에요."),
+	/** (워커) 영역이 요청한 카메라 소속이 아님 (contracts 1.3, BE-4) */
+	ZONE_CAMERA_MISMATCH(HttpStatus.BAD_REQUEST, "영역이 카메라 소속이 아닙니다"),
 	// PAYLOAD_TOO_LARGE(413)는 클립 업로드(BE-9)에서 contracts 문구와 함께 추가.
 	// Spring 7의 HttpStatus 413 이름은 CONTENT_TOO_LARGE라서 업로드 크기 초과는 직접 PAYLOAD_TOO_LARGE로 매핑해야 함
 	INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "서버 오류가 발생했어요. 잠시 후 다시 시도해 주세요.");
