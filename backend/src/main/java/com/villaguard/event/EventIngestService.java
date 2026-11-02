@@ -13,6 +13,7 @@ import com.villaguard.common.error.ErrorCode;
 import com.villaguard.common.time.KstTime;
 import com.villaguard.event.dto.WorkerEventAck;
 import com.villaguard.event.dto.WorkerEventCreateRequest;
+import com.villaguard.notification.ResidentAlertPolicy;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -34,11 +35,14 @@ public class EventIngestService {
 
 	private final ZoneRepository zoneRepository;
 
+	private final ResidentAlertPolicy residentAlertPolicy;
+
 	public EventIngestService(EventRepository eventRepository, CameraRepository cameraRepository,
-			ZoneRepository zoneRepository) {
+			ZoneRepository zoneRepository, ResidentAlertPolicy residentAlertPolicy) {
 		this.eventRepository = eventRepository;
 		this.cameraRepository = cameraRepository;
 		this.zoneRepository = zoneRepository;
+		this.residentAlertPolicy = residentAlertPolicy;
 	}
 
 	/**
@@ -48,6 +52,7 @@ public class EventIngestService {
 	 * <li>같은 event_id가 있으면 재전송으로 보고 그대로 돌려준다</li>
 	 * <li>카메라가 없으면 404, 영역이 그 카메라 소속이 아니면 400 ZONE_CAMERA_MISMATCH</li>
 	 * <li>저장한다. AI가 정한 level·action은 바꾸지 않는다 (contracts 5장)</li>
+	 * <li>알림 작업을 만든다 (ResidentAlertPolicy). 재전송(2번)이면 만들지 않는다</li>
 	 * </ol>
 	 */
 	@Transactional(isolation = Isolation.READ_COMMITTED)
@@ -72,6 +77,8 @@ public class EventIngestService {
 				request.debugJson());
 		// 동시에 같은 event_id가 들어온 경우 PK 중복을 여기서 바로 드러내려고 즉시 flush (컨트롤러가 잡아 200 처리)
 		this.eventRepository.saveAndFlush(event);
+		// 알림 대상·정책 판단과 알림 작업 기록을 같은 트랜잭션에서 한 뒤 응답한다 (contracts 5장, Transactional Outbox)
+		this.residentAlertPolicy.createFor(event);
 		return new CreateResult(WorkerEventAck.from(event), true);
 	}
 
