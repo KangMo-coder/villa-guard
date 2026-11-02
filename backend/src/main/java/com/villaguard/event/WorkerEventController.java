@@ -3,11 +3,15 @@ package com.villaguard.event;
 import com.villaguard.event.EventIngestService.CreateResult;
 import com.villaguard.event.dto.WorkerEventAck;
 import com.villaguard.event.dto.WorkerEventCreateRequest;
+import com.villaguard.event.dto.WorkerEventResponse;
+import com.villaguard.event.dto.WorkerEventUpdateRequest;
 import jakarta.validation.Valid;
 
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
@@ -41,6 +45,17 @@ public class WorkerEventController {
 			WorkerEventAck existing = this.eventIngestService.findAck(request.eventId()).orElseThrow(() -> e);
 			return ResponseEntity.ok(existing);
 		}
+	}
+
+	/**
+	 * PATCH /api/events/{event_id}: 종료·confidence 갱신(·등급 상향은 4단계). 200과 갱신된 이벤트.
+	 * 필드끼리의 규칙(빈 본문, action만, level은 SUSPECT만)을 먼저 확인한다.
+	 */
+	@PatchMapping("/api/events/{eventId}")
+	public WorkerEventResponse update(@PathVariable String eventId,
+			@Valid @RequestBody WorkerEventUpdateRequest request) {
+		request.requireValid();
+		return this.eventIngestService.update(eventId, request);
 	}
 
 }

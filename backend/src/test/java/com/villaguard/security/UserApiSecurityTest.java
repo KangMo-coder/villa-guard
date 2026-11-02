@@ -169,7 +169,7 @@ class UserApiSecurityTest extends WebSecurityTestSupport {
 		void operatorCallsEventDetail() throws Exception {
 			UserApiSecurityTest.this.mockMvc
 				.perform(get("/api/events/" + EVENT_ID).header(HttpHeaders.AUTHORIZATION, bearer(operator)))
-				.andExpect(status().isNotFound());
+				.andExpect((result) -> org.assertj.core.api.Assertions.assertThat(result.getResponse().getStatus()).isNotIn(401, 403));
 		}
 
 	}

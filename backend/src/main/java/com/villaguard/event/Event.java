@@ -135,6 +135,25 @@ public class Event extends AssignedIdEntity<String> {
 		this.debug = debug;
 	}
 
+	/** 종료됨 (ended_at 있음) */
+	public boolean isEnded() {
+		return this.status == EventStatus.ENDED;
+	}
+
+	/**
+	 * 종료한다 (contracts 3.2). ended_at은 마지막 감지 시각이며 한 번만 설정한다.
+	 * 이미 종료됐는지, started_at보다 앞서는지는 부르는 쪽(EventIngestService)이 먼저 확인한다.
+	 */
+	public void end(LocalDateTime endedAt) {
+		this.endedAt = endedAt;
+		this.status = EventStatus.ENDED;
+	}
+
+	/** 구간 최댓값이 바뀌었을 때 워커가 보낸 값으로 갱신한다 (contracts 3.2) */
+	public void changeConfidence(BigDecimal confidence) {
+		this.confidence = confidence;
+	}
+
 	/** 클립 상태 (openapi ClipStatus). 보관 만료가 업로드 여부보다 먼저다 */
 	public ClipStatus getClipStatus() {
 		if (this.clipDeletedAt != null) {

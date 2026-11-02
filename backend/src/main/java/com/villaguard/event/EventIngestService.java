@@ -2,6 +2,8 @@ package com.villaguard.event;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 
 import com.villaguard.camera.Camera;
@@ -10,9 +12,12 @@ import com.villaguard.camera.Zone;
 import com.villaguard.camera.ZoneRepository;
 import com.villaguard.common.error.ApiException;
 import com.villaguard.common.error.ErrorCode;
+import com.villaguard.common.error.ErrorResponse.FieldError;
 import com.villaguard.common.time.KstTime;
 import com.villaguard.event.dto.WorkerEventAck;
 import com.villaguard.event.dto.WorkerEventCreateRequest;
+import com.villaguard.event.dto.WorkerEventResponse;
+import com.villaguard.event.dto.WorkerEventUpdateRequest;
 import com.villaguard.notification.ResidentAlertPolicy;
 
 import org.springframework.stereotype.Service;
@@ -80,6 +85,69 @@ public class EventIngestService {
 		// 알림 대상·정책 판단과 알림 작업 기록을 같은 트랜잭션에서 한 뒤 응답한다 (contracts 5장, Transactional Outbox)
 		this.residentAlertPolicy.createFor(event);
 		return new CreateResult(WorkerEventAck.from(event), true);
+	}
+
+	/**
+	 * 이벤트를 종료하거나 confidence를 갱신한다 (contracts 3.2). 입력 형식은 컨트롤러에서 이미 확인했다.
+	 * <ol>
+	 * <li>이벤트 행을 잠그고 읽는다(트랜잭션의 첫 조회). 없으면 404</li>
+	 * <li>규칙을 모두 확인한 뒤 반영한다. 하나라도 어기면 아무것도 바꾸지 않는다
+	 * <ul>
+	 * <li>ended_at이 started_at보다 앞서면 400</li>
+	 * <li>종료된 이벤트에 다른 ended_at이면 409 EVENT_ENDED. 같은 값이면 재시도로 보고 넘어감 (1.4)</li>
+	 * <li>level은 {@link #checkLevel}</li>
+	 * </ul>
+	 * </li>
+	 * <li>OPEN이면 ended_at으로 종료, confidence는 종료 여부와 관계없이 갱신</li>
+	 * </ol>
+	 */
+	@Transactional(isolation = Isolation.READ_COMMITTED)
+	public WorkerEventResponse update(String eventId, WorkerEventUpdateRequest request) {
+		Event event = this.eventRepository.findByIdForUpdate(eventId)
+			.orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND, "없는 이벤트입니다: " + eventId));
+
+		LocalDateTime endedAt = KstTime.fromApi(request.endedAt());
+		if (endedAt != null) {
+			if (endedAt.isBefore(event.getStartedAt())) {
+				throw ApiException.invalid(List.of(new FieldError("ended_at", "started_at보다 앞설 수 없습니다")));
+			}
+			if (event.isEnded() && !endedAt.equals(event.getEndedAt())) {
+				throw new ApiException(ErrorCode.EVENT_ENDED);
+			}
+		}
+		if (request.level() != null) {
+			checkLevel(event, request);
+		}
+
+		if (endedAt != null && !event.isEnded()) {
+			event.end(endedAt);
+		}
+		if (request.confidence() != null) {
+			event.changeConfidence(toDbConfidence(request.confidence()));
+		}
+		return WorkerEventResponse.from(event);
+	}
+
+	/**
+	 * 요청의 level(항상 SUSPECT, 컨트롤러에서 확인)을 현재 이벤트와 비교한다.
+	 * <ul>
+	 * <li>이미 SUSPECT: action이 없거나 같으면 워커 재시도로 보고 아무것도 바꾸지 않음. 다르면 상향 없는 action 변경이라 400</li>
+	 * <li>CAUTION이고 종료됨: 409 EVENT_ENDED</li>
+	 * <li>CAUTION이고 진행 중: 실제 상향. 4단계 전까지는 요청 전체를 400으로 거절한다</li>
+	 * </ul>
+	 */
+	private void checkLevel(Event event, WorkerEventUpdateRequest request) {
+		if (event.getLevel() == EventLevel.SUSPECT) {
+			if (request.action() != null && request.action() != event.getAction()) {
+				throw ApiException.invalid(List.of(new FieldError("action", "등급 상향 없이 action만 바꿀 수 없습니다")));
+			}
+			return;
+		}
+		if (event.isEnded()) {
+			throw new ApiException(ErrorCode.EVENT_ENDED);
+		}
+		// TODO(BE-4 4단계): CAUTION → SUSPECT 상향과 알림 판단으로 바꾼다. 그 전까지 임시로 거절
+		throw new ApiException(ErrorCode.INVALID_REQUEST, "등급 상향은 아직 지원하지 않습니다");
 	}
 
 	/** 이미 저장된 이벤트의 현재 상태 (PK 중복 뒤 재조회용) */

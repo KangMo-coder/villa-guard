@@ -4,18 +4,23 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.hasItem;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.never;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.math.BigDecimal;
+import java.time.OffsetDateTime;
 import java.util.Optional;
 
 import com.villaguard.event.EventIngestService.CreateResult;
 import com.villaguard.event.dto.WorkerEventAck;
 import com.villaguard.event.dto.WorkerEventCreateRequest;
+import com.villaguard.event.dto.WorkerEventResponse;
 import com.villaguard.security.WorkerApiKeyFilter;
 import com.villaguard.support.WebSecurityTestSupport;
 import org.junit.jupiter.api.DisplayName;
@@ -23,13 +28,14 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.ResultActions;
 
 /**
- * POST /api/events 웹 계층 (contracts 3.1, openapi WorkerEventCreate). 서비스는 목.
- * 입력 검증(400 INVALID_REQUEST)과 201·200 구분, PK 중복 뒤 재조회를 확인한다.
- * 실제 저장·멱등·영역 검사는 WorkerEventCreateTest(DB)에서 확인한다.
+ * POST /api/events·PATCH /api/events/{event_id} 웹 계층 (contracts 3.1·3.2, openapi WorkerEventCreate·Update).
+ * 서비스는 목. 입력 검증(400 INVALID_REQUEST)과 201·200 구분, PK 중복 뒤 재조회, 401을 확인한다.
+ * 실제 저장·멱등·영역 검사·종료 규칙은 WorkerEventCreateTest·WorkerEventUpdateTest(DB)에서 확인한다.
  */
 class WorkerEventControllerTest extends WebSecurityTestSupport {
 
@@ -185,6 +191,100 @@ class WorkerEventControllerTest extends WebSecurityTestSupport {
 				"ended_at": "2026-11-02T22:14:48+09:00",
 				"clip_url": "http://example.com/x.mp4",
 				""")).andExpect(status().isCreated());
+	}
+
+	// ---- PATCH /api/events/{event_id} (contracts 3.2, openapi WorkerEventUpdate) ----
+
+	private ResultActions patchEvent(String body) throws Exception {
+		return this.mockMvc.perform(patch("/api/events/" + EVENT_ID).header(WorkerApiKeyFilter.HEADER, WORKER_KEY)
+			.contentType(MediaType.APPLICATION_JSON)
+			.content(body));
+	}
+
+	@Test
+	@DisplayName("PATCH 성공: 200과 갱신된 이벤트(WorkerEvent 10개 필드, 시각은 +09:00)")
+	void patchOk() throws Exception {
+		given(this.eventIngestService.update(eq(EVENT_ID), any()))
+			.willReturn(new WorkerEventResponse(EVENT_ID, "cam-01", "zone-201-door", EventLevel.SUSPECT,
+					EventAction.INTRUSION_ATTEMPT, EventStatus.ENDED, OffsetDateTime.parse("2026-11-02T22:14:05+09:00"),
+					OffsetDateTime.parse("2026-11-02T22:14:48+09:00"), new BigDecimal("0.950"), "door-gru-0.1"));
+
+		patchEvent("{\"ended_at\": \"2026-11-02T22:14:48+09:00\", \"confidence\": 0.95}").andExpect(status().isOk())
+			.andExpect(jsonPath("$.event_id").value(EVENT_ID))
+			.andExpect(jsonPath("$.camera_id").value("cam-01"))
+			.andExpect(jsonPath("$.zone_id").value("zone-201-door"))
+			.andExpect(jsonPath("$.level").value("SUSPECT"))
+			.andExpect(jsonPath("$.action").value("INTRUSION_ATTEMPT"))
+			.andExpect(jsonPath("$.status").value("ENDED"))
+			.andExpect(jsonPath("$.started_at").value("2026-11-02T22:14:05+09:00"))
+			.andExpect(jsonPath("$.ended_at").value("2026-11-02T22:14:48+09:00"))
+			.andExpect(jsonPath("$.confidence").value(0.95))
+			.andExpect(jsonPath("$.model_version").value("door-gru-0.1"));
+	}
+
+	@Test
+	@DisplayName("PATCH 빈 본문이나 모든 값이 null이면 400 INVALID_REQUEST (minProperties 1), 응답 원문에 errors 키가 아예 없음")
+	void patchEmpty() throws Exception {
+		String raw = patchEvent("{}").andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+			.andExpect(jsonPath("$.message").value("바꿀 값이 없습니다"))
+			.andReturn()
+			.getResponse()
+			.getContentAsString();
+		// jsonPath doesNotExist는 "errors": null도 통과시키므로 원문으로 확인
+		assertThat(raw).doesNotContain("\"errors\"");
+		patchEvent("{\"ended_at\": null, \"confidence\": null}").andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+		then(this.eventIngestService).should(never()).update(any(), any());
+	}
+
+	@Test
+	@DisplayName("PATCH action만 오면 400과 errors[action] (action은 level과 함께만), @Valid 실패와 같은 문구")
+	void patchActionWithoutLevel() throws Exception {
+		patchEvent("{\"action\": \"INTRUSION_ATTEMPT\"}").andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+			.andExpect(jsonPath("$.message").value("입력값을 확인해 주세요."))
+			.andExpect(jsonPath("$.errors.length()").value(1))
+			.andExpect(jsonPath("$.errors[0].field").value("action"));
+		then(this.eventIngestService).should(never()).update(any(), any());
+	}
+
+	@Test
+	@DisplayName("PATCH level이 SUSPECT가 아니면 400과 errors[level] (등급은 내리지 않음)")
+	void patchLevelNotSuspect() throws Exception {
+		patchEvent("{\"level\": \"CAUTION\"}").andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+			.andExpect(jsonPath("$.errors[0].field").value("level"));
+		then(this.eventIngestService).should(never()).update(any(), any());
+	}
+
+	@Test
+	@DisplayName("PATCH confidence가 0~1 밖이거나 ended_at 형식이 틀리면 400")
+	void patchInvalidValues() throws Exception {
+		patchEvent("{\"confidence\": 1.5}").andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.errors[0].field").value("confidence"));
+		patchEvent("{\"ended_at\": \"2026-11-02T22:14:48\"}").andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+		then(this.eventIngestService).should(never()).update(any(), any());
+	}
+
+	@Test
+	@DisplayName("PATCH에 워커 키가 틀리거나 JWT만 보내면 401, 서비스는 호출되지 않는다")
+	void patchUnauthorized() throws Exception {
+		String body = "{\"ended_at\": \"2026-11-02T22:14:48+09:00\"}";
+		this.mockMvc
+			.perform(patch("/api/events/" + EVENT_ID).header(WorkerApiKeyFilter.HEADER, "wrong-key")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(body))
+			.andExpect(status().isUnauthorized())
+			.andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+		this.mockMvc
+			.perform(patch("/api/events/" + EVENT_ID).header(HttpHeaders.AUTHORIZATION, bearer(this.resident))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(body))
+			.andExpect(status().isUnauthorized())
+			.andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+		then(this.eventIngestService).should(never()).update(any(), any());
 	}
 
 	@Test
