@@ -144,7 +144,7 @@ class UserApiSecurityTest extends WebSecurityTestSupport {
 	}
 
 	@Nested
-	@DisplayName("권한이 맞으면 보안을 통과한다 (기능 미구현 경로는 404)")
+	@DisplayName("권한이 맞으면 보안을 통과한다 (401·403이 아님)")
 	class Allowed {
 
 		@Test
