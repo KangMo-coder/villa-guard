@@ -3,7 +3,8 @@
 지금 구현된 단계 (11/3)
   0. 설정(settings.yaml)과 카메라 설정(config/<camera_id>.json, contracts 3.4 형식) 읽기
   1. 영상 읽기(15fps로 맞춤)와 1초 단위 밝기 → light.csv
-다음 단계: 2 검출·추적·포즈와 영역 판정, 3 구간 버퍼·정규화, 4 분류 → windows.csv, 5 경보·병합 → events.csv
+  2. 사람 검출·추적·포즈(extract_pose.PoseExtractor 그대로), 감시영역 판정, 도어락 점 → poses/<영상>.npz
+다음 단계: 3 구간 버퍼·정규화, 4 분류 → windows.csv, 5 경보·병합 → events.csv
 
 사용법 (레포 루트에서)
   # COM-5 영상 폴더 전체. 파일명의 장소(P1~P5)로 config/com5-P1.json 등을 고름
@@ -13,7 +14,9 @@
 
 출력 (--out 폴더)
   light.csv   : video, sec, brightness  (영상 전체, bin_sec 간격 평균 밝기 0~255)
-  run.json    : 실행 설정과 영상별 정보(원본 fps·해상도·길이·15fps 프레임 수)
+  poses/<영상>.npz : 15fps 프레임별 t(초), frame(원본 프레임 번호), kp(16,2 픽셀, NaN=결측), box(4), zone(영역 id, ""=없음)
+  viz/<영상>.jpg   : --viz일 때 사람이 잡힌 프레임 6장에 관절·영역을 그린 확인용 그림
+  run.json    : 실행 설정과 영상별 정보(원본 fps·해상도·길이·15fps 프레임 수, 사람 없는 비율, 추적 통계)
 """
 import argparse
 import csv
@@ -23,6 +26,7 @@ import re
 import sys
 import time
 
+import numpy as np
 import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -81,23 +85,76 @@ def write_csv(path, rows, fields):
         w.writerows(rows)
 
 
-def process_video(path, cam_cfg, settings, out_dir):
+def process_video(path, cam_cfg, settings, out_dir, perception, viz=False):
     name = os.path.basename(path)
     reader = VideoReader(path, settings["video"]["target_fps"])
     light = LightMeter(settings["light"]["bin_sec"])
-    n = 0
+    perception.reset()
+    from perception import zone_rects_px
+    zones = zone_rects_px(cam_cfg, reader.width, reader.height)
+    ts, fis, kps, boxes, zids = [], [], [], [], []
+    keep = []  # viz용 (프레임, kp, box) 몇 장
     t0 = time.time()
-    for t, _i, frame in reader.frames():
+    for t, i, frame in reader.frames():
         light.add(t, frame)
-        # TODO 2단계: 검출·추적·포즈, 영역 판정
-        n += 1
+        kp, box, zone = perception(frame, zones)
+        ts.append(t); fis.append(i); kps.append(kp)
+        boxes.append(box if box is not None else (np.nan,) * 4)
+        zids.append(zone["zone_id"] if zone else "")
+        if viz and box is not None:
+            keep.append((frame, kp, box))
+            if len(keep) > 60:
+                keep = keep[::2]  # 메모리 제한: 고르게 솎아냄
+    n = len(ts)
     write_csv(os.path.join(out_dir, "light.csv"), light.rows(name), ["video", "sec", "brightness"])
+    os.makedirs(os.path.join(out_dir, "poses"), exist_ok=True)
+    kp_arr = np.array(kps, dtype=np.float32).reshape(-1, 16, 2)
+    np.savez_compressed(os.path.join(out_dir, "poses", os.path.splitext(name)[0] + ".npz"),
+                        t=np.array(ts), frame=np.array(fis), kp=kp_arr,
+                        box=np.array(boxes, dtype=np.float32).reshape(-1, 4), zone=np.array(zids))
+    no_person = float(np.isnan(kp_arr[:, :15, 0]).all(1).mean()) if n else 0.0
+    in_zone = float(np.mean([z != "" for z in zids])) if n else 0.0
+    if viz and keep:
+        draw_viz(keep, zones, os.path.join(out_dir, "viz", os.path.splitext(name)[0] + ".jpg"))
+    el = time.time() - t0
     info = {"video": name, "camera_id": cam_cfg["camera_id"], "src_fps": round(reader.src_fps, 3),
             "size": [reader.width, reader.height], "duration_sec": round(reader.duration_sec, 2),
-            "frames_15fps": n, "elapsed_sec": round(time.time() - t0, 1)}
-    print(f"  {name}: {info['src_fps']}fps {reader.width}x{reader.height} {info['duration_sec']}초 "
-          f"→ {n}프레임 ({info['elapsed_sec']}초 걸림)")
+            "frames_15fps": n, "no_person": round(no_person, 3), "in_zone": round(in_zone, 3),
+            "tracking": perception.stats, "elapsed_sec": round(el, 1),
+            "speed_x_realtime": round(reader.duration_sec / el, 2) if el else None}
+    print(f"  {name}: {info['src_fps']}fps {reader.width}x{reader.height} {info['duration_sec']}초 → {n}프레임 | "
+          f"사람 없음 {no_person:.0%} 영역 안 {in_zone:.0%} | 추적 {info['tracking']} | "
+          f"{el:.1f}초 걸림 (실시간의 {info['speed_x_realtime']}배)")
     return info
+
+
+EDGES = [(0, 1), (1, 2), (2, 3), (3, 4), (1, 5), (5, 6), (6, 7), (1, 8), (8, 9), (9, 10), (10, 11),
+         (8, 12), (12, 13), (13, 14)]
+
+
+def draw_viz(keep, zones, path):
+    """사람이 잡힌 프레임 6장: 관절(파랑), 사람 박스(초록), 발 위치(빨강), 감시영역(노랑), 도어락(분홍)"""
+    import cv2
+    pick = [keep[i] for i in np.linspace(0, len(keep) - 1, min(6, len(keep))).astype(int)]
+    tiles = []
+    for frame, kp, box in pick:
+        img = frame.copy()
+        for z in zones:
+            x1, y1, x2, y2 = map(int, z["box"])
+            cv2.rectangle(img, (x1, y1), (x2, y2), (0, 220, 255), 3)
+            if z["door"]:
+                cv2.circle(img, tuple(map(int, z["door"])), 12, (200, 0, 255), -1)
+        cv2.rectangle(img, (int(box[0]), int(box[1])), (int(box[2]), int(box[3])), (0, 200, 0), 2)
+        cv2.circle(img, (int((box[0] + box[2]) / 2), int(box[3])), 10, (0, 0, 255), -1)
+        for a, b in EDGES:
+            if not (np.isnan(kp[a, 0]) or np.isnan(kp[b, 0])):
+                cv2.line(img, tuple(map(int, kp[a])), tuple(map(int, kp[b])), (255, 160, 0), 4)
+        h, w = img.shape[:2]
+        tiles.append(cv2.resize(img, (640, int(h * 640 / w))))
+    while len(tiles) < 6:
+        tiles.append(np.zeros_like(tiles[0]))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    cv2.imwrite(path, np.vstack([np.hstack(tiles[:3]), np.hstack(tiles[3:])]))
 
 
 def main():
@@ -108,6 +165,7 @@ def main():
     ap.add_argument("--config-dir", default=os.path.join(HERE, "config"), help="카메라 설정 폴더")
     ap.add_argument("--camera-config", default="", help="모든 영상에 이 카메라 설정 사용")
     ap.add_argument("--limit", type=int, default=0, help="앞에서 N개 영상만 (시험용)")
+    ap.add_argument("--viz", action="store_true", help="영상마다 관절·영역 확인 그림 저장 (viz/)")
     args = ap.parse_args()
 
     settings = load_settings(args.settings)
@@ -122,13 +180,15 @@ def main():
         if os.path.exists(p):
             os.remove(p)  # 다시 실행하면 새로 씀
 
+    from perception import Perception
+    perception = Perception(settings["detector"])  # 모델은 한 번만 불러옴
     print(f"영상 {len(videos)}개 → {os.path.abspath(args.out)}")
     infos = []
     for k, v in enumerate(videos, 1):
         cfg_path = camera_config_for(v, args)
         cfg = load_camera_config(cfg_path)
         print(f"[{k}/{len(videos)}] 카메라 설정 {os.path.basename(cfg_path)}")
-        infos.append(process_video(v, cfg, settings, args.out))
+        infos.append(process_video(v, cfg, settings, args.out, perception, args.viz))
 
     with open(os.path.join(args.out, "run.json"), "w", encoding="utf-8") as f:
         json.dump({"settings": settings, "args": vars(args), "videos": infos}, f, ensure_ascii=False, indent=2)
