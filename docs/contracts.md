@@ -104,7 +104,7 @@ sequenceDiagram
 
 | 필드 | 필수 | 설명 |
 |---|---|---|
-| `event_id` | O | 워커가 만든 UUID v4 |
+| `event_id` | O | 워커가 만든 UUID v4. 소문자 (예: Python `str(uuid.uuid4())`) |
 | `camera_id`, `zone_id` | O | 카메라 설정(3.4)의 값. 영역은 해당 카메라에 속해야 함 |
 | `level` | O | `CAUTION` \| `SUSPECT`. Must 단계는 `SUSPECT`만 |
 | `action` | O | 4장 enum |
@@ -124,11 +124,12 @@ sequenceDiagram
 
 | 필드 | 설명 |
 |---|---|
-| `ended_at` | [Must] 마지막 감지 시각. 한 번만 설정. 설정되면 이벤트 상태는 `ENDED` |
-| `confidence` | [Must] 최댓값이 바뀌었을 때만 |
-| `level`, `action` | [Should] CAUTION → SUSPECT 상향 때만. `action`은 상향과 함께만 바꿀 수 있음 (예: `LOITERING` → `INTRUSION_ATTEMPT`) |
+| `ended_at` | [Must] 마지막 감지 시각. 한 번만 설정. 설정되면 이벤트 상태는 `ENDED`. `started_at`보다 앞서면 `400 INVALID_REQUEST` (같은 시각은 허용) |
+| `confidence` | [Must] 최댓값이 바뀌었을 때만. 백엔드는 저장된 값보다 클 때만 갱신하고, 같거나 작으면 `200`을 돌려주고 값은 그대로 둠 (outbox 재전송으로 순서가 바뀌어 작은 값이 나중에 올 수 있음) |
+| `level`, `action` | [Should] CAUTION → SUSPECT 상향 때만. `action`은 상향과 함께만 바꿀 수 있음 (예: `LOITERING` → `INTRUSION_ATTEMPT`). 이미 `SUSPECT`인 이벤트에 다른 `action`이 오면 `400 INVALID_REQUEST`. 같은 상향 재시도(`level: SUSPECT`와 저장된 것과 같은 `action`, 또는 `action` 없이 `level`만)는 `200` (1.4) |
 
-- 응답 `200` 과 갱신된 이벤트. `ENDED` 상태에서 `level`을 바꾸거나 `ended_at`을 다른 값으로 바꾸면 `409 EVENT_ENDED`. 이미 저장된 것과 같은 `ended_at`이 다시 오면 재시도로 보고 `200`을 돌려줍니다(1.4).
+- 응답 `200` 과 갱신된 이벤트. `ENDED` 상태에서 `level`을 바꾸거나 `ended_at`을 다른 값으로 바꾸면 `409 EVENT_ENDED`. `confidence`는 `ENDED`에서도 위 최댓값 규칙대로 갱신합니다. 이미 저장된 것과 같은 `ended_at`이 다시 오면 재시도로 보고 `200`을 돌려줍니다(1.4).
+- 위 규칙을 하나라도 어기면 요청의 어떤 필드도 반영하지 않습니다. 일부만 저장하지 않습니다.
 
 ### 3.3 `POST /api/events/{event_id}/clip` 클립 업로드 [Must] · 담당 남주연 (BE-9)
 
@@ -223,7 +224,7 @@ sequenceDiagram
 - 백엔드는 이벤트 저장과 함께 알림 대상과 정책을 판단하고 알림 작업을 기록한 뒤 응답합니다. 실제 텔레그램 전송은 응답과 분리해서 처리하며 전송이 느리거나 실패해도 `POST`·`PATCH` 응답에는 영향을 주지 않습니다. 전송 실패는 백엔드가 재시도합니다(같은 `event_id` 재전송으로는 알림이 다시 나가지 않으므로).
 - 지연 도착 이벤트도 알림을 보냅니다. 감지 시각(`started_at`)과 백엔드 수신 시각의 차이가 1분 이상이면 알림에 'N분 전 감지'를 표시하고 1분 미만이면 평소 문구를 씁니다 (D-10).
 - 5분 재발송 제한은 백엔드 수신 시각이 아니라 감지 시각(`started_at`) 기준으로 판단합니다 (D-10).
-- 비교 대상은 같은 영역·같은 등급에서 알림 작업이 만들어진 이벤트(발송 대기 포함)입니다. 감지 시각 앞뒤 5분 안에 그런 이벤트가 있으면 이번 이벤트는 기록만 합니다 (D-10).
+- 비교 대상은 같은 영역·같은 등급에서 알림 작업이 만들어진 이벤트입니다. 알림 상태(발송 대기·성공·실패)와 관계없이 비교합니다. 감지 시각 앞뒤 5분 안에 그런 이벤트가 있으면 이번 이벤트는 기록만 합니다. 경계는 제외하므로 정확히 5분 차이면 발송합니다 (D-10).
 
 ## 6. 남은 것
 
