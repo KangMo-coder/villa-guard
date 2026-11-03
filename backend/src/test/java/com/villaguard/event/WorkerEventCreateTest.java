@@ -20,7 +20,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
  * POST /api/events 저장·검증·멱등 (BE-4, contracts 1.4·3.1). 실제 MySQL까지 통과시켜 확인한다.
- * 알림 대상 결정은 2단계 테스트에서 확인한다.
+ * 알림 대상 결정은 ResidentAlertTest에서 확인한다.
  */
 @Testcontainers(disabledWithoutDocker = true)
 class WorkerEventCreateTest extends WorkerApiDbTestSupport {

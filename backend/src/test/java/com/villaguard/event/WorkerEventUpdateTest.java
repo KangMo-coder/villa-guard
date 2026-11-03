@@ -21,8 +21,8 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.ResultActions;
 
 /**
- * PATCH /api/events/{event_id} 종료·confidence (BE-4 3단계, contracts 1.4·3.2). 실제 MySQL까지 통과시켜 확인한다.
- * 등급 상향(CAUTION → SUSPECT)은 4단계. 그 전까지 실제 상향 요청은 400으로 거절한다.
+ * PATCH /api/events/{event_id} 종료·confidence (BE-4, contracts 1.4·3.2). 실제 MySQL까지 통과시켜 확인한다.
+ * 등급 상향(CAUTION → SUSPECT)은 후속 PR(D-03 Should). 그 전까지 실제 상향 요청은 400으로 거절한다.
  */
 @Testcontainers(disabledWithoutDocker = true)
 class WorkerEventUpdateTest extends WorkerApiDbTestSupport {
@@ -226,7 +226,38 @@ class WorkerEventUpdateTest extends WorkerApiDbTestSupport {
 	}
 
 	@Test
-	@DisplayName("[4단계 전 임시] 진행 중인 CAUTION의 상향 요청은 400, 같이 온 ended_at·confidence도 반영하지 않는다")
+	@DisplayName("종료된 SUSPECT 이벤트에 level SUSPECT만, 또는 같은 action과 함께 오면 재시도로 보고 200이고 아무것도 바뀌지 않는다. 다른 action이면 400")
+	void suspectAgainOnEndedEvent() throws Exception {
+		String id = create(14, "SUSPECT");
+		patchEvent(id, endedAtJson(ENDED_AT)).andExpect(status().isOk());
+		Map<String, Object> before = row(id);
+		assertThat(before).containsEntry("status", "ENDED");
+
+		// level만: 200, 응답도 저장된 값 그대로
+		patchEvent(id, "{\"level\": \"SUSPECT\"}").andExpect(status().isOk())
+			.andExpect(jsonPath("$.level").value("SUSPECT"))
+			.andExpect(jsonPath("$.action").value("INTRUSION_ATTEMPT"))
+			.andExpect(jsonPath("$.status").value("ENDED"))
+			.andExpect(jsonPath("$.ended_at").value(ENDED_AT));
+		// 저장된 것과 같은 action과 함께: 200 (contracts 1.4·3.2)
+		patchEvent(id, "{\"level\": \"SUSPECT\", \"action\": \"INTRUSION_ATTEMPT\"}").andExpect(status().isOk())
+			.andExpect(jsonPath("$.level").value("SUSPECT"))
+			.andExpect(jsonPath("$.action").value("INTRUSION_ATTEMPT"))
+			.andExpect(jsonPath("$.status").value("ENDED"))
+			.andExpect(jsonPath("$.ended_at").value(ENDED_AT));
+		// 다른 action: 상향 없는 action 변경이라 400 (409가 아님)
+		patchEvent(id, "{\"level\": \"SUSPECT\", \"action\": \"DOOR_TAMPERING\"}").andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+			.andExpect(jsonPath("$.errors[0].field").value("action"));
+
+		Map<String, Object> after = row(id);
+		for (String column : List.of("level", "action", "status", "ended_at")) {
+			assertThat(after.get(column)).as(column).isEqualTo(before.get(column));
+		}
+	}
+
+	@Test
+	@DisplayName("[등급 상향 후속 PR 전 임시] 진행 중인 CAUTION의 상향 요청은 400, 같이 온 ended_at·confidence도 반영하지 않는다")
 	void upgradeNotYetSupported() throws Exception {
 		String id = create(9, "CAUTION");
 

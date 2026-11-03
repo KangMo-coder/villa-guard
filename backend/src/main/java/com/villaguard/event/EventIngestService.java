@@ -134,7 +134,7 @@ public class EventIngestService {
 	 * <ul>
 	 * <li>이미 SUSPECT: action이 없거나 같으면 워커 재시도로 보고 아무것도 바꾸지 않음. 다르면 상향 없는 action 변경이라 400</li>
 	 * <li>CAUTION이고 종료됨: 409 EVENT_ENDED</li>
-	 * <li>CAUTION이고 진행 중: 실제 상향. 4단계 전까지는 요청 전체를 400으로 거절한다</li>
+	 * <li>CAUTION이고 진행 중: 실제 상향. 후속 PR(D-03 Should)에서 구현하기 전까지는 요청 전체를 400으로 거절한다</li>
 	 * </ul>
 	 */
 	private void checkLevel(Event event, WorkerEventUpdateRequest request) {
@@ -147,7 +147,7 @@ public class EventIngestService {
 		if (event.isEnded()) {
 			throw new ApiException(ErrorCode.EVENT_ENDED);
 		}
-		// TODO(BE-4 4단계): CAUTION → SUSPECT 상향과 알림 판단으로 바꾼다. 그 전까지 임시로 거절
+		// TODO(BE-4 후속: 등급 상향): CAUTION → SUSPECT 상향과 알림 판단으로 바꾼다. 그 전까지 임시로 거절
 		throw new ApiException(ErrorCode.INVALID_REQUEST, "등급 상향은 아직 지원하지 않습니다");
 	}
 
