@@ -119,8 +119,9 @@ class WorkerEventUpdateTest extends WorkerApiDbTestSupport {
 	}
 
 	@Test
-	@DisplayName("confidence만 와도 갱신(소수 셋째 자리 반올림)하고, 종료된 이벤트도 갱신한다")
+	@DisplayName("confidence만 와도 저장된 값보다 크면 갱신(소수 셋째 자리 반올림)하고, 종료된 이벤트도 같은 규칙")
 	void confidenceOnly() throws Exception {
+		// POST로 저장된 값은 0.910
 		String id = create(5, "SUSPECT");
 
 		patchEvent(id, "{\"confidence\": 0.9876}").andExpect(status().isOk())
@@ -132,6 +133,28 @@ class WorkerEventUpdateTest extends WorkerApiDbTestSupport {
 		patchEvent(id, "{\"confidence\": 0.995}").andExpect(status().isOk())
 			.andExpect(jsonPath("$.status").value("ENDED"));
 		assertThat((BigDecimal) row(id).get("confidence")).isEqualByComparingTo("0.995");
+	}
+
+	@Test
+	@DisplayName("작은 값이나 같은 값이 나중에 오면 200이고 confidence는 그대로 (outbox 재전송으로 순서가 뒤바뀐 경우)")
+	void smallerConfidenceLaterIsIgnored() throws Exception {
+		String id = create(13, "SUSPECT");
+		patchEvent(id, "{\"confidence\": 0.95}").andExpect(status().isOk());
+
+		// 작은 값: 200, 응답·DB 모두 0.95 유지
+		patchEvent(id, "{\"confidence\": 0.93}").andExpect(status().isOk())
+			.andExpect(jsonPath("$.confidence").value(0.95));
+		// 같은 값, 반올림하면 같아지는 값도 그대로
+		patchEvent(id, "{\"confidence\": 0.95}").andExpect(status().isOk());
+		patchEvent(id, "{\"confidence\": 0.9504}").andExpect(status().isOk());
+		assertThat((BigDecimal) row(id).get("confidence")).isEqualByComparingTo("0.950");
+
+		// 종료된 이벤트도 같은 규칙. 작은 confidence와 같은 ended_at 재시도가 함께 와도 200이고 값은 그대로
+		patchEvent(id, endedAtJson(ENDED_AT)).andExpect(status().isOk());
+		patchEvent(id, "{\"ended_at\": \"" + ENDED_AT + "\", \"confidence\": 0.80}").andExpect(status().isOk())
+			.andExpect(jsonPath("$.status").value("ENDED"))
+			.andExpect(jsonPath("$.confidence").value(0.95));
+		assertThat((BigDecimal) row(id).get("confidence")).isEqualByComparingTo("0.950");
 	}
 
 	@Test

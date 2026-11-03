@@ -98,7 +98,7 @@ public class EventIngestService {
 	 * <li>level은 {@link #checkLevel}</li>
 	 * </ul>
 	 * </li>
-	 * <li>OPEN이면 ended_at으로 종료, confidence는 종료 여부와 관계없이 갱신</li>
+	 * <li>OPEN이면 ended_at으로 종료. confidence는 종료 여부와 관계없이 저장된 값보다 클 때만 갱신</li>
 	 * </ol>
 	 */
 	@Transactional(isolation = Isolation.READ_COMMITTED)
@@ -123,7 +123,8 @@ public class EventIngestService {
 			event.end(endedAt);
 		}
 		if (request.confidence() != null) {
-			event.changeConfidence(toDbConfidence(request.confidence()));
+			// 저장된 값보다 클 때만 갱신. 같거나 작으면 200이고 값은 그대로 (순서가 뒤바뀐 재전송 대비)
+			event.raiseConfidence(toDbConfidence(request.confidence()));
 		}
 		return WorkerEventResponse.from(event);
 	}

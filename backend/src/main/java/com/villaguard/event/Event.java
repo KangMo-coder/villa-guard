@@ -149,9 +149,18 @@ public class Event extends AssignedIdEntity<String> {
 		this.status = EventStatus.ENDED;
 	}
 
-	/** 구간 최댓값이 바뀌었을 때 워커가 보낸 값으로 갱신한다 (contracts 3.2) */
-	public void changeConfidence(BigDecimal confidence) {
+	/**
+	 * confidence는 구간 최댓값이라 저장된 값보다 클 때만 갱신한다 (contracts 3.2).
+	 * 워커 outbox 재전송으로 순서가 뒤바뀌어 작은 값이 나중에 올 수 있기 때문이다. 같거나 작으면 그대로 둔다.
+	 * 비교는 DB 정밀도(소수 셋째 자리)로 맞춘 값으로 한다.
+	 * @return 갱신했으면 true
+	 */
+	public boolean raiseConfidence(BigDecimal confidence) {
+		if (confidence.compareTo(this.confidence) <= 0) {
+			return false;
+		}
 		this.confidence = confidence;
+		return true;
 	}
 
 	/** 클립 상태 (openapi ClipStatus). 보관 만료가 업로드 여부보다 먼저다 */
