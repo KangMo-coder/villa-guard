@@ -24,3 +24,9 @@ window:                   # 학습과 같은 구간 설정 (prepare_door_dataset
 
 light:
   bin_sec: 1              # light.csv: 이 간격마다 평균 밝기 1행
+
+model:                    # 통합 4클래스 GRU (AI-14 #65). 클래스 순서: 정상, 전조, 침입 시도, 월담
+  checkpoint: models/unified_fold1_seed0.pt   # 레포 기준 경로. 최종 모델이 오면 파일만 바꿈 (모델 파일은 커밋하지 않음)
+  version: unified-gru-fold1-tmp              # windows.csv·이벤트의 model_version. 최종 모델은 unified-gru-0.1
+  n_cls: 4
+  hidden: 128

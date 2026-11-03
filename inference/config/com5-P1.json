@@ -7,9 +7,9 @@
       "zone_id": "com5-P1-door",
       "type": "PRIVATE",
       "rect": { "x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0 },
-      "door_lock_point": null
+      "door_lock_point": { "x": 0.34, "y": 0.38 }
     }
   ],
   "updated_at": "2026-11-03T19:00:00+09:00",
-  "note": "COM-5 평가용 임시 설정. 감시영역은 화면 전체, 도어락 위치는 빈 화면 사진(COM5_P1_empty_lit.jpg)으로 11/4에 지정"
+  "note": "COM-5 평가용 임시 설정. 감시영역은 화면 전체, 도어락 위치는 11/3 관절 확인 그림에서 읽은 값(문 닫힌 상태)"
 }
