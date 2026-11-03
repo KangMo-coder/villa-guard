@@ -51,11 +51,15 @@ SPRING_PROFILES_ACTIVE=local ./gradlew bootRun         # Windows PowerShell: $en
 | 종류 | DB | Docker |
 |---|---|---|
 | 웹·보안 테스트 (`@WebMvcTest`) | 없음 (저장소는 목) | 필요 없음 |
-| DB 테스트 (`com.villaguard.db`) | Testcontainers MySQL 8.4 | **필요**. 꺼져 있으면 DB 테스트만 skipped로 건너뜀 |
+| DB 테스트 (`MySqlTestSupport` 상속: `com.villaguard.db`, `event`, `notification`) | Testcontainers MySQL 8.4 | **필요**. 꺼져 있으면 DB 테스트만 skipped로 건너뜀 |
 
 - DB 테스트는 Flyway로 스키마·시드를 적용한 뒤 `ddl-auto=validate`로 엔티티와 테이블이 맞는지, 시드 건수, CHECK 제약, JDBC·JVM 시간대(KST)를 확인합니다.
 - DB 테스트는 `main()`과 같은 방식으로 JVM 기본 시간대를 Asia/Seoul로 고정하고 돕니다(`MySqlTestSupport`). 노트북 시간대와 관계없이 배포와 같은 조건입니다.
 - 처음 돌릴 때 `mysql:8.4` 이미지를 받느라 시간이 걸립니다(로컬 docker-compose와 같은 이미지).
+- 워커 API DB 테스트(`WorkerApiDbTestSupport` 상속)는 MockMvc 요청을 실제 MySQL까지 보내고, 동시 요청·PK 중복 처리를 실제 커밋으로 확인하려고 **트랜잭션으로 감싸지 않습니다.** 대신 테스트 전후로 정리합니다.
+  - 테스트 이벤트 id는 `a0000000-0000-4000-8000-`으로 시작하게 만들고(`testEventId(n)`), 이 접두사의 알림 작업·이벤트를 지웁니다.
+  - 시드 사용자의 텔레그램 연결·주의 알림 설정은 시드 값(미연결·OFF)으로 되돌립니다. 값이 다른 행만 바꿉니다.
+  - DB 테스트는 컨테이너 하나를 같이 씁니다(예: `SeedDataTest`가 이벤트 10개를 확인). 커밋하는 테스트를 새로 만들면 이 규칙을 따릅니다.
 - 레포에 CI가 없으므로 **스키마·엔티티를 바꾼 PR은 Docker를 켜고 테스트한 결과를 PR에 적어 주세요.** 결과에 skipped가 있으면 DB 테스트가 돌지 않은 것입니다.
 
 ### 배포용 jar
@@ -102,15 +106,27 @@ SPRING_PROFILES_ACTIVE=local ./gradlew bootRun         # Windows PowerShell: $en
 - 요청마다 DB의 `token_version`과 비교해서 다르면 401. 값을 올리면 그 사용자의 기존 토큰이 모두 무효(강제 만료)
 - 401·403은 리다이렉트 없이 JSON `{code, message}`로만 응답합니다. 알림 링크로 들어온 미로그인 사용자는 FE가 401을 받아 로그인 화면으로 보내고, 이벤트 id를 유지한 채 로그인 후 원래 이벤트 화면으로 돌려보냅니다. 권한은 그 이벤트를 다시 조회할 때 확인합니다(화면 목록 v0.6).
 
+## 이벤트 수신 (BE-4)
+
+워커 이벤트 API(contracts 3.1·3.2)는 READ COMMITTED 트랜잭션에서 행을 잠그고 처리합니다. 자세한 규칙은 contracts 3·5장, tables.md 3.13에 있습니다.
+
+| 요청 | 먼저 잠그는 행 | 이유 |
+|---|---|---|
+| `POST /api/events` | 영역(`zone`) 행 `SELECT ... FOR UPDATE` | 같은 영역의 이벤트 생성을 한 줄로 처리해서, 동시에 들어온 이벤트가 서로의 알림 작업을 못 보고 5분 재발송 제한을 통과하지 않게 함 |
+| `PATCH /api/events/{event_id}` | 이벤트 행 `SELECT ... FOR UPDATE` (트랜잭션의 첫 조회) | 같은 이벤트의 PATCH가 동시에 와도 서로 다른 `ended_at`이 둘 다 저장되지 않게 함 |
+
+- 이벤트 저장과 주민 알림 작업(`notification`, `PENDING`) 생성은 한 트랜잭션입니다(Transactional Outbox). 실제 텔레그램 발송은 BE-9 발송 작업자가 합니다.
+- READ COMMITTED로 두는 이유: MySQL 기본(REPEATABLE READ)이면 트랜잭션의 첫 조회 시점으로 결과가 고정되어, 잠금을 기다린 요청이 앞 요청이 커밋한 알림 작업을 못 볼 수 있습니다.
+
 ## 패키지
 
 ```
 com.villaguard
 ├─ auth          로그인 API
 ├─ user          건물·세대·사용자 엔티티, /api/me
-├─ camera        카메라·감시영역·영역-세대 매핑 엔티티
-├─ event         이벤트·열람·응답·신고·판정 엔티티
-├─ notification  알림 작업(Outbox) 엔티티
+├─ camera        카메라·감시영역·영역-세대 매핑 엔티티, 저장소(카메라 확인, 영역 행 잠금)
+├─ event         이벤트·열람·응답·신고·판정 엔티티, 워커 이벤트 API(POST·PATCH /api/events)와 수신 서비스
+├─ notification  알림 작업(Outbox) 엔티티, 주민 알림 대상·5분 재발송 제한 판단
 ├─ telegram      텔레그램 연결 코드 엔티티
 ├─ security      보안 체인, JWT 발급·검증, token_version 확인, 워커 키 필터, 401·403 응답
 ├─ config        설정값(app.jwt, app.worker)

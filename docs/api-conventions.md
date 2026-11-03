@@ -115,6 +115,7 @@ contracts 1.3과 같은 형식을 씁니다.
 
 - FE는 `code`로 분기하고 `message`는 그대로 보여 주거나 참고만 합니다.
 - 입력 검증 오류(`400 INVALID_REQUEST`)에서만 어떤 칸이 틀렸는지 `errors`를 덧붙입니다. 폼 화면(U05 사유, A08 근거)에서 칸 옆에 안내하기 위해서입니다.
+- 필드끼리 비교하거나 저장된 값과 비교하는 입력 오류에도 같은 모양(`입력값을 확인해 주세요.` + `errors`)으로 `errors`를 붙입니다. 예: 워커 PATCH에서 `action`만 옴, `ended_at`이 `started_at`보다 앞섬. 서버는 `ApiException.invalid(errors)`로 던지고 `field`는 API 필드 이름(snake_case)입니다. 칸을 특정할 수 없는 오류에는 `errors` 키를 넣지 않습니다.
 
 ```json
 {
