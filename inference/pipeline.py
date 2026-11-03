@@ -6,7 +6,7 @@
   2. 사람 검출·추적·포즈(extract_pose.PoseExtractor 그대로), 감시영역 판정, 도어락 점 → poses/<영상>.npz
   3. 48프레임 구간·정규화(prepare_door_dataset 그대로, 보간은 구간 안에서만)
   4. 통합 4클래스 GRU 분류 → windows.csv
-다음 단계: 5 경보 규칙·이벤트 병합 → events.csv
+  5. 경보 규칙(AI-5 초깃값)과 이벤트 병합(D-05) → events.csv
 
 사용법 (레포 루트에서)
   # COM-5 영상 폴더 전체. 파일명의 장소(P1~P5)로 config/com5-P1.json 등을 고름
@@ -18,6 +18,8 @@
   light.csv   : video, sec, brightness  (영상 전체, bin_sec 간격 평균 밝기 0~255)
   poses/<영상>.npz : 15fps 프레임별 t(초), frame(원본 프레임 번호), kp(16,2 픽셀, NaN=결측), box(4), zone(영역 id, ""=없음)
   windows.csv : video, track_id, start_sec, end_sec, start_frame, zone_id, p_normal, p_symptom, p_intrusion, p_climb, model_version
+  events.csv  : video, event_id, zone_id, level, action, start_sec, end_sec, max_prob, alert_sec, n_windows, camera_id, model_version
+                (alert_sec = 실시간이었다면 알림 POST가 나갔을 시각, 탐지 지연 계산용)
   viz/<영상>.jpg   : --viz일 때 사람이 잡힌 프레임 6장에 관절·영역을 그린 확인용 그림
   run.json    : 실행 설정과 영상별 정보(원본 fps·해상도·길이·15fps 프레임 수, 사람 없는 비율, 추적 통계)
 """
@@ -119,24 +121,28 @@ def process_video(path, cam_cfg, settings, out_dir, perception, classifier=None,
     in_zone = float(np.mean([z != "" for z in zids])) if n else 0.0
     if viz and keep:
         draw_viz(keep, zones, os.path.join(out_dir, "viz", os.path.splitext(name)[0] + ".jpg"))
-    n_win = 0
+    n_win, n_ev = 0, 0
     if classifier is not None:
         from classifier import WINDOW_FIELDS, build_windows, window_rows
         w = settings["window"]
         wins = build_windows(kp_arr, w["size"], w["stride"], w["max_gap"])
         probs = classifier(np.stack([x for _, x in wins]) if wins else np.zeros((0,)))
         poses = {"t": np.array(ts), "frame": np.array(fis), "zone": np.array(zids)}
-        write_csv(os.path.join(out_dir, "windows.csv"), window_rows(name, poses, wins, probs, classifier.version),
-                  WINDOW_FIELDS)
+        wrows = window_rows(name, poses, wins, probs, classifier.version)
+        write_csv(os.path.join(out_dir, "windows.csv"), wrows, WINDOW_FIELDS)
         n_win = len(wins)
+        from alarm import EVENT_FIELDS, detect_events
+        events = detect_events(wrows, settings["alarm"], name, cam_cfg["camera_id"], classifier.version)
+        write_csv(os.path.join(out_dir, "events.csv"), events, EVENT_FIELDS)
+        n_ev = len(events)
     el = time.time() - t0
     info = {"video": name, "camera_id": cam_cfg["camera_id"], "src_fps": round(reader.src_fps, 3),
             "size": [reader.width, reader.height], "duration_sec": round(reader.duration_sec, 2),
-            "frames_15fps": n, "windows": n_win, "no_person": round(no_person, 3), "in_zone": round(in_zone, 3),
+            "frames_15fps": n, "windows": n_win, "events": n_ev, "no_person": round(no_person, 3), "in_zone": round(in_zone, 3),
             "tracking": perception.stats, "elapsed_sec": round(el, 1),
             "speed_x_realtime": round(reader.duration_sec / el, 2) if el else None}
     print(f"  {name}: {info['src_fps']}fps {reader.width}x{reader.height} {info['duration_sec']}초 → {n}프레임 | "
-          f"판정 구간 {n_win} | 사람 없음 {no_person:.0%} 영역 안 {in_zone:.0%} | 추적 {info['tracking']} | "
+          f"판정 구간 {n_win} 이벤트 {n_ev} | 사람 없음 {no_person:.0%} 영역 안 {in_zone:.0%} | 추적 {info['tracking']} | "
           f"{el:.1f}초 걸림 (실시간의 {info['speed_x_realtime']}배)")
     return info
 
@@ -190,7 +196,7 @@ def main():
     if not videos:
         raise SystemExit("영상이 없습니다")
     os.makedirs(args.out, exist_ok=True)
-    for f in ("light.csv", "windows.csv"):
+    for f in ("light.csv", "windows.csv", "events.csv"):
         p = os.path.join(args.out, f)
         if os.path.exists(p):
             os.remove(p)  # 다시 실행하면 새로 씀

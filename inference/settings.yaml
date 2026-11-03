@@ -30,3 +30,10 @@ model:                    # 통합 4클래스 GRU (AI-14 #65). 클래스 순서:
   version: unified-gru-fold1-tmp              # windows.csv·이벤트의 model_version. 최종 모델은 unified-gru-0.1
   n_cls: 4
   hidden: 128
+
+alarm:                    # AI-5 경보 규칙 초깃값 (contracts 2장, D-05). AI-5에서 COM-5 P1·P3로 재조정
+  th: 0.7                 # 구간 확률이 이 값 이상이면 '감지'
+  k: 5                    # 같은 클래스가 k구간 연속 감지되면 SUSPECT 이벤트 (약 2.7초)
+  merge_gap_sec: 30       # 마지막 감지 후 이 시간 안의 재감지는 같은 이벤트, 지나면 종료
+  max_event_sec: 180      # 이벤트 최대 길이. 넘으면 끊고 새 이벤트
+  gap_tol_sec: 0.8        # 이웃 구간 시작 간격이 이보다 크면 연속이 끊긴 것으로 봄 (stride 0.53초)
