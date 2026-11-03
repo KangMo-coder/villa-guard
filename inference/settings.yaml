@@ -1,0 +1,26 @@
+# AI-6 실시간 추론 파이프라인 설정
+# 값만 바꿔서 시험할 수 있게 코드와 분리했어요. (12월 야간 사람 검출 개선 때 detector 값을 여기서 바꿈)
+
+video:
+  target_fps: 15          # 학습 데이터와 같은 15fps로 맞춤 (원본 30fps에서 2프레임마다 1장)
+
+detector:                 # 사람 검출·포즈 (ai/tools/extract_pose.py의 PoseExtractor와 같은 기본값)
+  det_model: yolo11m.pt
+  pose_model: yolo11m-pose.pt
+  det_imgsz: 1280
+  pose_imgsz: 384
+  det_conf: 0.3           # 야간 개선 후보: 0.15~0.2
+  kp_thr: 0.3             # 이보다 낮은 관절 신뢰도는 결측
+  pad: 0.15
+  track_memory: 8
+  track_gate: 1.0
+  device: "0"             # GPU 번호, CPU면 "cpu"
+  dark_enhance: false     # 야간 개선 후보: 어두운 프레임 밝기 보정 (아직 구현 전)
+
+window:                   # 학습과 같은 구간 설정 (prepare_door_dataset·extract_pose)
+  size: 48                # 15fps에서 3.2초
+  stride: 8               # 8프레임(0.53초)마다 판정
+  max_gap: 8              # 구간 안에서 이 길이 이하 결측만 보간
+
+light:
+  bin_sec: 1              # light.csv: 이 간격마다 평균 밝기 1행
