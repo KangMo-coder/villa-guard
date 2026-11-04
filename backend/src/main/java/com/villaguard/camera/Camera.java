@@ -2,6 +2,7 @@ package com.villaguard.camera;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 
 import com.villaguard.common.jpa.AssignedIdEntity;
 import com.villaguard.user.Building;
@@ -99,6 +100,19 @@ public class Camera extends AssignedIdEntity<String> {
 		this.name = name;
 		this.width = width;
 		this.height = height;
+	}
+
+	/**
+	 * 감시영역이 바뀌었음을 워커에 알린다 (contracts 3.4: 워커가 5분마다 updated_at을 비교해 바뀌면 영역 교체).
+	 * DATETIME이 초 단위라 같은 초에 두 번 바뀌면 값이 같아져 워커가 두 번째 변경을 놓칠 수 있다.
+	 * 그래서 이전 값보다 항상 1초 이상 뒤가 되게 한다.
+	 */
+	public void touchConfig(LocalDateTime now) {
+		LocalDateTime next = now.truncatedTo(ChronoUnit.SECONDS);
+		if (this.configUpdatedAt != null && !next.isAfter(this.configUpdatedAt)) {
+			next = this.configUpdatedAt.plusSeconds(1);
+		}
+		this.configUpdatedAt = next;
 	}
 
 	public String getId() {

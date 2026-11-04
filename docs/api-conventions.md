@@ -151,11 +151,13 @@ contracts 1.3과 같은 형식을 씁니다.
 | 409 | `REPORT_ALREADY_EXISTS` | 이미 신고한 이벤트에 다시 신고 | D-07 |
 | 409 | `RESPONSE_LOCKED` | 신고 후 응답 변경 시도 | D-06 |
 | 409 | `VERDICT_ALREADY_EXISTS` | 이미 판정한 이벤트에 다시 판정 | D-06(v2.8) |
+| 409 | `ZONE_ALREADY_EXISTS` | (A06) 이미 있는 `zone_id`로 감시영역 생성. `zone_id`는 운영자 입력 | BE-8 |
 | 409 | `TELEGRAM_ALREADY_LINKED` | 이미 텔레그램이 연결된 사용자가 연결 시작 | 아키텍처 흐름 C |
 | 400 | `ZONE_CAMERA_MISMATCH` | (워커) 영역이 카메라 소속이 아님 | contracts |
 | 409 | `EVENT_ENDED` | (워커) 종료된 이벤트 변경 | contracts |
 
 - 중복 요청(같은 신고를 두 번 보냄)도 `409`로 돌려줍니다. FE는 이미 반영된 것으로 보고 화면을 다시 조회합니다.
+- A06 감시영역의 입력 규칙(공용 영역에 세대 지정, 세대 전용 영역의 세대 0개·2개 이상·도어락 누락, 프레임 밖 사각형, 없는 카메라·세대, 같은 카메라의 다른 세대 지정)은 **새 코드를 만들지 않고** `400 INVALID_REQUEST` + `errors`로 돌려줍니다. 입력값 문제라 FE가 `errors[].field`(`unit_ids`, `rect`, `door_lock_point` 등)로 해당 칸을 표시하면 됩니다(BE-8)
 
 ## 7. 문서화 (OpenAPI)
 
@@ -249,11 +251,13 @@ ErrorResponse:
 | Must | A08 | `GET /api/operator/reports` | 신고 목록 | BE-8 |
 | Must | A08 | `POST /api/operator/events/{event_id}/verdict` | 판정·근거 저장(이벤트당 1회, 저장 후 잠금). A08 신고 건은 필수, A07 일반 이벤트는 선택이며 같은 API를 씀(D-06) | BE-8 |
 | Must | (화면 없음) | `GET /api/operator/export` | 판정 완료 데이터 내보내기(D-12). 응답 형식은 9장 | BE-10 |
-| Should | 워커 | `PUT /api/cameras/{camera_id}/snapshot` | contracts 3.6 그대로 | BE-8 |
-| Should | A06 | `GET /api/operator/cameras/{camera_id}/snapshot`, `/api/operator/zones` | 스냅샷 조회·영역 저장 | BE-8 |
-| Should | A07 | `GET /api/operator/events` | 운영자 이벤트 목록·필터 | BE-8 |
+| Should | 워커 | `PUT /api/cameras/{camera_id}/snapshot` | contracts 3.6 그대로. 저장소·`<img>`용 서명 URL을 클립과 같이 쓰려고 BE-9로 옮김 | BE-9 (변경) |
+| Should | A06 | `GET /api/operator/cameras/{camera_id}/snapshot` | 스냅샷 조회. 위와 같은 이유로 BE-9 | BE-9 (변경) |
+| Should | A06 | `GET·POST /api/operator/zones`, `GET·PUT /api/operator/zones/{zone_id}` | 감시영역 조회·생성·수정. **삭제 없음**(9장) | BE-8 |
+| Should | A06 | `GET /api/operator/cameras`, `GET /api/operator/units` | A06에서 카메라·대상 세대를 고르는 **조회만** (추가). 등록·수정은 아래 Could | BE-8 |
+| Should | A07 | `GET /api/operator/events` | 운영자 이벤트 목록·필터(기간·영역 유형·세대·등급·행동·본인 열람) | BE-8 |
 | Should | A07 | `POST /api/operator/events/{event_id}/check` | 운영자 확인 처리 (추가) | BE-8 |
-| Could | A05 | `/api/operator/cameras` | 카메라 조회·등록·수정 | BE-8 |
+| Could | A05 | `/api/operator/cameras` | 카메라 등록·수정. 조회는 위 Should | BE-8 |
 | Could | A03·A04 | `/api/operator/buildings`, `/api/operator/units`, `/api/operator/users` | 건물·세대·주민 계정. Must 단계는 시드 | BE-8 |
 
 ### 8.3 상태 값 (서호진 파트 초안)

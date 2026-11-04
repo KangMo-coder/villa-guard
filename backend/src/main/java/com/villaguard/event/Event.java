@@ -163,6 +163,20 @@ public class Event extends AssignedIdEntity<String> {
 		return true;
 	}
 
+	/**
+	 * A07 운영자 확인 처리 (D-08: 주민 확인 상태와 별도). 이미 확인했으면 처음 확인한 시각·사람을 그대로 둔다(멱등).
+	 *
+	 * @return 이번 호출로 처음 확인했으면 true
+	 */
+	public boolean markChecked(User operator, LocalDateTime now) {
+		if (this.operatorCheckedAt != null) {
+			return false;
+		}
+		this.operatorCheckedAt = now;
+		this.operatorCheckedBy = operator;
+		return true;
+	}
+
 	/** 클립 상태 (openapi ClipStatus). 보관 만료가 업로드 여부보다 먼저다 */
 	public ClipStatus getClipStatus() {
 		if (this.clipDeletedAt != null) {

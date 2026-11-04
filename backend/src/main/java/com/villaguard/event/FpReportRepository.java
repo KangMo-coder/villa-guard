@@ -1,5 +1,7 @@
 package com.villaguard.event;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 import org.springframework.data.domain.Page;
@@ -17,5 +19,8 @@ public interface FpReportRepository extends JpaRepository<FpReport, Long> {
 	Page<FpReport> findByStatus(ReportStatus status, Pageable pageable);
 
 	Optional<FpReport> findByEvent_Id(String eventId);
+
+	/** 목록 응답의 신고 상태를 한 번에 */
+	List<FpReport> findByEvent_IdIn(Collection<String> eventIds);
 
 }

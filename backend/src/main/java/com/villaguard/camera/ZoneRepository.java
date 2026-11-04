@@ -5,6 +5,8 @@ import java.util.Optional;
 
 import jakarta.persistence.LockModeType;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -28,5 +30,8 @@ public interface ZoneRepository extends JpaRepository<Zone, String> {
 	/** 카메라의 감시영역. 응답 순서가 매번 같도록 id 순 (BE-8 워커 config) */
 	@Query("select z from Zone z where z.camera.id = :cameraId order by z.id")
 	List<Zone> findByCameraId(@Param("cameraId") String cameraId);
+
+	/** A06 목록 (카메라를 골랐을 때). 정렬은 Pageable로 */
+	Page<Zone> findByCamera_Id(String cameraId, Pageable pageable);
 
 }
