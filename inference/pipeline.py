@@ -222,11 +222,16 @@ def main():
         cfg_path = camera_config_for(v, args)
         cfg = load_camera_config(cfg_path)
         print(f"[{k}/{len(videos)}] 카메라 설정 {os.path.basename(cfg_path)}")
-        infos.append(process_video(v, cfg, settings, args.out, perception, classifier, args.viz))
+        try:
+            infos.append(process_video(v, cfg, settings, args.out, perception, classifier, args.viz))
+        except Exception as e:  # 영상 하나가 깨져도 나머지는 계속 (밤새 배치용)
+            print(f"  [실패] {os.path.basename(v)}: {type(e).__name__}: {e}")
+            infos.append({"video": os.path.basename(v), "error": f"{type(e).__name__}: {e}"})
 
     with open(os.path.join(args.out, "run.json"), "w", encoding="utf-8") as f:
         json.dump({"settings": settings, "args": vars(args), "videos": infos}, f, ensure_ascii=False, indent=2)
-    print("완료:", os.path.abspath(args.out))
+    failed = [i["video"] for i in infos if "error" in i]
+    print("완료:", os.path.abspath(args.out), f"| 실패 {len(failed)}개 {failed}" if failed else "")
 
 
 if __name__ == "__main__":
