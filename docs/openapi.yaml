@@ -313,6 +313,7 @@ paths:
       summary: 워커 이벤트 생성 (contracts 3.1)
       description: |
         `docs/contracts.md` 3.1을 옮긴 것입니다. 계약이 우선이며 이 정의와 다르면 contracts를 따릅니다.
+        - `event_id`는 워커가 만든 소문자 UUID v4입니다(예: Python `str(uuid.uuid4())`)
         - 같은 `event_id`로 다시 보내면 새로 저장하지 않고 `200`과 현재 상태를 돌려주며 알림도 다시 보내지 않습니다(1.4)
         - `ended_at`, `clip_url`은 보내지 않습니다
         - 알림 대상·정책 판단과 알림 작업 기록까지 한 뒤 응답하고 텔레그램 발송은 응답과 분리합니다(5장)
@@ -340,7 +341,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/WorkerEventAck'
         '400':
-          description: 형식 오류(`INVALID_REQUEST`) 또는 영역이 카메라 소속이 아님(`ZONE_CAMERA_MISMATCH`)
+          description: |
+            - `INVALID_REQUEST`: 필수 값 누락, enum 값 오류, 시간 형식 오류, `event_id`가 소문자 UUID v4가 아님, `confidence`가 0–1 밖, 길이 초과(`camera_id`·`zone_id` 64자, `model_version` 50자). 칸별 `errors`를 붙입니다
+            - `ZONE_CAMERA_MISMATCH`: 영역이 카메라 소속이 아님
           content:
             application/json:
               schema:
@@ -488,10 +491,11 @@ paths:
       summary: 워커 이벤트 종료·등급 상향 (contracts 3.2)
       description: |
         `docs/contracts.md` 3.2를 옮긴 것입니다. 계약이 우선입니다.
-        - [Must] `ended_at`은 마지막 감지 시각이며 한 번만 설정합니다. 설정되면 상태는 `ENDED`
-        - [Must] `confidence`는 최댓값이 바뀌었을 때만 보냅니다
-        - [Should] `level`·`action`은 CAUTION → SUSPECT 상향 때만. 내리지 않습니다. `action`은 상향과 함께만 바꿀 수 있습니다(예: `LOITERING` → `INTRUSION_ATTEMPT`)
+        - [Must] `ended_at`은 마지막 감지 시각이며 한 번만 설정합니다. 설정되면 상태는 `ENDED`. `started_at`보다 앞서면 `400 INVALID_REQUEST`(같은 시각은 허용)
+        - [Must] `confidence`는 최댓값이 바뀌었을 때만 보냅니다. 백엔드는 저장된 값보다 클 때만 갱신하고, 같거나 작으면 `200`을 돌려주고 값은 그대로 둡니다(outbox 재전송으로 순서가 바뀔 수 있음). `ENDED`에서도 같은 규칙으로 갱신합니다
+        - [Should] `level`·`action`은 CAUTION → SUSPECT 상향 때만. 내리지 않습니다. `action`은 상향과 함께만 바꿀 수 있습니다(예: `LOITERING` → `INTRUSION_ATTEMPT`). 이미 `SUSPECT`인 이벤트에 다른 `action`이 오면 `400 INVALID_REQUEST`. 같은 상향 재시도(`level: SUSPECT`와 저장된 것과 같은 `action`, 또는 `action` 없이 `level`만)는 `200`(1.4)
         - `ENDED`에서 등급을 바꾸거나 `ended_at`을 다른 값으로 바꾸면 `409 EVENT_ENDED`. 같은 `ended_at`이 다시 오면 재시도로 보고 `200`
+        - 위 규칙을 하나라도 어기면 요청의 어떤 필드도 반영하지 않습니다
         같은 경로의 `GET`은 주민·운영자 JWT용 상세 조회입니다(api-conventions 2장).
       operationId: updateEvent
       security:
@@ -513,7 +517,21 @@ paths:
               schema:
                 $ref: '#/components/schemas/WorkerEvent'
         '400':
-          $ref: '#/components/responses/InvalidRequest'
+          description: |
+            입력 오류(`INVALID_REQUEST`). 칸을 특정할 수 있으면 `errors`에 `field`(snake_case)를 담습니다
+            - 본문이 비었거나 모든 값이 `null`, `action`만 있음(`action`), `level`이 `SUSPECT`가 아님(`level`), `confidence`가 0–1 밖, 시간 형식 오류
+            - `ended_at`이 `started_at`보다 앞섬(`ended_at`)
+            - 이미 `SUSPECT`인 이벤트에 다른 `action`(`action`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: INVALID_REQUEST
+                message: 입력값을 확인해 주세요.
+                errors:
+                  - field: ended_at
+                    reason: started_at보다 앞설 수 없습니다
         '401':
           $ref: '#/components/responses/WorkerUnauthorized'
         '404':
@@ -1298,13 +1316,16 @@ components:
         event_id:
           type: string
           format: uuid
-          description: 워커가 만든 UUID v4
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+          description: 워커가 만든 UUID v4. 소문자 (DB CHECK `ck_event_id_format`과 같은 식)
           examples: ["8f1c2a7e-3b9d-4f4e-9a51-2c6d0e7b1a10"]
         camera_id:
           type: string
+          maxLength: 64
           examples: ["cam-01"]
         zone_id:
           type: string
+          maxLength: 64
           description: 해당 카메라에 속한 영역
           examples: ["zone-201-door"]
         level:
@@ -1327,6 +1348,7 @@ components:
           examples: [0.91]
         model_version:
           type: string
+          maxLength: 50
           examples: ["door-gru-0.1"]
         debug:
           type: [object, 'null']
@@ -1339,6 +1361,7 @@ components:
         contracts 3.2 요청 본문. 바꿀 필드만 보냅니다.
         `action`은 등급 상향과 함께만 보낼 수 있어 `action`이 있으면 `level`도 있어야 합니다.
         현재 이벤트가 `CAUTION`인지와 `ENDED`가 아닌지는 서버가 확인합니다.
+        규칙을 하나라도 어기면 요청의 어떤 필드도 반영하지 않습니다.
       minProperties: 1
       dependentRequired:
         action: [level]
@@ -1346,11 +1369,12 @@ components:
         ended_at:
           type: string
           format: date-time
-          description: 마지막 감지 시각
+          description: 마지막 감지 시각. `started_at`보다 앞설 수 없습니다(같은 시각은 허용)
         confidence:
           type: number
           minimum: 0
           maximum: 1
+          description: 저장된 값보다 클 때만 갱신합니다. 같거나 작으면 무시하고 `200`(`ENDED`에서도 같음)
         level:
           type: string
           const: SUSPECT

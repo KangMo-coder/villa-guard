@@ -135,6 +135,34 @@ public class Event extends AssignedIdEntity<String> {
 		this.debug = debug;
 	}
 
+	/** 종료됨 (ended_at 있음) */
+	public boolean isEnded() {
+		return this.status == EventStatus.ENDED;
+	}
+
+	/**
+	 * 종료한다 (contracts 3.2). ended_at은 마지막 감지 시각이며 한 번만 설정한다.
+	 * 이미 종료됐는지, started_at보다 앞서는지는 부르는 쪽(EventIngestService)이 먼저 확인한다.
+	 */
+	public void end(LocalDateTime endedAt) {
+		this.endedAt = endedAt;
+		this.status = EventStatus.ENDED;
+	}
+
+	/**
+	 * confidence는 구간 최댓값이라 저장된 값보다 클 때만 갱신한다 (contracts 3.2).
+	 * 워커 outbox 재전송으로 순서가 뒤바뀌어 작은 값이 나중에 올 수 있기 때문이다. 같거나 작으면 그대로 둔다.
+	 * 비교는 DB 정밀도(소수 셋째 자리)로 맞춘 값으로 한다.
+	 * @return 갱신했으면 true
+	 */
+	public boolean raiseConfidence(BigDecimal confidence) {
+		if (confidence.compareTo(this.confidence) <= 0) {
+			return false;
+		}
+		this.confidence = confidence;
+		return true;
+	}
+
 	/** 클립 상태 (openapi ClipStatus). 보관 만료가 업로드 여부보다 먼저다 */
 	public ClipStatus getClipStatus() {
 		if (this.clipDeletedAt != null) {

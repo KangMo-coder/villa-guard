@@ -144,7 +144,7 @@ class UserApiSecurityTest extends WebSecurityTestSupport {
 	}
 
 	@Nested
-	@DisplayName("권한이 맞으면 보안을 통과한다 (기능 미구현 경로는 404)")
+	@DisplayName("권한이 맞으면 보안을 통과한다 (401·403이 아님)")
 	class Allowed {
 
 		@Test
@@ -169,7 +169,7 @@ class UserApiSecurityTest extends WebSecurityTestSupport {
 		void operatorCallsEventDetail() throws Exception {
 			UserApiSecurityTest.this.mockMvc
 				.perform(get("/api/events/" + EVENT_ID).header(HttpHeaders.AUTHORIZATION, bearer(operator)))
-				.andExpect(status().isNotFound());
+				.andExpect((result) -> org.assertj.core.api.Assertions.assertThat(result.getResponse().getStatus()).isNotIn(401, 403));
 		}
 
 	}

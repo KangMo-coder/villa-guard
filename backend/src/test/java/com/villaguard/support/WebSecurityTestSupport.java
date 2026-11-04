@@ -9,6 +9,7 @@ import java.util.Optional;
 import javax.crypto.spec.SecretKeySpec;
 
 import com.villaguard.auth.AuthService;
+import com.villaguard.event.EventIngestService;
 import com.villaguard.security.JwtConfig;
 import com.villaguard.security.JwtTokenProvider;
 import com.villaguard.security.SecurityConfig;
@@ -77,6 +78,10 @@ public abstract class WebSecurityTestSupport {
 
 	@MockitoBean
 	protected UserRepository userRepository;
+
+	/** @WebMvcTest가 모든 컨트롤러를 올리므로 워커 이벤트 컨트롤러(BE-4)의 서비스도 목으로 둔다 */
+	@MockitoBean
+	protected EventIngestService eventIngestService;
 
 	protected User resident;
 

@@ -27,6 +27,10 @@ public class GlobalExceptionHandler {
 	@ExceptionHandler(ApiException.class)
 	public ResponseEntity<ErrorResponse> handleApi(ApiException e) {
 		ErrorCode code = e.getErrorCode();
+		if (e.getErrors() != null) {
+			// ApiException.invalid(): @Valid 실패와 같은 모양 (입력값을 확인해 주세요. + errors)
+			return ResponseEntity.status(code.status()).body(ErrorResponse.invalid(e.getErrors()));
+		}
 		return ResponseEntity.status(code.status()).body(ErrorResponse.of(code, e.getMessage()));
 	}
 

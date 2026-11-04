@@ -92,6 +92,16 @@ public class Notification {
 		this.dedupKey = dedupKey;
 	}
 
+	/**
+	 * 주민 침입 알림 작업 (tables.md 3.13 RESIDENT_INTRUSION). 상태는 PENDING, 다음 시도 시각은 DB 기본값(지금).
+	 * chat_id는 지금 시점의 사용자 telegram_chat_id를 복사한다. 발송 직전 재확인은 BE-9 발송 작업자가 한다.
+	 */
+	public static Notification residentIntrusion(Event event, User recipient) {
+		return new Notification(NotificationType.RESIDENT_INTRUSION, event, null, recipient,
+				recipient.getTelegramChatId(),
+				NotificationType.RESIDENT_INTRUSION.name() + ":" + event.getId() + ":" + recipient.getId());
+	}
+
 	public Long getId() {
 		return this.id;
 	}
