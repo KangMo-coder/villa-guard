@@ -17,7 +17,7 @@
   light.csv  : video, sec, brightness   (1초 단위 평균 밝기, 센서등 켜짐·꺼짐 판정용)
 
 판정 (기본값은 옵션으로 바꿀 수 있음)
-  - 탐지: I1 구간 [시작, 끝 + --grace]과 겹치는 경보가 있으면 탐지. 지연 = 첫 경보 시작 − I1 시작 (음수면 연기 전에 이미 경보)
+  - 탐지: I1 구간 [시작, 끝 + --grace]과 겹치는 경보가 있으면 탐지. 지연 = 첫 경보의 alert_sec(알림 시각) − I1 시작 (음수면 연기 전에 이미 경보)
   - 오경보: 어떤 I1 구간(+grace)과도 겹치지 않는 경보. 정상 시간 = 영상 길이 − I1 구간(+grace)
   - N5 근처 오경보: N5 시각 [−--n5-before, +--n5-after] 안에 시작한 오경보
   - 조명: 장소별 밝기 기준값(--light-thr, 없으면 장소별 오츠 방법으로 자동)으로 초마다 켜짐/꺼짐,
@@ -49,6 +49,14 @@ def f(x, default=np.nan):
         return float(x)
     except (TypeError, ValueError):
         return default
+
+
+def parse_name(v):
+    """COM5_P1_I1-A18_lit_01.mp4 → place P1, scene I1-A18, lighting lit. 규칙에 안 맞으면 None"""
+    parts = os.path.splitext(os.path.basename(v))[0].split("_")
+    if len(parts) < 4 or not parts[1].upper().startswith("P"):
+        return None
+    return {"video": v, "place": parts[1].upper(), "scene": parts[2], "lighting": parts[3], "clothing": ""}
 
 
 def otsu(values):
@@ -101,7 +109,7 @@ def evaluate(videos, args):
         vid_rows.append({**m, "video": v, "duration_sec": dur, "normal_sec": max(0.0, dur - busy)})
         for k, (s, e) in enumerate(i1):
             hits = [x for x in d["events"] if overlap(x["start"], x["end"], s, e + args.grace)]
-            first = min((x["start"] for x in hits), default=None)
+            first = min((x["alert"] for x in hits), default=None)  # 지연 = 알림 시각(alert_sec) − I1 시작
             i1_rows.append({**m, "video": v, "i1": k, "i1_start": s, "i1_end": e,
                             "detected": int(bool(hits)), "delay_sec": None if first is None else round(first - s, 2),
                             "n_events": len(hits)})
@@ -136,7 +144,9 @@ def summarize(ev_rows, i1_rows, vid_rows, places, key=None, exclude_n5=False):
     def keep(r):
         if r.get("place") not in places:
             return False
-        return not (exclude_n5 and str(r.get("scene", "")).startswith("N5"))
+        n5 = str(r.get("scene", "")).upper().startswith("N5")
+        lit = "lit" in str(r.get("lighting", "")).lower() or "lit" in str(r.get("scene", "")).lower()
+        return not (exclude_n5 and n5 and lit)
 
     out = defaultdict(lambda: {"영상": 0, "정상 시간(시간)": 0.0, "경보": 0, "오경보": 0, "N5 근처 오경보": 0,
                                "조명 전환과 겹친 오경보": 0, "I1": 0, "I1 탐지": 0, "지연": []})
@@ -180,7 +190,7 @@ def main():
     ap = argparse.ArgumentParser(description="AI-8 오탐 테스트셋 평가")
     ap.add_argument("--events", nargs="+", required=True)
     ap.add_argument("--labels", nargs="+", required=True, help="정답 CSV (여러 개 가능, 장소별로 나눠 만들어도 됨)")
-    ap.add_argument("--meta", required=True)
+    ap.add_argument("--meta", default="", help="없으면 파일명(COM5_<장소>_<장면>_<조명>_<번호>.mp4)에서 장소·장면·조명을 뽑음. clothing은 meta에서만")
     ap.add_argument("--light", nargs="*", default=[])
     ap.add_argument("--report-places", nargs="*", default=[], help="이 장소만 보고 (조정 후: P2 P4 P5). 기본은 전체")
     ap.add_argument("--wide-places", nargs="*", default=["P5"], help="광각이라 따로 표시할 장소")
@@ -190,24 +200,25 @@ def main():
     ap.add_argument("--n5-after", type=float, default=15.0)
     ap.add_argument("--light-thr", default="", help='장소별 밝기 기준값, 예: "P1=80,P2=95" (없는 장소는 자동)')
     ap.add_argument("--light-min-run", type=int, default=2, help="이 초 미만으로 바뀐 조명 상태는 무시")
-    ap.add_argument("--switch-win", type=float, default=2.0, help="조명 전환 ±이 초 안에 시작한 오경보는 '전환과 겹침'")
+    ap.add_argument("--switch-win", type=float, default=4.0, help="조명 전환 ±이 초 안에 시작한 오경보는 '전환과 겹침'")
     ap.add_argument("--tag", default="")
     ap.add_argument("--out", default="runs_ai8")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
 
-    meta = {r["video"]: r for r in read_csv(args.meta)}
+    meta = {r["video"]: r for r in read_csv(args.meta)} if args.meta else {}
     events = defaultdict(list)
     for r in read_csv(args.events):
         if args.alarm_levels and r.get("level") not in args.alarm_levels:
             continue
         events[r["video"]].append({"id": r.get("event_id"), "level": r.get("level"), "action": r.get("action"),
                                    "start": f(r.get("start_sec")), "end": f(r.get("end_sec"), f(r.get("start_sec"))),
+                                   "alert": f(r.get("alert_sec"), f(r.get("start_sec"))),
                                    "prob": f(r.get("max_prob"))})
     i1, n5 = defaultdict(list), defaultdict(list)
     bad = Counter()
     for r in read_csv(args.labels):
-        lab = r.get("label", "").upper()
+        lab = (r.get("label") or r.get("action") or "").upper()  # label_tool CSV는 action 열
         s, e = f(r.get("start_sec")), f(r.get("end_sec"))
         if lab.startswith("I1"):
             if np.isnan(s) or np.isnan(e) or e < s:
@@ -225,6 +236,11 @@ def main():
     for r in read_csv(args.light) if args.light else []:
         light[r["video"]][0].append(f(r.get("sec"))); light[r["video"]][1].append(f(r.get("brightness")))
     manual = {k.strip(): float(v) for k, v in (x.split("=") for x in args.light_thr.split(",") if "=" in x)}
+    for v in set(events) | set(i1) | set(n5) | set(light):  # meta.csv에 없는 영상은 파일명에서 장소·장면·조명
+        if v not in meta and "_NG" not in v:
+            pm = parse_name(v)
+            if pm is not None:
+                meta[v] = pm
     by_place = defaultdict(list)
     for v, (_, b) in light.items():
         by_place[meta.get(v, {}).get("place", "?")] += b
@@ -239,8 +255,13 @@ def main():
 
     videos, missing_meta = {}, []
     for v in sorted(set(meta) | set(events) | set(i1) | set(light)):
+        if "_NG" in v:
+            continue  # AI-6가 처리하지 않는 촬영 실패 영상
         if v not in meta:
-            missing_meta.append(v); continue
+            pm = parse_name(v)
+            if pm is None:
+                missing_meta.append(v); continue
+            meta[v] = pm
         m = {k: meta[v].get(k, "") for k in ("place", "scene", "lighting", "clothing")}
         lt = None
         if v in light and thr.get(m["place"]) is not None:
@@ -269,7 +290,7 @@ def main():
         add(f"광각만 ({', '.join([p for p in wide if p in rep_places])})", [p for p in wide if p in rep_places])
     add("장소별", rep_places, "place")
     add("장면별 (N5는 묶음)", rep_places, "scene")
-    add("조명별 (N5 장면 제외)", rep_places, "lighting", True, "N5_lit 등 N5 장면은 중간 소등이 섞여서 뺐어요.")
+    add("조명별 (N5_lit 제외)", rep_places, "lighting", True, "N5_lit은 중간 소등이 섞여서 조명별 비교에서 뺐어요 (장면별 표에서는 N5끼리 묶음).")
     add("복장별", rep_places, "clothing")
     light_on_rows = []
     for st, name in ((1, "켜짐"), (0, "꺼짐")):
@@ -288,7 +309,7 @@ def main():
             w = csv.DictWriter(fp, fieldnames=list(thr_rows[0].keys())); w.writeheader(); w.writerows(thr_rows)
 
     md = [f"# AI-8 오탐 테스트셋 평가 {args.tag}".strip(), "",
-          f"- 판정: I1 탐지 = I1 구간(끝 +{args.grace:g}초)과 겹치는 경보, 오경보 = 어떤 I1과도 겹치지 않는 경보, "
+          f"- 판정: I1 탐지 = I1 구간(끝 +{args.grace:g}초)과 겹치는 경보, 지연 = alert_sec − I1 시작, 오경보 = 어떤 I1과도 겹치지 않는 경보, "
           f"N5 근처 = N5 시각 −{args.n5_before:g}~+{args.n5_after:g}초, 조명 전환 겹침 = 전환 ±{args.switch_win:g}초",
           f"- 경보 level: {', '.join(args.alarm_levels) or '전부'}"]
     if bad:
