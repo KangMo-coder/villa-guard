@@ -71,6 +71,14 @@ public class FpReport {
 		this.trainingConsent = trainingConsent;
 	}
 
+	/**
+	 * 운영자 판정과 같은 트랜잭션에서 검토 완료로 바꾼다 (D-06, tables.md 1.2).
+	 * 판정은 이벤트당 1회라 다시 PENDING으로 돌리는 메서드는 두지 않는다.
+	 */
+	public void markReviewed() {
+		this.status = ReportStatus.REVIEWED;
+	}
+
 	public Long getId() {
 		return this.id;
 	}

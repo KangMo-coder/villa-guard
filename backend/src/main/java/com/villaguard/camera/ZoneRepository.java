@@ -1,5 +1,6 @@
 package com.villaguard.camera;
 
+import java.util.List;
 import java.util.Optional;
 
 import jakarta.persistence.LockModeType;
@@ -23,5 +24,9 @@ public interface ZoneRepository extends JpaRepository<Zone, String> {
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("select z from Zone z where z.id = :id")
 	Optional<Zone> findByIdForUpdate(@Param("id") String id);
+
+	/** 카메라의 감시영역. 응답 순서가 매번 같도록 id 순 (BE-8 워커 config) */
+	@Query("select z from Zone z where z.camera.id = :cameraId order by z.id")
+	List<Zone> findByCameraId(@Param("cameraId") String cameraId);
 
 }
