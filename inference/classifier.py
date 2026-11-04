@@ -40,10 +40,20 @@ def build_windows(kp, win, stride, max_gap):
 class Classifier:
     def __init__(self, mcfg, device):
         self.device = "cuda" if (device != "cpu" and torch.cuda.is_available()) else "cpu"
-        self.n_cls = mcfg.get("n_cls", 4)
         self.version = mcfg["version"]
-        self.model = GRUClassifier(n_joints=16, n_ch=3, hidden=mcfg.get("hidden", 128), n_cls=self.n_cls).to(self.device)
         state = torch.load(mcfg["checkpoint"], map_location=self.device)
+        # 최종 모델(train_climb_final.py): {"model": state_dict, "config": {...}} / Fold 임시 모델: state_dict만
+        ck_cfg = {}
+        if isinstance(state, dict) and "model" in state:
+            ck_cfg, state = state.get("config", {}), state["model"]
+        self.n_cls = ck_cfg.get("n_cls", mcfg.get("n_cls", 4))
+        hidden = ck_cfg.get("hidden", mcfg.get("hidden", 128))
+        for key, want in (("n_cls", mcfg.get("n_cls")), ("hidden", mcfg.get("hidden"))):
+            if want is not None and key in ck_cfg and ck_cfg[key] != want:
+                print(f"[주의] settings.yaml model.{key}={want}와 체크포인트 {key}={ck_cfg[key]}가 다름 → 체크포인트 값 사용")
+        self.ck_config = ck_cfg
+        self.model = GRUClassifier(n_joints=ck_cfg.get("n_joints", 16), n_ch=ck_cfg.get("n_ch", 3), hidden=hidden,
+                                   n_cls=self.n_cls).to(self.device)
         self.model.load_state_dict(state)
         self.model.eval()
 

@@ -43,24 +43,29 @@ def pick_zone(zones, person_box):
 class Perception:
     def __init__(self, det):
         self.kp_thr = det["kp_thr"]
+        self.last_door = None
         self.ex = PoseExtractor(det["det_model"], det["pose_model"], det["device"], det["det_imgsz"],
                                 det["pose_imgsz"], det["det_conf"], det["pad"], det["track_memory"], det["track_gate"])
 
     def reset(self):
         """영상이 바뀔 때 추적 상태 초기화"""
         self.ex.reset()
+        self.last_door = None
 
     def __call__(self, frame, zones):
         """frame → (kp16 (16,2) 픽셀 좌표 NaN=결측, 사람 박스 또는 None, 영역 dict 또는 None)
 
-        도어락 점(16번째)은 사람이 들어간 영역의 door_lock_point. 영역에 도어락이 없거나 사람이 없으면 결측.
+        도어락 점(16번째)은 사람이 들어간 영역의 door_lock_point. 사람이 안 잡힌 프레임은 직전 영역의 도어락을 유지
+        (학습 데이터처럼 매 프레임 관측·신뢰도 1, climb_model_spec.md 2장). 영역에 도어락이 없으면 결측.
         """
         k17 = self.ex(frame)
         box = None if k17 is None else tuple(float(v) for v in self.ex.prev)
         kp = coco_to_15(k17, self.kp_thr)
         zone = pick_zone(zones, box)
-        if zone is not None and zone["door"] is not None:
-            kp[DOORLOCK] = zone["door"]
+        if zone is not None:
+            self.last_door = zone["door"]
+        if self.last_door is not None:
+            kp[DOORLOCK] = self.last_door
         return kp, box, zone
 
     @property
