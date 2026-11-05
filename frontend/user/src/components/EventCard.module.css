@@ -1,0 +1,150 @@
+.eventCard {
+  display: block;
+  gap: 0;
+  min-width: 0;
+  padding: 20px;
+  border: 1px solid #ced4da;
+  border-radius: 22px;
+  background: #f8f9fa;
+  color: #212529;
+  box-shadow: none;
+}
+
+.eventUnread {
+  border-color: #6c757d;
+  box-shadow: inset 3px 0 0 #343a40;
+}
+
+.cardHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-bottom: 16px;
+}
+
+.levelBadge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.suspect {
+  border: 1px solid #212529;
+  background: #212529;
+  color: #f8f9fa;
+}
+
+.caution {
+  border: 1px solid #ced4da;
+  background: #dee2e6;
+  color: #212529;
+}
+
+.eventAction {
+  color: #495057;
+  font-size: 12px;
+  text-align: right;
+}
+
+.eventLocation {
+  margin-bottom: 6px;
+  color: #212529;
+  font-size: 20px;
+  line-height: 1.4;
+}
+
+.eventTime {
+  display: block;
+  color: #495057;
+  font-size: 13px;
+}
+
+.eventStates {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 18px 0 0;
+  padding: 14px 0;
+  border-top: 1px solid #dee2e6;
+  border-bottom: 1px solid #dee2e6;
+}
+
+.eventStates > div {
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.eventStates dt {
+  color: #495057;
+}
+
+.eventStates dd {
+  margin: 0;
+  color: #212529;
+  font-weight: 600;
+}
+
+.unreadState::before {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: #212529;
+  vertical-align: middle;
+}
+
+.responseSummary,
+.verdictSummary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+  margin-top: 10px;
+  color: #343a40;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.responseSummary strong,
+.verdictSummary strong {
+  color: #495057;
+  font-weight: 600;
+}
+
+.cardLink {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 16px;
+  padding: 10px 12px;
+  border-color: transparent;
+  background: #e9ecef;
+  color: #212529;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.cardLink:hover {
+  background: #dee2e6;
+}
+
+@media (max-width: 374px) {
+  .eventCard {
+    padding: 18px;
+  }
+
+}
