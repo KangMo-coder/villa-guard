@@ -15,114 +15,16 @@ import java.util.concurrent.TimeUnit;
 import com.villaguard.common.error.ApiException;
 import com.villaguard.common.error.ErrorCode;
 import com.villaguard.common.time.KstTime;
-import com.villaguard.support.MySqlTestSupport;
-import com.villaguard.user.User;
-import com.villaguard.user.UserRepository;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.TestPropertySource;
-import org.springframework.transaction.support.TransactionTemplate;
-
 /**
  * U07 텔레그램 연결 시작·상태·해제 (아키텍처 흐름 C, api-conventions 8.3·9장, tables.md 3.4).
- * <p>
- * 동시 요청과 실제 잠금을 보려고 롤백하지 않고 커밋한다. 정리는 WorkerApiDbTestSupport와 같은 방식이다.
- * <ul>
- * <li>연결 코드: 지금 시드에는 없지만, 있어도 지우지 않게 테스트 시작 전에 있던 코드를 기억해 두고 테스트가 만든 코드만 지운다.
- * 개수를 셀 때도 기억해 둔 코드는 뺀다</li>
- * <li>사용자: 시드 값은 V1 기본값(텔레그램 미연결)이다. 값이 있는 행만 되돌려서 손대지 않은 행의 updated_at은 그대로 둔다</li>
- * </ul>
+ * 커밋·정리 방식은 {@link TelegramDbTestSupport}.
  */
 @Testcontainers(disabledWithoutDocker = true)
-@TestPropertySource(properties = { "app.telegram.bot-token=123456:test-only-token-abcdefghij",
-		"app.telegram.bot-username=villa_guard_test_bot", "app.telegram.front-url=http://localhost:5173" })
-class TelegramLinkServiceDbTest extends MySqlTestSupport {
-
-	/** 시드 resident201 */
-	private static final long RESIDENT = 3L;
-
-	private static final long OTHER_RESIDENT = 4L;
-
-	private static final String DEEP_LINK_PREFIX = "https://t.me/villa_guard_test_bot?start=";
-
-	@Autowired
-	private TelegramLinkService service;
-
-	@Autowired
-	private UserRepository userRepository;
-
-	@Autowired
-	private TransactionTemplate transactionTemplate;
-
-	@Autowired
-	private JdbcTemplate jdbc;
-
-	/** 테스트 시작 전에 이미 있던 연결 코드 (시드 등). 지우거나 세지 않는다 */
-	private List<String> preexistingCodes = List.of();
-
-	@BeforeEach
-	void rememberExistingCodes() {
-		this.preexistingCodes = this.jdbc.queryForList("SELECT code FROM telegram_link_code", String.class);
-		resetUsers();
-	}
-
-	@AfterEach
-	void cleanUp() {
-		this.jdbc.update("DELETE FROM telegram_link_code WHERE TRUE" + createdByTest());
-		resetUsers();
-	}
-
-	private void resetUsers() {
-		this.jdbc.update("""
-				UPDATE users SET telegram_chat_id = NULL, telegram_linked_at = NULL
-				WHERE telegram_chat_id IS NOT NULL OR telegram_linked_at IS NOT NULL
-				""");
-	}
-
-	/**
-	 * 테스트가 만든 코드만 고르는 조건. 코드는 영문·숫자·_·-만 쓸 수 있어서(ck_tlc_code_format) 그대로 따옴표로 감싼다
-	 */
-	private String createdByTest() {
-		if (this.preexistingCodes.isEmpty()) {
-			return "";
-		}
-		return " AND code NOT IN ("
-				+ String.join(",", this.preexistingCodes.stream().map((code) -> "'" + code + "'").toList()) + ")";
-	}
-
-	private String codeOf(TelegramLinkStart start) {
-		assertThat(start.deepLink()).startsWith(DEEP_LINK_PREFIX);
-		return start.deepLink().substring(DEEP_LINK_PREFIX.length());
-	}
-
-	private LocalDateTime usedAt(String code) {
-		return this.jdbc.queryForObject("SELECT used_at FROM telegram_link_code WHERE code = ?", LocalDateTime.class,
-				code);
-	}
-
-	private int unusedCount(long userId) {
-		return this.jdbc.queryForObject(
-				"SELECT COUNT(*) FROM telegram_link_code WHERE user_id = ? AND used_at IS NULL" + createdByTest(),
-				Integer.class, userId);
-	}
-
-	private int codeCount(long userId) {
-		return this.jdbc.queryForObject("SELECT COUNT(*) FROM telegram_link_code WHERE user_id = ?" + createdByTest(),
-				Integer.class, userId);
-	}
-
-	private void link(long userId, long chatId) {
-		this.transactionTemplate.executeWithoutResult((status) -> {
-			User user = this.userRepository.findById(userId).orElseThrow();
-			user.linkTelegram(chatId, KstTime.now());
-		});
-	}
+class TelegramLinkServiceDbTest extends TelegramDbTestSupport {
 
 	@Test
 	@DisplayName("연결 시작: 32자 코드(영문·숫자·_·-)를 담은 딥링크, 10분 뒤 만료, 상태 PENDING")
@@ -131,6 +33,7 @@ class TelegramLinkServiceDbTest extends MySqlTestSupport {
 		TelegramLinkStart start = this.service.start(RESIDENT);
 		LocalDateTime after = KstTime.now();
 
+		assertThat(start.deepLink()).startsWith(DEEP_LINK_PREFIX);
 		String code = codeOf(start);
 		assertThat(code).matches("^[A-Za-z0-9_-]{32}$");
 		assertThat(start.status()).isEqualTo("PENDING");
@@ -200,10 +103,7 @@ class TelegramLinkServiceDbTest extends MySqlTestSupport {
 	@DisplayName("상태: 미사용 코드가 만료됐으면 EXPIRED")
 	void statusExpired() {
 		String code = codeOf(this.service.start(RESIDENT));
-		this.jdbc.update("""
-				UPDATE telegram_link_code
-				SET created_at = NOW() - INTERVAL 20 MINUTE, expires_at = NOW() - INTERVAL 10 MINUTE
-				WHERE code = ?""", code);
+		expire(code);
 
 		TelegramLinkStatus status = this.service.status(RESIDENT);
 

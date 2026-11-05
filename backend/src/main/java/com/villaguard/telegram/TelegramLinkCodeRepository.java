@@ -21,6 +21,13 @@ public interface TelegramLinkCodeRepository extends JpaRepository<TelegramLinkCo
 	@Query("update TelegramLinkCode c set c.usedAt = :now where c.user.id = :userId and c.usedAt is null")
 	int invalidateUnused(@Param("userId") Long userId, @Param("now") LocalDateTime now);
 
+	/**
+	 * 코드를 발급받은 사용자 id. /start 처리에서 사용자 행을 먼저 잠그려고 엔티티가 아니라 id만 읽는다
+	 * (엔티티를 먼저 읽으면 잠근 뒤 다시 읽어도 영속성 컨텍스트의 이전 값이 남는다)
+	 */
+	@Query("select c.user.id from TelegramLinkCode c where c.code = :code")
+	Optional<Long> findUserIdByCode(@Param("code") String code);
+
 	/** 미사용 코드 (최대 1개, invalidateUnused 참고). 연결 상태 판단에 쓴다 */
 	Optional<TelegramLinkCode> findFirstByUser_IdAndUsedAtIsNullOrderByCreatedAtDesc(Long userId);
 

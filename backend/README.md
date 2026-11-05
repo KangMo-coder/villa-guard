@@ -186,5 +186,15 @@ contracts 1.2·api-conventions 4장: API 시각은 ISO 8601 한국 시간 초 �
 |---|---|---|
 | `POST /api/me/telegram` (READ COMMITTED) | 사용자 행 `SELECT ... FOR UPDATE` → 이전 미사용 코드 무효(`used_at`) → 새 코드 INSERT | 같은 사용자가 동시에 눌러도 미사용 코드가 1개만 남게 함 |
 | `DELETE /api/me/telegram` (READ COMMITTED) | 사용자 행 `SELECT ... FOR UPDATE` → `chat_id` 해제, 미사용 코드 무효 | 연결 대기 중이면 연결 취소 |
+| 봇 `/start {코드}` (READ COMMITTED) | 코드의 사용자 id만 잠금 없이 읽음 → 사용자 행 `SELECT ... FOR UPDATE` → 코드 확인 → `chat_id` 저장, 코드 `used_at` | 연결 시작·해제와 같은 순서라 교착이 없고, 같은 코드를 두 채팅이 동시에 눌러도 하나만 연결 |
 
-- 연결 코드는 32자(base64url), 10분 유효, 한 번만 사용합니다(api-conventions 9장). 봇의 `/start` 처리도 사용자 행을 먼저 잠가 세 요청의 잠금 순서가 같습니다.
+- 연결 코드는 32자(base64url), 10분 유효, 한 번만 사용합니다(api-conventions 9장).
+- `/start` 결과별 봇 안내: 연결됨, 이미 연결됨(같은 메시지를 다시 받은 경우 포함), 만료(없는 코드·만료·이미 씀·무효, 흐름 C 5번 문구), 이 텔레그램이 다른 계정에 연결됨(코드는 그대로 둠). 코드 없는 `/start`에는 웹에서 연결하라고 안내하고, 그룹 메시지나 다른 글에는 답하지 않습니다.
+
+### long polling
+
+- `TelegramPoller`가 전용 스레드 하나에서 `getUpdates`(대기 25초)를 반복합니다. 텔레그램이 꺼져 있으면 만들지 않습니다.
+- offset은 DB에 저장하지 않고 메모리에만 둡니다. 재시작하면 마지막 묶음이 한 번 더 올 수 있지만 `/start`를 다시 처리해도 결과가 같아서(이미 연결됨) 괜찮습니다. 이때 주민은 "이미 연결돼 있어요" 안내를 한 번 더 받을 수 있습니다.
+- 한 메시지 처리에서 오류가 나면 건너뛰고 다음으로 넘어갑니다(주민은 Start를 다시 누르면 됨).
+- 쉬는 시간: 401·404(토큰 오류) 1분, 409(같은 토큰으로 다른 곳에서 polling 중) 경고 후 30초, 네트워크·5xx 5초, 429는 `retry_after`. 같은 문제는 처음 한 번만 로그를 남기고 풀리면 한 번 알립니다.
+- 테스트는 `app.telegram.polling-enabled: false`(application-test.yml)로 polling을 끕니다.

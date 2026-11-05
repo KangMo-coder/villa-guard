@@ -23,4 +23,7 @@ public interface TelegramUserLockRepository extends Repository<User, Long> {
 
 	Optional<User> findById(Long id);
 
+	/** 이 텔레그램 계정이 이미 어떤 사용자에 연결돼 있는지 (uk_users_telegram_chat_id) */
+	boolean existsByTelegramChatId(Long telegramChatId);
+
 }
