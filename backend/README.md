@@ -155,3 +155,36 @@ contracts 1.2·api-conventions 4장: API 시각은 ISO 8601 한국 시간 초 �
 - `OffsetDateTime`은 오프셋을 그대로 유지해 나갑니다(Jackson 3.1). `spring.jackson.time-zone`을 설정하면 바뀌니 설정하지 않습니다. `ApiTimeJsonTest`가 실제 JSON 형식을 고정해 둡니다.
 - 요청에 `Z` 등 다른 오프셋이 와도 `fromApi`가 같은 순간의 한국 시간으로 바꿉니다.
 - JVM 기본 시간대는 `main()`에서 Asia/Seoul로 고정합니다(`KstTime.useAsJvmDefault()`). 배포 이미지 기본값(UTC)과 관계없이 `LocalDateTime.now()`가 KST가 됩니다.
+
+## 텔레그램 (BE-9)
+
+### 환경 변수
+
+아래 값은 **없어도 앱이 기동합니다**. 토큰이나 봇 이름 중 하나라도 없으면 텔레그램 꺼짐으로 보고 polling·발송 작업자를 만들지 않으며, `POST /api/me/telegram`은 `503 SERVICE_UNAVAILABLE`입니다(상태 조회·해제는 그대로 동작). 다른 팀원 로컬과 테스트는 꺼진 상태로 돕니다.
+
+| 이름 | 설명 |
+|---|---|
+| `TELEGRAM_BOT_TOKEN` | Bot API 토큰(BotFather 발급) |
+| `TELEGRAM_BOT_USERNAME` | 봇 사용자 이름(`@` 없이). 딥링크 `https://t.me/{봇 이름}?start={연결 코드}` |
+| `FRONT_URL` | 주민 웹 주소. 알림 링크 `{FRONT_URL}/events/{event_id}`(contracts 5장). 텔레그램을 켜면 필수(없으면 기동 실패). local 프로필 기본값은 `http://localhost:5173` |
+| `TELEGRAM_OPERATOR_CHAT_ID` | 운영자 알림 수신처(D-10, 화면 없이 설정값). 비우면 운영자 알림을 만들지 않음 |
+
+### 토큰 운영 규칙
+
+- 토큰은 환경 변수(`.env`)로만 넣고 레포·로그·이슈에 남기지 않습니다. 앱은 토큰과 운영자 `chat_id`를 로그에 쓰지 않습니다.
+- **개발용 봇과 시연용 봇은 토큰이 다릅니다.** 개발용 토큰은 각자 로컬에만, 시연용 토큰은 EC2 `.env`에만 둡니다. 같은 토큰으로 두 곳에서 polling하면 텔레그램이 한쪽에 409를 주고 `/start` 메시지가 어느 쪽으로 갈지 정해지지 않습니다.
+- `org.springframework.web.client` 로그를 DEBUG로 켜면 Bot API 요청 주소(`/bot<토큰>/...`)에 든 토큰이 그대로 찍힙니다. **배포·시연에서는 켜지 않습니다.**
+- 토큰이 틀리면(Bot API 401·404) 특정 알림의 실패로 보지 않고 발송·polling을 잠깐 쉽니다. 쌓인 알림은 토큰을 고치면 늦게라도 나갑니다(D-10 v2.13).
+
+### 시계
+
+알림의 "N분 전" 표시는 발송 시각(서버 시계)과 감지 시각(`started_at`, 워커 PC 시계)의 차이로 계산합니다(D-10 v2.13). **워커 PC와 서버는 시계를 자동 동기화(NTP)해야 합니다.** 감지 시각이 발송 시각보다 미래로 오면 "N분 전"은 빼고 감지 시각만 씁니다.
+
+### 계정 연결 (U07)
+
+| 요청 | 먼저 잠그는 행 | 이유 |
+|---|---|---|
+| `POST /api/me/telegram` (READ COMMITTED) | 사용자 행 `SELECT ... FOR UPDATE` → 이전 미사용 코드 무효(`used_at`) → 새 코드 INSERT | 같은 사용자가 동시에 눌러도 미사용 코드가 1개만 남게 함 |
+| `DELETE /api/me/telegram` (READ COMMITTED) | 사용자 행 `SELECT ... FOR UPDATE` → `chat_id` 해제, 미사용 코드 무효 | 연결 대기 중이면 연결 취소 |
+
+- 연결 코드는 32자(base64url), 10분 유효, 한 번만 사용합니다(api-conventions 9장). 봇의 `/start` 처리도 사용자 행을 먼저 잠가 세 요청의 잠금 순서가 같습니다.

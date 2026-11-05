@@ -133,8 +133,8 @@
 | code | VARCHAR(64) | PK, CHECK `^[A-Za-z0-9_-]{1,64}$` | t.me 딥링크 `start` 파라미터 제한과 맞춤 |
 | user_id | BIGINT | FK → users, NN | 코드를 발급받은 사용자 |
 | created_at | DATETIME | NN | |
-| expires_at | DATETIME | NN, CHECK > created_at | 유효 기간은 BE-2에서 정함 |
-| used_at | DATETIME | | 한 번 쓰면 기록. 재사용 금지는 *앱* |
+| expires_at | DATETIME | NN, CHECK > created_at | 발급 후 10분(api-conventions 9장) |
+| used_at | DATETIME | | 연결에 쓰거나 무효로 만든 시각. 다시 발급하거나 연결을 해제·취소하면 그 사용자의 미사용 코드에 기록해 무효로 함(그래서 미사용 코드는 사용자당 최대 1개). 기록된 코드는 다시 쓸 수 없음(*앱*, BE-9) |
 
 ### 3.5 `camera` 카메라 (contracts 3.4~3.6, D-10, D-16)
 

@@ -22,6 +22,10 @@ public enum ErrorCode {
 	ZONE_CAMERA_MISMATCH(HttpStatus.BAD_REQUEST, "영역이 카메라 소속이 아닙니다"),
 	/** (워커) 종료된 이벤트의 등급·종료 시각 변경 (contracts 1.3, BE-4). 문구는 openapi 예시 */
 	EVENT_ENDED(HttpStatus.CONFLICT, "종료된 이벤트는 등급이나 종료 시각을 바꿀 수 없습니다"),
+	/** 이미 텔레그램이 연결된 사용자가 연결 시작 (api-conventions 6.3, BE-9). 문구는 openapi 예시 */
+	TELEGRAM_ALREADY_LINKED(HttpStatus.CONFLICT, "이미 텔레그램이 연결되어 있어요. 해제 후 다시 연결해 주세요."),
+	/** 서버 설정이 없어 지금 쓸 수 없는 기능. 예: 텔레그램 봇 토큰·이름 없음 (api-conventions 6.2, BE-9) */
+	SERVICE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "지금은 이 기능을 사용할 수 없어요."),
 	// PAYLOAD_TOO_LARGE(413)는 클립 업로드(BE-9)에서 contracts 문구와 함께 추가.
 	// Spring 7의 HttpStatus 413 이름은 CONTENT_TOO_LARGE라서 업로드 크기 초과는 직접 PAYLOAD_TOO_LARGE로 매핑해야 함
 	INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "서버 오류가 발생했어요. 잠시 후 다시 시도해 주세요.");
