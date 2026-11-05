@@ -16,7 +16,7 @@ import jakarta.validation.constraints.Size;
  *
  * @param zoneId 운영자가 입력하는 영역 id. 워커 이벤트·로컬 설정이 이 id로 영역을 가리키므로 만든 뒤에는 바꾸지 않는다
  * @param cameraId 영역이 속한 카메라. 만든 뒤에는 바꾸지 않는다
- * @param unitIds 대상 세대. 세대 전용은 1개, 공용은 빈 배열(또는 생략)
+ * @param unitIds 대상 세대. 세대 전용은 1개 이상(다중 선택), 공용은 빈 배열(또는 생략)
  */
 public record ZoneCreateRequest(
 		@NotBlank(message = "영역 ID를 입력해 주세요.") @Size(max = 64, message = "64자 이하여야 해요.")

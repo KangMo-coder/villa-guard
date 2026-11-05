@@ -1,8 +1,11 @@
 package com.villaguard.operator;
 
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 import com.villaguard.camera.Camera;
 import com.villaguard.camera.CameraRepository;
@@ -24,24 +27,29 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * A06 감시영역 조회·생성·수정 (D-04, D-16, tables.md 1.1 A1·1.2).
+ * A06 감시영역 조회·생성·수정 (D-04, D-16, tables.md 1.2·3.7).
  * <ul>
- * <li>입력 규칙은 {@link ZoneRules}, 여기서는 DB를 봐야 하는 규칙(카메라·세대 존재, 같은 건물, A1)을 본다</li>
+ * <li>입력 규칙은 {@link ZoneRules}, 여기서는 DB를 봐야 하는 규칙(카메라·세대 존재, 같은 건물)을 본다</li>
+ * <li>세대 전용 영역은 대상 세대를 여러 개 가질 수 있다(다중 선택, zone_unit N:M)</li>
  * <li>저장하면 camera.config_updated_at을 올려 워커가 다음 조회(5분마다)에서 영역을 교체하게 한다(contracts 3.4)</li>
  * <li><b>삭제 API는 없다.</b> event.zone_id가 zone을 참조하는 FK(fk_event_zone)라 이벤트가 생긴 영역은 지울 수 없다
  * (api-conventions 9장)</li>
  * </ul>
  * <p>
- * 잠금 순서 (BE-4 이벤트 수신: zone 행 FOR UPDATE → event INSERT, READ COMMITTED)
+ * 생성·수정 트랜잭션은 READ COMMITTED다 (#70 리뷰).
+ * REPEATABLE READ에서는 수정의 {@code DELETE FROM zone_unit}이 빈 구간 잠금(gap lock)을 남기고 camera 행을 기다리는데,
+ * 같은 카메라의 생성은 camera 행을 먼저 잡은 뒤 그 구간에 zone_unit을 INSERT하려고 해서 서로 기다리는 교착이 났다.
+ * READ COMMITTED는 빈 구간 잠금을 걸지 않아 이 교착이 생기지 않는다. 잠그는 행과 순서는 그대로다.
  * <ul>
- * <li>수정: zone 행 FOR UPDATE → zone_unit 교체 → zone·camera UPDATE. BE-4와 같이 zone을 먼저 잡는다</li>
- * <li>생성: camera 행 FOR UPDATE → zone·zone_unit INSERT → camera UPDATE. 새 영역이라 BE-4가 잡을 zone 행이 없다</li>
+ * <li>수정: zone 행 FOR UPDATE → zone_unit 교체 → zone·camera UPDATE. BE-4 이벤트 수신(zone 행 FOR UPDATE)과 같이 zone을 먼저
+ * 잡는다</li>
+ * <li>생성: camera 행 FOR UPDATE → zone·zone_unit INSERT → camera UPDATE</li>
  * </ul>
- * 격리 수준은 기본값(REPEATABLE READ)을 쓴다.
  */
 @Service
 public class ZoneService {
@@ -56,7 +64,8 @@ public class ZoneService {
 
 	private final UnitRepository unitRepository;
 
-	private final TransactionTemplate transactionTemplate;
+	/** 생성·수정용. READ COMMITTED (클래스 설명) */
+	private final TransactionTemplate writeTransaction;
 
 	public ZoneService(ZoneRepository zoneRepository, ZoneUnitRepository zoneUnitRepository,
 			CameraRepository cameraRepository, UnitRepository unitRepository,
@@ -65,7 +74,8 @@ public class ZoneService {
 		this.zoneUnitRepository = zoneUnitRepository;
 		this.cameraRepository = cameraRepository;
 		this.unitRepository = unitRepository;
-		this.transactionTemplate = new TransactionTemplate(transactionManager);
+		this.writeTransaction = new TransactionTemplate(transactionManager);
+		this.writeTransaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
 	}
 
 	/**
@@ -85,13 +95,14 @@ public class ZoneService {
 	@Transactional(readOnly = true)
 	public ZoneResponse get(String zoneId) {
 		Zone zone = this.zoneRepository.findById(zoneId).orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND));
-		return toResponse(zone);
+		Map<String, List<UnitRef>> units = this.zoneUnitRepository.findUnitRefsByZoneIds(List.of(zone.getId()));
+		return ZoneResponse.of(zone, units.getOrDefault(zone.getId(), List.of()));
 	}
 
 	public ZoneResponse create(ZoneCreateRequest request) {
 		ZoneRules.check(request);
 		try {
-			return this.transactionTemplate.execute((status) -> insert(request));
+			return this.writeTransaction.execute((status) -> insert(request));
 		}
 		catch (DataIntegrityViolationException e) {
 			// 같은 id를 동시에 만들면 뒤의 요청이 PK 중복으로 실패한다 → 409
@@ -104,7 +115,7 @@ public class ZoneService {
 
 	public ZoneResponse update(String zoneId, ZoneUpdateRequest request) {
 		ZoneRules.check(request);
-		return this.transactionTemplate.execute((status) -> modify(zoneId, request));
+		return this.writeTransaction.execute((status) -> modify(zoneId, request));
 	}
 
 	private ZoneResponse insert(ZoneCreateRequest request) {
@@ -113,65 +124,55 @@ public class ZoneService {
 		if (this.zoneRepository.existsById(request.zoneId())) {
 			throw new ApiException(ErrorCode.ZONE_ALREADY_EXISTS);
 		}
-		Unit unit = resolveUnit(camera, request.type(), request.unitIds(), request.zoneId());
+		List<Unit> units = resolveUnits(camera, request.type(), request.unitIds());
 
 		Zone zone = new Zone(request.zoneId(), camera, request.name().strip(), request.type(),
 				ZoneRules.toRect(request.rect()), ZoneRules.toDoorLockPoint(request.doorLockPoint()));
 		this.zoneRepository.save(zone);
-		if (unit != null) {
-			this.zoneUnitRepository.save(new ZoneUnit(zone, unit));
-		}
+		units.forEach((unit) -> this.zoneUnitRepository.save(new ZoneUnit(zone, unit)));
 		camera.touchConfig(KstTime.now());
 		this.zoneRepository.flush();
-		return ZoneResponse.of(zone, (unit != null) ? List.of(UnitRef.from(unit)) : List.of());
+		return ZoneResponse.of(zone, units.stream().map(UnitRef::from).toList());
 	}
 
 	private ZoneResponse modify(String zoneId, ZoneUpdateRequest request) {
 		Zone zone = this.zoneRepository.findByIdForUpdate(zoneId)
 			.orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND));
 		Camera camera = zone.getCamera();
-		Unit unit = resolveUnit(camera, request.type(), request.unitIds(), zoneId);
+		List<Unit> units = resolveUnits(camera, request.type(), request.unitIds());
 
 		// 대상 세대는 지우고 새로 넣는다 (화면에서 고른 결과로 통째로 교체, 다른 영역의 매핑은 그대로)
 		this.zoneUnitRepository.deleteByZoneId(zoneId);
 		zone.update(request.name().strip(), request.type(), ZoneRules.toRect(request.rect()),
 				ZoneRules.toDoorLockPoint(request.doorLockPoint()));
-		if (unit != null) {
-			this.zoneUnitRepository.save(new ZoneUnit(zone, unit));
-		}
+		units.forEach((unit) -> this.zoneUnitRepository.save(new ZoneUnit(zone, unit)));
 		camera.touchConfig(KstTime.now());
 		this.zoneRepository.flush();
-		return ZoneResponse.of(zone, (unit != null) ? List.of(UnitRef.from(unit)) : List.of());
+		return ZoneResponse.of(zone, units.stream().map(UnitRef::from).toList());
 	}
 
 	/**
-	 * 세대 전용 영역의 대상 세대를 확인한다. 공용이면 null (ZoneRules가 빈 목록임을 이미 확인).
-	 * <ul>
-	 * <li>없는 세대, 카메라와 다른 건물의 세대 → 400 (unit_ids)</li>
-	 * <li>같은 카메라의 다른 세대 전용 영역이 다른 세대를 가리키면 400 (tables.md 1.1 A1: 카메라 하나는 한 집 앞만)</li>
-	 * </ul>
+	 * 세대 전용 영역의 대상 세대를 불러온다(id 순). 공용이면 빈 목록 (ZoneRules가 비어 있음을 이미 확인).
+	 * 없는 세대, 카메라와 다른 건물의 세대 → 400 (unit_ids)
 	 */
-	private Unit resolveUnit(Camera camera, ZoneType type, List<Long> unitIds, String zoneId) {
+	private List<Unit> resolveUnits(Camera camera, ZoneType type, List<Long> unitIds) {
 		if (type != ZoneType.PRIVATE) {
-			return null;
+			return List.of();
 		}
-		Long unitId = unitIds.get(0);
-		Unit unit = this.unitRepository.findById(unitId)
-			.orElseThrow(() -> ApiException.invalid("unit_ids", "없는 세대예요: " + unitId));
-		if (!Objects.equals(unit.getBuilding().getId(), camera.getBuilding().getId())) {
+		List<Unit> units = this.unitRepository.findAllById(unitIds)
+			.stream()
+			.sorted(Comparator.comparing(Unit::getId))
+			.toList();
+		if (units.size() != unitIds.size()) {
+			Set<Long> missing = new HashSet<>(unitIds);
+			units.forEach((u) -> missing.remove(u.getId()));
+			throw ApiException.invalid("unit_ids", "없는 세대예요: " + missing.stream().sorted().toList());
+		}
+		Long buildingId = camera.getBuilding().getId();
+		if (units.stream().anyMatch((u) -> !Objects.equals(u.getBuilding().getId(), buildingId))) {
 			throw ApiException.invalid("unit_ids", "카메라와 같은 건물의 세대만 지정할 수 있어요.");
 		}
-		List<Long> others = this.zoneUnitRepository.findPrivateUnitIdsOfCamera(camera.getId(), zoneId);
-		if (others.stream().anyMatch((id) -> !id.equals(unitId))) {
-			throw ApiException.invalid("unit_ids",
-					"이 카메라의 다른 세대 전용 영역과 같은 세대여야 해요. 카메라 하나는 한 집 앞만 찍어요.");
-		}
-		return unit;
-	}
-
-	private ZoneResponse toResponse(Zone zone) {
-		Map<String, List<UnitRef>> units = this.zoneUnitRepository.findUnitRefsByZoneIds(List.of(zone.getId()));
-		return ZoneResponse.of(zone, units.getOrDefault(zone.getId(), List.of()));
+		return units;
 	}
 
 }

@@ -33,7 +33,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.ResultActions;
 
 /**
- * /api/operator/zones 입력 검증·권한·응답 형식 (A06). 저장·잠금·A1 규칙은 ZoneServiceDbTest.
+ * /api/operator/zones 입력 검증·권한·응답 형식 (A06). 저장·DB 규칙은 ZoneServiceDbTest, 동시 실행은 ZoneConcurrencyDbTest.
  */
 class OperatorZoneControllerTest extends WebSecurityTestSupport {
 
@@ -114,10 +114,22 @@ class OperatorZoneControllerTest extends WebSecurityTestSupport {
 	}
 
 	@Test
-	@DisplayName("세대 전용에 세대를 2개 지정하면 400 (tables.md A1)")
+	@DisplayName("세대 전용은 여러 세대를 지정할 수 있다 (다중 선택, D-04)")
 	void privateWithTwoUnits() throws Exception {
-		postZone(bearer(this.operator), PRIVATE_BODY.replace("[4]", "[3, 4]")).andExpect(status().isBadRequest())
+		given(this.zoneService.create(any())).willReturn(sample());
+
+		postZone(bearer(this.operator), PRIVATE_BODY.replace("[4]", "[3, 4]")).andExpect(status().isCreated());
+		then(this.zoneService).should().create(any());
+	}
+
+	@Test
+	@DisplayName("세대 전용에 세대가 없거나 같은 세대가 두 번이면 400 (unit_ids)")
+	void privateWithoutOrDuplicateUnits() throws Exception {
+		postZone(bearer(this.operator), PRIVATE_BODY.replace("[4]", "[]")).andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.errors[0].field").value("unit_ids"));
+		postZone(bearer(this.operator), PRIVATE_BODY.replace("[4]", "[4, 4]")).andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.errors[0].field").value("unit_ids"));
+		then(this.zoneService).should(never()).create(any());
 	}
 
 	@Test

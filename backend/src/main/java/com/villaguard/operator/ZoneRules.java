@@ -3,7 +3,9 @@ package com.villaguard.operator;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 
 import com.villaguard.camera.DoorLockPoint;
 import com.villaguard.camera.NormalizedRect;
@@ -14,12 +16,12 @@ import com.villaguard.common.error.ApiException;
 import com.villaguard.common.error.ErrorResponse.FieldError;
 
 /**
- * A06 감시영역 입력 규칙 (D-16, 화면 정의서 v0.6 9.1·9.2, tables.md 1.1 A1·1.2). DB 없이 판단할 수 있는 것만 여기서 본다.
+ * A06 감시영역 입력 규칙 (D-04, D-16, 화면 정의서 v0.6 9.1·9.2, tables.md 1.2·3.7). DB 없이 판단할 수 있는 것만 여기서 본다.
  * <ul>
  * <li>rect: 원본 전체 프레임 기준 0~1, 좌상단 원점. x·y ≥ 0, width·height > 0, x + width ≤ 1, y + height ≤ 1
  * (DB ck_zone_rect와 같은 조건)</li>
  * <li>door_lock_point: 세대 전용(PRIVATE)은 필수, 공용(COMMON)은 선택(공동현관은 지정, 담장은 null). 있으면 x·y 0~1</li>
- * <li>unit_ids: 공용은 비어 있어야 함(D-04). 세대 전용은 정확히 1개(A1: 카메라 하나는 한 집 앞만 → 이벤트 1건 = 세대 1개)</li>
+ * <li>unit_ids: 공용은 비어 있어야 함(D-04). 세대 전용은 1개 이상, 여러 세대 가능(다중 선택, D-04·tables.md 3.7). 빈 값·중복은 안 됨</li>
  * </ul>
  * 어긋나면 400 INVALID_REQUEST + errors. 별도 업무 코드(6.3)는 만들지 않는다(api-conventions 6.3 아래 메모).
  * <p>
@@ -107,11 +109,20 @@ public final class ZoneRules {
 
 	private static void validateUnits(ZoneType type, List<Long> unitIds, List<FieldError> errors) {
 		List<Long> ids = (unitIds == null) ? List.of() : unitIds;
-		if (type == ZoneType.COMMON && !ids.isEmpty()) {
-			errors.add(new FieldError("unit_ids", "공용 영역은 대상 세대를 지정하지 않아요."));
+		if (type == ZoneType.COMMON) {
+			if (!ids.isEmpty()) {
+				errors.add(new FieldError("unit_ids", "공용 영역은 대상 세대를 지정하지 않아요."));
+			}
+			return;
 		}
-		if (type == ZoneType.PRIVATE && (ids.size() != 1 || ids.get(0) == null)) {
-			errors.add(new FieldError("unit_ids", "세대 전용 영역은 대상 세대를 1개 지정해 주세요."));
+		if (ids.isEmpty()) {
+			errors.add(new FieldError("unit_ids", "세대 전용 영역은 대상 세대를 1개 이상 지정해 주세요."));
+		}
+		else if (ids.stream().anyMatch(Objects::isNull)) {
+			errors.add(new FieldError("unit_ids", "빈 세대 id가 있어요."));
+		}
+		else if (new HashSet<>(ids).size() != ids.size()) {
+			errors.add(new FieldError("unit_ids", "같은 세대가 두 번 들어 있어요."));
 		}
 	}
 

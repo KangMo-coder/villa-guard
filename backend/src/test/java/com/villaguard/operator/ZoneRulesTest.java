@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 /**
- * 감시영역 입력 규칙 (D-16, 화면 정의서 v0.6 9.1·9.2, tables.md 1.1 A1). DB 없이 도는 단위 테스트.
+ * 감시영역 입력 규칙 (D-04, D-16, 화면 정의서 v0.6 9.1·9.2, tables.md 3.7). DB 없이 도는 단위 테스트.
  */
 class ZoneRulesTest {
 
@@ -147,13 +147,26 @@ class ZoneRulesTest {
 		}
 
 		@Test
-		@DisplayName("세대 전용은 정확히 1개 (tables.md A1). 없음·2개 이상은 unit_ids")
-		void privateNeedsExactlyOne() {
+		@DisplayName("세대 전용은 1개 이상. 없거나 빈 배열이면 unit_ids")
+		void privateNeedsAtLeastOne() {
 			assertThat(fields(ZoneRules.validate(ZoneType.PRIVATE, OK_RECT, OK_POINT, null)))
 				.containsExactly("unit_ids");
 			assertThat(fields(ZoneRules.validate(ZoneType.PRIVATE, OK_RECT, OK_POINT, List.of())))
 				.containsExactly("unit_ids");
-			assertThat(fields(ZoneRules.validate(ZoneType.PRIVATE, OK_RECT, OK_POINT, List.of(2L, 3L))))
+		}
+
+		@Test
+		@DisplayName("세대 전용은 여러 세대를 고를 수 있다 (다중 선택, D-04·tables.md 3.7)")
+		void privateAllowsMultipleUnits() {
+			assertThat(ZoneRules.validate(ZoneType.PRIVATE, OK_RECT, OK_POINT, List.of(2L, 3L))).isEmpty();
+		}
+
+		@Test
+		@DisplayName("같은 세대 두 번, 빈 id는 unit_ids")
+		void duplicateOrNullUnit() {
+			assertThat(fields(ZoneRules.validate(ZoneType.PRIVATE, OK_RECT, OK_POINT, List.of(2L, 2L))))
+				.containsExactly("unit_ids");
+			assertThat(fields(ZoneRules.validate(ZoneType.PRIVATE, OK_RECT, OK_POINT, java.util.Arrays.asList(2L, null))))
 				.containsExactly("unit_ids");
 		}
 

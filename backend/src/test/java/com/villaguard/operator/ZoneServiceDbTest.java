@@ -28,7 +28,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * A06 감시영역 조회·생성·수정 (D-04, D-16, tables.md 1.1 A1·1.2). 각 테스트는 롤백된다.
+ * A06 감시영역 조회·생성·수정 (D-04, D-16, tables.md 1.2·3.7). 각 테스트는 롤백된다.
+ * 같은 카메라에서 생성·수정이 동시에 도는 경우는 커밋이 필요해서 {@link ZoneConcurrencyDbTest}에서 본다.
  * 기본 시드: cam-01(zone-201-door → 201호, zone-common-entrance 공용), cam-02(zone-202-door·zone-202-back → 202호).
  * 세대 id: 101호 1, 201호 2, 202호 3, 102호 4.
  */
@@ -141,11 +142,23 @@ class ZoneServiceDbTest extends MySqlTestSupport {
 		}
 
 		@Test
-		@DisplayName("카메라 하나는 한 집 앞만 (A1): cam-01은 201호 앞이라 101호 전용 영역은 400")
-		void oneHomePerCamera() {
-			assertInvalid(() -> ZoneServiceDbTest.this.zoneService.create(privateRequest("zone-101-door", "cam-01", 1L)),
+		@DisplayName("세대 전용 영역에 여러 세대 (다중 선택, D-04): 두 집 현관이 한 영역에 같이 찍히는 경우")
+		void multipleUnits() {
+			ZoneResponse created = ZoneServiceDbTest.this.zoneService.create(new ZoneCreateRequest("zone-101-201-hall",
+					"cam-01", "101·201호 복도", ZoneType.PRIVATE, rect("0.6", "0.1", "0.3", "0.6"), point("0.7", "0.4"),
+					List.of(2L, 1L)));
+
+			assertThat(created.units()).containsExactly(new UnitRef(1L, "101호"), new UnitRef(2L, "201호"));
+			assertThat(mappedUnits("zone-101-201-hall")).containsExactly(1L, 2L);
+		}
+
+		@Test
+		@DisplayName("여러 세대 중 하나라도 없으면 400이고 아무것도 저장하지 않음")
+		void oneUnknownAmongMany() {
+			assertInvalid(() -> ZoneServiceDbTest.this.zoneService.create(new ZoneCreateRequest("zone-x-hall", "cam-01",
+					"복도", ZoneType.PRIVATE, rect("0.6", "0.1", "0.3", "0.6"), point("0.7", "0.4"), List.of(1L, 999L))),
 					"unit_ids");
-			assertThat(ZoneServiceDbTest.this.jdbc.queryForObject("SELECT COUNT(*) FROM zone WHERE id = 'zone-101-door'",
+			assertThat(ZoneServiceDbTest.this.jdbc.queryForObject("SELECT COUNT(*) FROM zone WHERE id = 'zone-x-hall'",
 					Integer.class))
 				.isZero();
 		}
@@ -192,7 +205,7 @@ class ZoneServiceDbTest extends MySqlTestSupport {
 		}
 
 		@Test
-		@DisplayName("카메라의 유일한 세대 전용 영역이면 다른 세대로 바꿀 수 있다 (자기 자신은 A1 비교에서 뺌)")
+		@DisplayName("대상 세대를 다른 세대로 바꿀 수 있다")
 		void changeOnlyPrivateZoneUnit() {
 			ZoneServiceDbTest.this.zoneService.update("zone-201-door", new ZoneUpdateRequest("101호 현관",
 					ZoneType.PRIVATE, rect("0.4", "0.2", "0.2", "0.5"), point("0.5", "0.45"), List.of(1L)));
@@ -201,10 +214,20 @@ class ZoneServiceDbTest extends MySqlTestSupport {
 		}
 
 		@Test
-		@DisplayName("A1: 같은 카메라의 다른 세대 전용 영역과 다른 세대로 바꾸면 400")
-		void oneHomePerCamera() {
+		@DisplayName("세대 1개 → 2개로 바꾸면 이 영역의 매핑만 바뀌고 같은 카메라의 다른 영역은 그대로")
+		void toMultipleUnits() {
+			ZoneServiceDbTest.this.zoneService.update("zone-202-back", new ZoneUpdateRequest("뒷문", ZoneType.PRIVATE,
+					rect("0.7", "0.2", "0.25", "0.55"), point("0.8", "0.48"), List.of(3L, 4L)));
+
+			assertThat(mappedUnits("zone-202-back")).containsExactly(3L, 4L);
+			assertThat(mappedUnits("zone-202-door")).containsExactly(3L);
+		}
+
+		@Test
+		@DisplayName("없는 세대로 바꾸면 400이고 기존 매핑은 그대로")
+		void unknownUnitKeepsMapping() {
 			assertInvalid(() -> ZoneServiceDbTest.this.zoneService.update("zone-202-back", new ZoneUpdateRequest(
-					"뒷문", ZoneType.PRIVATE, rect("0.7", "0.2", "0.25", "0.55"), point("0.8", "0.48"), List.of(4L))),
+					"뒷문", ZoneType.PRIVATE, rect("0.7", "0.2", "0.25", "0.55"), point("0.8", "0.48"), List.of(999L))),
 					"unit_ids");
 			assertThat(mappedUnits("zone-202-back")).containsExactly(3L);
 		}
