@@ -2,7 +2,7 @@
 
 사용법:
   python ai/tools/eval_ai8.py --events events.csv --labels gt_P1.csv gt_P4.csv ... --meta meta.csv \
-      --light light.csv --out runs_ai8/before --tag 조정 전
+      --light light.csv --windows windows.csv --out runs_ai8/before --tag 조정 전
   # 임계값 조정 후 결과는 조정에 쓴 장소를 빼고 보고
   python ai/tools/eval_ai8.py ... --out runs_ai8/after --tag 조정 후 --report-places P2 P4 P5
 
@@ -15,6 +15,7 @@
   meta.csv   : video, place, scene, lighting, clothing [, duration_sec]   (파일명·로그에서 스크립트로 생성)
                 duration_sec이 없으면 light.csv의 마지막 초 + 1을 영상 길이로 씀
   light.csv  : video, sec, brightness   (1초 단위 평균 밝기, 센서등 켜짐·꺼짐 판정용)
+  windows.csv: video, start_sec, end_sec, p_normal, p_symptom, p_intrusion, p_climb ...   (선택, 창 단위 AUC용)
 
 판정 (기본값은 옵션으로 바꿀 수 있음)
   - 탐지: I1 구간 [시작, 끝 + --grace]과 겹치는 경보가 있으면 탐지. 지연 = 첫 경보의 alert_sec(알림 시각) − I1 시작 (음수면 연기 전에 이미 경보)
@@ -23,7 +24,9 @@
   - 조명: 장소별 밝기 기준값(--light-thr, 없으면 장소별 오츠 방법으로 자동)으로 초마다 켜짐/꺼짐,
           --light-min-run초 미만으로 바뀐 것은 무시. 오경보 시작이 켜짐·꺼짐 전환 ±--switch-win초 안이면 '전환과 겹침'
   - 조명별 비교에서는 N5_lit(중간 소등이 섞임)만 빼고, 장면별 표에서는 N5끼리 묶음
-결과: <out>/report.md, report.json, events_matched.csv, light_thresholds.csv
+  - 창 AUC(--windows): 양성 = I1 영상에서 창 중심이 I1 구간 안인 창, 음성 = 정상 영상(I1 아닌 장면)의 모든 창,
+          점수 = --auc-score (기본 p_intrusion, '1-p_normal'도 가능). 참고로 'I1 영상의 모든 창을 양성'으로 본 값도 같이 적음
+결과: <out>/report.md, report.json, events_matched.csv, i1_matched.csv, light_thresholds.csv[, window_auc.csv]
 """
 import argparse
 import csv
@@ -174,6 +177,63 @@ def summarize(ev_rows, i1_rows, vid_rows, places, key=None, exclude_n5=False):
     return rows
 
 
+def auc(pos, neg):
+    """순위 기반 AUC (동점은 0.5). 한쪽이 비면 None"""
+    pos, neg = np.asarray(pos, float), np.asarray(neg, float)
+    if len(pos) == 0 or len(neg) == 0:
+        return None
+    x = np.r_[pos, neg]
+    order = np.argsort(x, kind="mergesort")
+    ranks = np.empty(len(x)); xs = x[order]
+    i = 0
+    while i < len(xs):  # 동점은 평균 순위
+        j = i
+        while j + 1 < len(xs) and xs[j + 1] == xs[i]:
+            j += 1
+        ranks[order[i:j + 1]] = (i + j) / 2 + 1
+        i = j + 1
+    return round(float((ranks[:len(pos)].sum() - len(pos) * (len(pos) + 1) / 2) / (len(pos) * len(neg))), 3)
+
+
+def window_auc(path, videos, rep_places, wide, score):
+    """windows.csv로 창 단위 AUC 표 (전체·광각 제외·장소별·음성 장면별·조명별)"""
+    rows = []
+    for r in read_csv(path):
+        v = r["video"]
+        if v not in videos or videos[v]["meta"]["place"] not in rep_places:
+            continue
+        m = videos[v]["meta"]
+        c = (f(r.get("start_sec")) + f(r.get("end_sec"))) / 2
+        sc = 1 - f(r.get("p_normal")) if score == "1-p_normal" else f(r.get(score))
+        if np.isnan(sc) or np.isnan(c):
+            continue
+        is_i1 = str(m["scene"]).upper().startswith("I1")
+        sg = "N5" if str(m["scene"]).upper().startswith("N5") else str(m["scene"])
+        rows.append({"place": m["place"], "sg": sg, "light": m["lighting"], "i1v": is_i1,
+                     "in_i1": is_i1 and any(s <= c <= e for s, e in videos[v]["i1"]), "s": sc})
+    if not rows:
+        return []
+    out = []
+    def add(name, keep_pos, keep_neg):
+        p = [r["s"] for r in rows if r["in_i1"] and keep_pos(r)]
+        n = [r["s"] for r in rows if not r["i1v"] and keep_neg(r)]
+        pa = [r["s"] for r in rows if r["i1v"] and keep_pos(r)]
+        out.append({"구분": name, "양성 창": len(p), "음성 창": len(n), "AUC": auc(p, n),
+                    "참고: I1 영상 전체 창을 양성": auc(pa, n)})
+    every = lambda r: True
+    add("전체", every, every)
+    if wide:
+        add("광각 제외", lambda r: r["place"] not in wide, lambda r: r["place"] not in wide)
+    for pl in sorted({r["place"] for r in rows}):
+        add(pl, lambda r, pl=pl: r["place"] == pl, lambda r, pl=pl: r["place"] == pl)
+    for sg in sorted({r["sg"] for r in rows if not r["i1v"]}):
+        add(f"음성 = {sg}", every, lambda r, sg=sg: r["sg"] == sg)
+    for lt in sorted({r["light"] for r in rows}):
+        add(f"조명 {lt} (N5_lit 제외)", lambda r, lt=lt: r["light"] == lt,
+            lambda r, lt=lt: r["light"] == lt and not (r["sg"] == "N5" and lt == "lit"))
+    return out
+
+
 def md_table(rows):
     if not rows:
         return "(해당 없음)\n"
@@ -192,6 +252,8 @@ def main():
     ap.add_argument("--labels", nargs="+", required=True, help="정답 CSV (여러 개 가능, 장소별로 나눠 만들어도 됨)")
     ap.add_argument("--meta", default="", help="없으면 파일명(COM5_<장소>_<장면>_<조명>_<번호>.mp4)에서 장소·장면·조명을 뽑음. clothing은 meta에서만")
     ap.add_argument("--light", nargs="*", default=[])
+    ap.add_argument("--windows", nargs="*", default=[], help="AI-6 windows.csv (있으면 창 단위 AUC 표 추가)")
+    ap.add_argument("--auc-score", default="p_intrusion", help="AUC 점수 열: p_intrusion(기본), p_climb, 1-p_normal 등")
     ap.add_argument("--report-places", nargs="*", default=[], help="이 장소만 보고 (조정 후: P2 P4 P5). 기본은 전체")
     ap.add_argument("--wide-places", nargs="*", default=["P5"], help="광각이라 따로 표시할 장소")
     ap.add_argument("--alarm-levels", nargs="*", default=[], help="이 level의 이벤트만 경보로 셈 (기본: 전부)")
@@ -298,6 +360,8 @@ def main():
         light_on_rows.append({"오경보 시작 때 조명": name, "오경보": len(fa),
                               "그중 전환 ±%gs" % args.switch_win: sum(r["near_light_switch"] for r in fa)})
 
+    auc_rows = window_auc(args.windows, videos, rep_places, wide, args.auc_score) if args.windows else []
+
     with open(os.path.join(args.out, "events_matched.csv"), "w", newline="", encoding="utf-8-sig") as fp:
         if ev_rows:
             w = csv.DictWriter(fp, fieldnames=list(ev_rows[0].keys())); w.writeheader(); w.writerows(ev_rows)
@@ -335,11 +399,17 @@ def main():
     for title, rows, note in sections:
         md += ["", f"## {title}", ""] + ([note, ""] if note else []) + [md_table(rows)]
     md += ["", "## 오경보와 조명 상태", "", md_table(light_on_rows), "", "## 장소별 조명 기준값 (밝기)", "", md_table(thr_rows)]
+    if auc_rows:
+        md += ["", f"## 창 단위 AUC ({args.auc_score})", "",
+               "양성 = I1 구간 안의 창, 음성 = 정상 영상의 모든 창. 오른쪽 열은 I1 영상의 모든 창(구간 밖 포함)을 양성으로 본 참고값이에요.",
+               "", md_table(auc_rows)]
+        with open(os.path.join(args.out, "window_auc.csv"), "w", newline="", encoding="utf-8-sig") as fp:
+            w = csv.DictWriter(fp, fieldnames=list(auc_rows[0].keys())); w.writeheader(); w.writerows(auc_rows)
     with open(os.path.join(args.out, "report.md"), "w", encoding="utf-8") as fp:
         fp.write("\n".join(md))
     with open(os.path.join(args.out, "report.json"), "w", encoding="utf-8") as fp:
         json.dump({"args": vars(args), "sections": {t: r for t, r, _ in sections}, "light_on": light_on_rows,
-                   "light_thresholds": thr_rows, "label_problems": dict(bad), "missing_meta": missing_meta},
+                   "light_thresholds": thr_rows, "window_auc": auc_rows, "label_problems": dict(bad), "missing_meta": missing_meta},
                   fp, ensure_ascii=False, indent=2)
     print("\n".join(md))
     print("\n저장:", os.path.abspath(args.out))
