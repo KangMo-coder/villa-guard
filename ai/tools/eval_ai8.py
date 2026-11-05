@@ -316,6 +316,22 @@ def main():
         md.append(f"- ⚠️ 정답 라벨 문제로 건너뛴 행: {dict(bad)}")
     if missing_meta:
         md.append(f"- ⚠️ meta.csv에 없어서 뺀 영상 {len(missing_meta)}개: {missing_meta[:5]}")
+    # 장소별 장면 구성: 촬영하지 못한 장면(예: P5 연속 정상 N5)이 결과에 빠져 있음을 밝힘
+    def sgroup(sc):
+        sc = str(sc).upper()
+        return "N5" if sc.startswith("N5") else ("I1" if sc.startswith("I1") else sc.split("-")[0])
+    cover = defaultdict(Counter)
+    for r in vid_rows:
+        if r["place"] in rep_places:
+            cover[r["place"]][sgroup(r["scene"])] += 1
+    groups = sorted({g for c in cover.values() for g in c})
+    cover_rows = [{"장소": pl, **{g: cover[pl].get(g, 0) for g in groups}} for pl in sorted(cover)]
+    for pl in sorted(cover):
+        miss = [g for g in groups if not cover[pl].get(g)]
+        if miss:
+            md.append(f"- ⚠️ {pl}: {', '.join(miss)} 영상 없음 → {pl}의 해당 장면 결과는 비어 있고, 장소 간 비교 때 주의"
+                      + (" (연속 정상 장면 N5 미촬영)" if "N5" in miss else ""))
+    md += ["", "## 장소별 장면 구성 (영상 수)", "", md_table(cover_rows)]
     for title, rows, note in sections:
         md += ["", f"## {title}", ""] + ([note, ""] if note else []) + [md_table(rows)]
     md += ["", "## 오경보와 조명 상태", "", md_table(light_on_rows), "", "## 장소별 조명 기준값 (밝기)", "", md_table(thr_rows)]
