@@ -296,8 +296,8 @@ ErrorResponse:
 - [x] 주민 계정 초기 비밀번호 방식(남주연): A04 계정 발급 화면은 Could라 MVP에서 구현하지 않습니다. 계정은 기본 시드(`db/seed-base`)로 만들고, 시드 공통 비밀번호는 배포 DB에 처음 적용한 직후 서버에서 UPDATE로 바꾸며 `token_version`을 올립니다(BE-5, `V1_1__seed_base.sql` 머리말). BE-8
 - [x] 감시영역 생성 API를 둘지 시드로만 넣을지(남주연): 생성·수정·조회 API를 둡니다(`/api/operator/zones`, A06 Should, 구현은 BE-8 두 번째 PR). Must 단계는 시드로 응답합니다.
     - **삭제 API는 두지 않습니다.** `event.zone_id`가 `zone`을 참조하는 FK(`fk_event_zone`)라서 이벤트가 한 번이라도 생긴 영역은 DB가 삭제를 막습니다. 지우려면 이벤트·응답·신고·판정 이력까지 같이 지워야 해서 MVP에서는 다루지 않고, 쓰지 않는 영역은 수정으로 정리합니다. 필요해지면 '사용 중지' 상태 컬럼(새 마이그레이션) 등을 따로 논의합니다
-    - `zone_id`는 운영자가 입력합니다(워커 로그·로컬 설정과 같은 읽을 수 있는 id, 예 `zone-201-door`). 이미 있으면 `409 ZONE_ALREADY_EXISTS`
-    - 세대 전용(`PRIVATE`) 영역의 대상 세대는 **정확히 1개**입니다. tables.md 1.1 가정 A1(카메라 하나는 한 집 앞만 찍음 → 이벤트 1건 = 세대 1개 = 신고 최대 1건)을 따릅니다. 화면 정의서 A06의 '세대 다중 선택'과 다르며, A1이 깨지면 `fp_report` UK와 함께 다시 정합니다
+    - `zone_id`는 운영자가 입력합니다(워커 로그·로컬 설정과 같은 읽을 수 있는 id, 예 `zone-201-door`)
+    - 세대 전용(`PRIVATE`) 영역의 대상 세대는 1개 이상이며 여러 세대를 고를 수 있습니다(다중 선택, D-04, tables.md 3.7). 공용(`COMMON`)은 세대를 지정하지 않습니다
 - [x] 신고 사유 enum 값(남주연): `schema.sql` CHECK의 `RESIDENT_ENTRY`(입주민·가족 출입), `VISITOR_DELIVERY`(방문객·배달·택배), `MAINTENANCE`(시설 점검·관리 작업), `OTHER`(기타) 4개로 확정. #55
 - [x] 클립 상태(남주연): `clip_status`(`PREPARING`·`READY`·`EXPIRED`) + `clip_url` + `clip_url_expires_at`. DB 컬럼(`clip_key`·`clip_deleted_at`)에서 계산. #55
 - [x] A03 운영 상태는 화면에서 뺍니다(남주연 확인): `building` 테이블에 상태 컬럼이 없고 화면 정의서 v0.6도 '운영 상태 항목 제외'입니다. BE-8

@@ -6,7 +6,7 @@ import org.springframework.data.domain.Page;
 
 /**
  * 목록 응답 {items, page, size, total_count} (api-conventions 5장, openapi PageMeta).
- * BE-4(U03 목록)에도 같은 모양이 필요해서, 먼저 머지되는 쪽 기준으로 합친다.
+ * U03 목록(서호진)에서도 같이 쓴다.
  *
  * @param items 이 페이지의 항목
  * @param page 0부터 시작하는 페이지 번호
