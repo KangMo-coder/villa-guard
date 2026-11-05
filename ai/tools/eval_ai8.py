@@ -10,7 +10,7 @@
   events.csv : video, event_id, zone_id, level, action, start_sec, end_sec, max_prob   (AI-6 출력, 경보 1건 = 1행)
   labels(정답): video, label, start_sec, end_sec, labeler, note
                 - I1 = 침입 연기 구간 (시작·끝)
-                - N5 = 정상 행동 시각 (한 시점이면 start_sec = end_sec)
+                - N5 = 정상 행동 (로그의 행동 구간 시작·끝, 한 시점이면 start_sec = end_sec). 한 영상에 여러 행 가능
                 - 정상 영상은 행이 없어도 됨 (영상 전체가 정상)
   meta.csv   : video, place, scene, lighting, clothing [, duration_sec]   (파일명·로그에서 스크립트로 생성)
                 duration_sec이 없으면 light.csv의 마지막 초 + 1을 영상 길이로 씀
@@ -19,10 +19,10 @@
 판정 (기본값은 옵션으로 바꿀 수 있음)
   - 탐지: I1 구간 [시작, 끝 + --grace]과 겹치는 경보가 있으면 탐지. 지연 = 첫 경보의 alert_sec(알림 시각) − I1 시작 (음수면 연기 전에 이미 경보)
   - 오경보: 어떤 I1 구간(+grace)과도 겹치지 않는 경보. 정상 시간 = 영상 길이 − I1 구간(+grace)
-  - N5 근처 오경보: N5 시각 [−--n5-before, +--n5-after] 안에 시작한 오경보
+  - N5 근처 오경보: N5 행동 구간 [시작 −--n5-before, 끝 +--n5-after]과 겹치는 오경보 (어떤 정상 행동 때 오경보가 났는지 note로 확인)
   - 조명: 장소별 밝기 기준값(--light-thr, 없으면 장소별 오츠 방법으로 자동)으로 초마다 켜짐/꺼짐,
           --light-min-run초 미만으로 바뀐 것은 무시. 오경보 시작이 켜짐·꺼짐 전환 ±--switch-win초 안이면 '전환과 겹침'
-  - 조명별 비교에서는 scene이 N5로 시작하는 장면(N5_lit 등)을 빼고, 장면별 표에서는 N5끼리 묶음
+  - 조명별 비교에서는 N5_lit(중간 소등이 섞임)만 빼고, 장면별 표에서는 N5끼리 묶음
 결과: <out>/report.md, report.json, events_matched.csv, light_thresholds.csv
 """
 import argparse
@@ -116,7 +116,7 @@ def evaluate(videos, args):
         sw = d["light"]["switches"] if d["light"] else []
         for x in d["events"]:
             in_i1 = any(overlap(x["start"], x["end"], s, e + args.grace) for s, e in i1)
-            near_n5 = any(t - args.n5_before <= x["start"] <= t + args.n5_after for t in d["n5"])
+            near_n5 = any(overlap(x["start"], x["end"], s - args.n5_before, e + args.n5_after) for s, e in d["n5"])
             near_sw = any(abs(x["start"] - t) <= args.switch_win for t in sw)
             light_on = None
             if d["light"]:
@@ -197,7 +197,7 @@ def main():
     ap.add_argument("--alarm-levels", nargs="*", default=[], help="이 level의 이벤트만 경보로 셈 (기본: 전부)")
     ap.add_argument("--grace", type=float, default=5.0, help="I1 끝 이후 이 초까지 울린 경보는 I1 탐지로 인정")
     ap.add_argument("--n5-before", type=float, default=5.0)
-    ap.add_argument("--n5-after", type=float, default=15.0)
+    ap.add_argument("--n5-after", type=float, default=5.0)
     ap.add_argument("--light-thr", default="", help='장소별 밝기 기준값, 예: "P1=80,P2=95" (없는 장소는 자동)')
     ap.add_argument("--light-min-run", type=int, default=2, help="이 초 미만으로 바뀐 조명 상태는 무시")
     ap.add_argument("--switch-win", type=float, default=4.0, help="조명 전환 ±이 초 안에 시작한 오경보는 '전환과 겹침'")
@@ -227,7 +227,7 @@ def main():
         elif lab.startswith("N5"):
             if np.isnan(s):
                 bad["N5 시각 없음"] += 1; continue
-            n5[r["video"]].append(s)
+            n5[r["video"]].append((s, e if not np.isnan(e) and e >= s else s))  # 시점이면 시작 = 끝, 행동 구간이면 시작~끝
         else:
             bad[f"모르는 label: {lab}"] += 1
 
@@ -310,7 +310,7 @@ def main():
 
     md = [f"# AI-8 오탐 테스트셋 평가 {args.tag}".strip(), "",
           f"- 판정: I1 탐지 = I1 구간(끝 +{args.grace:g}초)과 겹치는 경보, 지연 = alert_sec − I1 시작, 오경보 = 어떤 I1과도 겹치지 않는 경보, "
-          f"N5 근처 = N5 시각 −{args.n5_before:g}~+{args.n5_after:g}초, 조명 전환 겹침 = 전환 ±{args.switch_win:g}초",
+          f"N5 근처 = N5 행동 구간 −{args.n5_before:g}~+{args.n5_after:g}초와 겹침, 조명 전환 겹침 = 전환 ±{args.switch_win:g}초",
           f"- 경보 level: {', '.join(args.alarm_levels) or '전부'}"]
     if bad:
         md.append(f"- ⚠️ 정답 라벨 문제로 건너뛴 행: {dict(bad)}")
