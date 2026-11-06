@@ -1,5 +1,6 @@
 package com.villaguard.security;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.BDDMockito.given;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -18,7 +19,8 @@ import org.springframework.http.MediaType;
 
 /**
  * 주민·운영자 API의 인증(401)과 역할 권한(403) (api-conventions 2·3장, D-09).
- * 아직 기능이 없는 경로(/api/operator/reports 등)는 보안을 통과하면 404가 나는 것으로 확인한다.
+ * 아직 기능이 없는 경로(/api/events/{id} 등)는 보안을 통과하면 404가 나는 것으로 확인한다.
+ * 기능이 생긴 경로(/api/operator/reports, BE-8)는 401·403이 아닌 것으로 확인한다.
  */
 class UserApiSecurityTest extends WebSecurityTestSupport {
 
@@ -148,12 +150,11 @@ class UserApiSecurityTest extends WebSecurityTestSupport {
 	class Allowed {
 
 		@Test
-		@DisplayName("운영자 → 운영자 API")
+		@DisplayName("운영자 → 운영자 API (BE-8 신고 목록, 401·403이 아님)")
 		void operatorCallsOperatorApi() throws Exception {
 			UserApiSecurityTest.this.mockMvc
 				.perform(get("/api/operator/reports").header(HttpHeaders.AUTHORIZATION, bearer(operator)))
-				.andExpect(status().isNotFound())
-				.andExpect(jsonPath("$.code").value("NOT_FOUND"));
+				.andExpect((result) -> assertThat(result.getResponse().getStatus()).isNotIn(401, 403));
 		}
 
 		@Test

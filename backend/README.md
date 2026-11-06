@@ -51,7 +51,7 @@ SPRING_PROFILES_ACTIVE=local ./gradlew bootRun         # Windows PowerShell: $en
 | 종류 | DB | Docker |
 |---|---|---|
 | 웹·보안 테스트 (`@WebMvcTest`) | 없음 (저장소는 목) | 필요 없음 |
-| DB 테스트 (`MySqlTestSupport` 상속: `com.villaguard.db`, `event`, `notification`) | Testcontainers MySQL 8.4 | **필요**. 꺼져 있으면 DB 테스트만 skipped로 건너뜀 |
+| DB 테스트 (`MySqlTestSupport` 상속: `com.villaguard.db`, `event`, `notification`, `camera`, `operator`) | Testcontainers MySQL 8.4 | **필요**. 꺼져 있으면 DB 테스트만 skipped로 건너뜀 |
 
 - DB 테스트는 Flyway로 스키마·시드를 적용한 뒤 `ddl-auto=validate`로 엔티티와 테이블이 맞는지, 시드 건수, CHECK 제약, JDBC·JVM 시간대(KST)를 확인합니다.
 - DB 테스트는 `main()`과 같은 방식으로 JVM 기본 시간대를 Asia/Seoul로 고정하고 돕니다(`MySqlTestSupport`). 노트북 시간대와 관계없이 배포와 같은 조건입니다.
@@ -118,15 +118,33 @@ SPRING_PROFILES_ACTIVE=local ./gradlew bootRun         # Windows PowerShell: $en
 - 이벤트 저장과 주민 알림 작업(`notification`, `PENDING`) 생성은 한 트랜잭션입니다(Transactional Outbox). 실제 텔레그램 발송은 BE-9 발송 작업자가 합니다.
 - READ COMMITTED로 두는 이유: MySQL 기본(REPEATABLE READ)이면 트랜잭션의 첫 조회 시점으로 결과가 고정되어, 잠금을 기다린 요청이 앞 요청이 커밋한 알림 작업을 못 볼 수 있습니다.
 
+## 운영자 API (BE-8)
+
+운영자 API는 아래 행을 트랜잭션의 첫 조회로 잠급니다. 격리 수준은 기본(REPEATABLE READ)이고, 감시영역 생성·수정만 READ COMMITTED입니다.
+
+| 요청 | 먼저 잠그는 행 | 이유 |
+|---|---|---|
+| `POST /api/operator/events/{event_id}/verdict` | 이벤트 행 `SELECT ... FOR UPDATE` | 판정은 이벤트당 1회. 동시에 두 번 저장해도 뒤 요청은 `409 VERDICT_ALREADY_EXISTS`. 그래도 `uk_operator_verdict_event` 위반이 나면 409로 바꿈 |
+| `POST /api/operator/events/{event_id}/check` | 이벤트 행 `SELECT ... FOR UPDATE` | 판정·주민 응답(BE-10)과 같은 행·같은 순서 |
+| `PUT /api/operator/zones/{zone_id}` (READ COMMITTED) | 영역 행 `SELECT ... FOR UPDATE` → `zone_unit` 교체 → zone·camera UPDATE | BE-4 이벤트 수신과 같이 영역을 먼저 잠금 |
+| `POST /api/operator/zones` (READ COMMITTED) | 카메라 행 `SELECT ... FOR UPDATE` → INSERT → camera UPDATE | 같은 카메라에 영역을 동시에 만들 때 FK 공유 잠금끼리 교착이 생기지 않게 함 |
+
+- 판정 저장과 `fp_report.status = REVIEWED`는 한 트랜잭션입니다(tables.md 1.2).
+- 감시영역 생성·수정을 READ COMMITTED로 두는 이유: REPEATABLE READ에서는 수정의 `DELETE FROM zone_unit`이 빈 구간 잠금(gap lock)을 남기고 camera 행을 기다리는 사이, 같은 카메라의 생성이 camera 행을 잡은 채 그 구간에 `zone_unit`을 INSERT하려고 해서 교착이 납니다(#70 리뷰, `ZoneConcurrencyDbTest`).
+- 감시영역을 저장하면 `camera.config_updated_at`을 올립니다(이전 값보다 최소 1초 뒤). 워커가 5분마다 비교해 영역을 바꿉니다(contracts 3.4). **삭제 API는 없습니다**(`event.zone_id` FK, api-conventions 9장).
+- **MVP 한계: 운영 중에는 영역의 대상 세대나 위치를 바꾸지 않습니다.** 이벤트의 대상 세대를 따로 저장하지 않고 영역의 현재 매핑(`zone_unit`)으로 판단해서, 기존 영역을 고치면 지난 이벤트도 바뀐 기준으로 보입니다(주민 이벤트 목록·상세 권한, A07 `unit_id` 필터). 반대로 새 영역을 만들면 삭제·사용 중지가 없어 옛 영역이 워커 설정 조회에 남아 계속 감시됩니다. 사용 중지 컬럼(예: `disabled_at`, 설정 조회에서 제외)은 결정 문서에 Could로 남겨 둡니다(#70 리뷰).
+- 판정 동시 요청 테스트(`VerdictConcurrencyDbTest`)는 실제로 커밋하고, 끝나면 시드 이벤트 01의 판정을 지웁니다.
+
 ## 패키지
 
 ```
 com.villaguard
 ├─ auth          로그인 API
 ├─ user          건물·세대·사용자 엔티티, /api/me
-├─ camera        카메라·감시영역·영역-세대 매핑 엔티티, 저장소(카메라 확인, 영역 행 잠금)
+├─ camera        카메라·감시영역·영역-세대 매핑 엔티티, 저장소(카메라 확인, 영역 행 잠금), 워커 카메라 설정 API
 ├─ event         이벤트·열람·응답·신고·판정 엔티티, 워커 이벤트 API(POST·PATCH /api/events)와 수신 서비스
 ├─ notification  알림 작업(Outbox) 엔티티, 주민 알림 대상·5분 재발송 제한 판단
+├─ operator      운영자 API: 신고 목록(A08), 판정, 감시영역(A06), 카메라·세대 조회, 이벤트 조회·확인(A07)
 ├─ telegram      텔레그램 연결 코드 엔티티
 ├─ security      보안 체인, JWT 발급·검증, token_version 확인, 워커 키 필터, 401·403 응답
 ├─ config        설정값(app.jwt, app.worker)

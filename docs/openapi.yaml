@@ -793,7 +793,10 @@ paths:
         `docs/contracts.md` 3.4를 옮긴 것입니다. 계약이 우선입니다.
         - 워커가 시작할 때와 5분마다 읽고, `updated_at`이 바뀌면 영역을 교체합니다
         - 좌표는 원본 전체 프레임 기준 0~1, 좌상단 원점(D-16). 워커가 `width`·`height`를 곱해 픽셀로 바꿉니다
-        - `door_lock_point`: 세대 전용(`PRIVATE`)은 항상 있고, 공용(`COMMON`)은 없으면 `null`(D-16)
+        - `door_lock_point`: 세대 전용(`PRIVATE`)은 항상 있고, 공용(`COMMON`)은 선택이라 없으면 `null`(D-16). 예시의 공동현관처럼 공용에도 있을 수 있고, 담장처럼 문이 없으면 `null`입니다
+        - 좌표는 소수 넷째 자리까지입니다
+        - 영역 순서는 `zone_id` 순입니다
+        - 없는 카메라는 `404`
         - 세대 매핑은 넣지 않습니다. 알림 대상은 백엔드만 압니다(D-05)
         - Must 단계는 시드 데이터로 응답합니다(감시영역 지정 A06은 Should)
       operationId: getCameraConfig
@@ -820,7 +823,7 @@ paths:
                   - zone_id: zone-common-entrance
                     type: COMMON
                     rect: { x: 0.05, y: 0.10, width: 0.30, height: 0.80 }
-                    door_lock_point: null
+                    door_lock_point: { x: 0.21, y: 0.52 }
                 updated_at: '2026-11-01T10:00:00+09:00'
         '401':
           $ref: '#/components/responses/WorkerUnauthorized'
@@ -1037,6 +1040,323 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+
+  /api/operator/zones:
+    get:
+      tags: [운영자]
+      summary: A06 감시영역 목록
+      description: |
+        감시영역과 대상 세대입니다(Should). 카메라·`zone_id` 순입니다. 허용 역할: OPERATOR.
+        워커는 이 API가 아니라 `GET /api/cameras/{camera_id}/config`로 영역을 읽습니다(운영자 JWT로 config를 부르지 않음).
+      operationId: listZones
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: camera_id
+          in: query
+          description: 이 카메라의 영역만. 생략하면 전체
+          schema:
+            type: string
+          example: cam-01
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: 감시영역 목록
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorZoneListResponse'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [운영자]
+      summary: A06 감시영역 생성
+      description: |
+        스냅샷 위에서 지정한 사각형·도어락 위치·대상 세대를 저장합니다(D-16, Should). 허용 역할: OPERATOR. 응답 `201`.
+        - `zone_id`는 운영자가 입력합니다. 영문 소문자·숫자를 `-`로 이은 64자 이하(예 `zone-201-door`). 이미 있으면 `409 ZONE_ALREADY_EXISTS`
+        - `rect`: 0~1 정규화, 좌상단 원점. `x·y ≥ 0`, `width·height > 0`, `x + width ≤ 1`, `y + height ≤ 1`. 소수 넷째 자리까지 저장하며 넘는 자리는 버립니다(프레임 밖으로 밀려나지 않게)
+        - `door_lock_point`: 세대 전용(`PRIVATE`)은 필수, 공용(`COMMON`)은 선택(담장은 `null`). 있으면 0~1이고 소수 넷째 자리로 반올림해 저장합니다
+        - `unit_ids`: 공용은 빈 배열(또는 생략), 세대 전용은 1개 이상이며 여러 세대를 고를 수 있습니다(다중 선택, D-04, tables.md 3.7). 같은 세대를 두 번 넣으면 `400`
+        - 규칙에 어긋나면 새 업무 코드 없이 `400 INVALID_REQUEST` + `errors`(`field`: `rect`, `rect.x`, `door_lock_point`, `unit_ids`, `camera_id` 등)
+        - 저장하면 카메라의 `config_updated_at`이 올라가 워커가 다음 설정 조회(5분마다)에서 영역을 바꿉니다(contracts 3.4)
+        - **삭제 API는 없습니다.** `event.zone_id`가 영역을 참조하는 FK라 이벤트가 생긴 영역은 지울 수 없습니다(api-conventions 9장)
+      operationId: createZone
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ZoneCreateRequest'
+            example:
+              zone_id: zone-201-door
+              camera_id: cam-01
+              name: 201호 현관
+              type: PRIVATE
+              rect: { x: 0.42, y: 0.18, width: 0.20, height: 0.55 }
+              door_lock_point: { x: 0.55, y: 0.47 }
+              unit_ids: [2]
+      responses:
+        '201':
+          description: 생성한 감시영역
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorZone'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+          description: 입력 오류 (`INVALID_REQUEST`). 프레임 밖 사각형, 세대 전용의 도어락·세대 누락, 공용에 세대 지정, 없는 카메라·세대 등
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: 같은 `zone_id`가 있음 (`ZONE_ALREADY_EXISTS`)
+
+  /api/operator/zones/{zone_id}:
+    get:
+      tags: [운영자]
+      summary: A06 감시영역 한 개
+      operationId: getZone
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ZoneId'
+      responses:
+        '200':
+          description: 감시영역
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorZone'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [운영자]
+      summary: A06 감시영역 수정
+      description: |
+        이름·유형·사각형·도어락 위치·대상 세대를 통째로 바꿉니다. `zone_id`와 카메라는 바꿀 수 없습니다. 허용 역할: OPERATOR.
+        규칙은 생성과 같습니다. 대상 세대는 이 영역의 것만 바꾸고 다른 영역의 매핑은 그대로 둡니다.
+        도어락 위치를 지우려면(화면의 초기화) `door_lock_point: null`로 보냅니다(공용만 가능).
+      operationId: updateZone
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ZoneId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ZoneUpdateRequest'
+      responses:
+        '200':
+          description: 수정한 감시영역
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorZone'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/operator/cameras:
+    get:
+      tags: [운영자]
+      summary: 카메라 목록 (A06 선택용, 조회만)
+      description: |
+        A06에서 카메라를 고를 때 씁니다. 카메라 등록·수정(A05)은 Could라 두지 않고 시드로 대신합니다. RTSP 주소는 내보내지 않습니다. 허용 역할: OPERATOR.
+      operationId: listOperatorCameras
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: 카메라 목록 (id 순)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorCameraListResponse'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/operator/units:
+    get:
+      tags: [운영자]
+      summary: 세대 목록 (A06 대상 세대 선택용, 조회만)
+      description: |
+        A06에서 세대 전용 영역의 대상 세대를 고를 때 씁니다. 세대 등록·수정(A04)은 Could라 두지 않고 시드로 대신합니다. 허용 역할: OPERATOR.
+      operationId: listOperatorUnits
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: 세대 목록 (id 순)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorUnitListResponse'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/operator/events:
+    get:
+      tags: [운영자]
+      summary: A07 운영자 이벤트 목록
+      description: |
+        세대 전용·공용 이벤트를 모두 봅니다(Should). 정렬은 `started_at` 최신순입니다. 허용 역할: OPERATOR.
+        필터는 화면 정의서 v0.6 A07(기간·영역 유형·세대·등급·행동·열람)이며, 쿼리 이름은 U03(`GET /api/me/events`)과 맞췄습니다.
+        상세·클립·열람 기록은 `GET /api/events/{event_id}`, 판정은 A08과 같은 `/verdict`를 씁니다.
+
+        항목의 상태 값은 서로 따로입니다(화면 정의서 A07)
+        - `viewed`: 로그인한 운영자 **본인**의 열람('미열람 / 열람 완료'). 주민 열람과 섞지 않습니다
+        - `confirmed`·`response`: 주민 응답('미확인 / 확인 완료'), 현재 응답은 이벤트에서 id가 가장 큰 응답. 공용 이벤트는 항상 `false`·`null`
+        - `report_status`·`verdict`: 오탐 신고와 운영자 판정. 신고 없이 판정한 이벤트도 `verdict`가 있습니다
+        - `operator_checked_at`: 운영자 확인 처리
+      operationId: listOperatorEvents
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+        - name: from
+          in: query
+          description: 감지 시각(`started_at`) 시작(포함). ISO 8601, `+`는 `%2B`
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          description: 감지 시각 끝(포함하지 않음). `from`보다 뒤여야 하며 아니면 `400`(`errors[].field = to`)
+          schema:
+            type: string
+            format: date-time
+        - name: zone_type
+          in: query
+          description: 영역 유형
+          schema:
+            $ref: '#/components/schemas/ZoneType'
+        - name: unit_id
+          in: query
+          description: 이 세대에 매핑된 영역의 이벤트만(공용 이벤트는 빠짐). 이벤트 발생 당시가 아니라 **현재 대상 세대 기준**이라, 영역의 대상 세대를 바꾸면 지난 이벤트도 바뀐 기준으로 걸러집니다
+          schema:
+            type: integer
+            format: int64
+        - name: level
+          in: query
+          description: 등급. 여러 개는 쉼표로
+          style: form
+          explode: false
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/Level'
+        - name: action
+          in: query
+          description: 감지 행동. 여러 개는 쉼표로
+          style: form
+          explode: false
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/Action'
+        - name: viewed
+          in: query
+          description: 운영자 본인 열람 여부. 생략하면 전체
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: 운영자 이벤트 목록
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorEventListResponse'
+              example:
+                items:
+                  - event_id: e0000000-0000-4000-8000-000000000010
+                    camera_id: cam-01
+                    zone_id: zone-common-entrance
+                    zone_name: 공동현관
+                    zone_type: COMMON
+                    units: []
+                    level: SUSPECT
+                    action: INTRUSION_ATTEMPT
+                    status: ENDED
+                    started_at: '2026-11-03T14:00:00+09:00'
+                    ended_at: '2026-11-03T14:00:30+09:00'
+                    confidence: 0.889
+                    clip_status: READY
+                    viewed: true
+                    confirmed: false
+                    response: null
+                    report_status: null
+                    verdict: null
+                    operator_checked_at: '2026-11-03T14:20:00+09:00'
+                page: 0
+                size: 20
+                total_count: 1
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/operator/events/{event_id}/check:
+    post:
+      tags: [운영자]
+      summary: A07 운영자 확인 처리
+      description: |
+        운영자가 이벤트를 확인했다고 기록합니다(Should). 주민 확인 상태(응답)와는 별개입니다(D-08). 본문은 없습니다. 허용 역할: OPERATOR.
+        이미 확인한 이벤트면 처음 확인한 시각·운영자를 그대로 돌려줍니다(다시 눌러도 `200`).
+      operationId: checkOperatorEvent
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/EventId'
+      responses:
+        '200':
+          description: 확인 처리 결과
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorCheckResult'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
 components:
   securitySchemes:
@@ -1999,6 +2319,252 @@ components:
           format: date-time
           description: 영역이 마지막으로 바뀐 시각. 바뀌면 워커가 영역을 교체합니다
 
+    ZoneCreateRequest:
+      type: object
+      description: A06 감시영역 생성(D-16). 규칙은 `POST /api/operator/zones` 설명
+      required: [zone_id, camera_id, name, type, rect]
+      properties:
+        zone_id:
+          type: string
+          maxLength: 64
+          pattern: '^[a-z0-9]+(-[a-z0-9]+)*$'
+          examples: ["zone-201-door"]
+        camera_id:
+          type: string
+          examples: ["cam-01"]
+        name:
+          type: string
+          maxLength: 100
+          description: 화면 표시용 위치 이름
+          examples: ["201호 현관"]
+        type:
+          $ref: '#/components/schemas/ZoneType'
+        rect:
+          $ref: '#/components/schemas/Rect'
+        door_lock_point:
+          description: 세대 전용은 필수, 공용은 선택(`null`)
+          oneOf:
+            - $ref: '#/components/schemas/Point'
+            - type: 'null'
+        unit_ids:
+          type: array
+          description: 대상 세대. 세대 전용은 1개 이상(다중 선택), 공용은 빈 배열(D-04, tables.md 3.7)
+          items:
+            type: integer
+            format: int64
+          examples: [[2]]
+
+    ZoneUpdateRequest:
+      type: object
+      description: A06 감시영역 수정. `zone_id`·`camera_id`는 바꿀 수 없음
+      required: [name, type, rect]
+      properties:
+        name:
+          type: string
+          maxLength: 100
+        type:
+          $ref: '#/components/schemas/ZoneType'
+        rect:
+          $ref: '#/components/schemas/Rect'
+        door_lock_point:
+          oneOf:
+            - $ref: '#/components/schemas/Point'
+            - type: 'null'
+        unit_ids:
+          type: array
+          items:
+            type: integer
+            format: int64
+
+    OperatorZone:
+      type: object
+      description: A06 감시영역
+      required: [zone_id, camera_id, name, type, rect, door_lock_point, units, created_at, updated_at]
+      properties:
+        zone_id:
+          type: string
+        camera_id:
+          type: string
+        name:
+          type: string
+        type:
+          $ref: '#/components/schemas/ZoneType'
+        rect:
+          $ref: '#/components/schemas/Rect'
+        door_lock_point:
+          oneOf:
+            - $ref: '#/components/schemas/Point'
+            - type: 'null'
+        units:
+          type: array
+          description: 대상 세대. 공용은 빈 배열
+          items:
+            $ref: '#/components/schemas/UnitRef'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+          description: 영역 칸(이름·유형·사각형·도어락)이 마지막으로 바뀐 시각
+
+    OperatorZoneListResponse:
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/OperatorZone'
+
+    OperatorCamera:
+      type: object
+      description: 운영자 카메라 목록 항목. RTSP 주소·스냅샷 키는 넣지 않음
+      required: [camera_id, building_id, name, width, height, config_updated_at]
+      properties:
+        camera_id:
+          type: string
+        building_id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        width:
+          type: integer
+        height:
+          type: integer
+        config_updated_at:
+          type: string
+          format: date-time
+          description: 감시영역이 마지막으로 바뀐 시각(워커 config의 `updated_at`)
+
+    OperatorCameraListResponse:
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/OperatorCamera'
+
+    OperatorUnit:
+      type: object
+      required: [unit_id, building_id, name]
+      properties:
+        unit_id:
+          type: integer
+          format: int64
+        building_id:
+          type: integer
+          format: int64
+        name:
+          type: string
+          examples: ["201호"]
+
+    OperatorUnitListResponse:
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/OperatorUnit'
+
+    OperatorEventSummary:
+      type: object
+      description: A07 운영자 이벤트 목록 한 줄. 상태 값 설명은 `GET /api/operator/events`
+      required: [event_id, camera_id, zone_id, zone_name, zone_type, units, level, action, status, started_at, ended_at, confidence, clip_status, viewed, confirmed, response, report_status, verdict, operator_checked_at]
+      properties:
+        event_id:
+          type: string
+          format: uuid
+        camera_id:
+          type: string
+        zone_id:
+          type: string
+        zone_name:
+          type: string
+        zone_type:
+          $ref: '#/components/schemas/ZoneType'
+        units:
+          type: array
+          description: 대상 세대. 공용은 빈 배열
+          items:
+            $ref: '#/components/schemas/UnitRef'
+        level:
+          $ref: '#/components/schemas/Level'
+        action:
+          $ref: '#/components/schemas/Action'
+        status:
+          $ref: '#/components/schemas/EventStatus'
+        started_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: [string, 'null']
+          format: date-time
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: 모델 신뢰도(운영자에게만)
+        clip_status:
+          $ref: '#/components/schemas/ClipStatus'
+        viewed:
+          type: boolean
+          description: 운영자 본인 열람 여부
+        confirmed:
+          type: boolean
+          description: 주민 응답이 있는지. 공용은 항상 false
+        response:
+          oneOf:
+            - $ref: '#/components/schemas/UserResponse'
+            - type: 'null'
+        report_status:
+          oneOf:
+            - $ref: '#/components/schemas/ReportStatus'
+            - type: 'null'
+        verdict:
+          oneOf:
+            - $ref: '#/components/schemas/Verdict'
+            - type: 'null'
+        operator_checked_at:
+          type: [string, 'null']
+          format: date-time
+
+    OperatorEventListResponse:
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/OperatorEventSummary'
+
+    OperatorCheckResult:
+      type: object
+      required: [event_id, operator_checked_at, operator_checked_by]
+      properties:
+        event_id:
+          type: string
+          format: uuid
+        operator_checked_at:
+          type: string
+          format: date-time
+          description: 처음 확인한 시각
+        operator_checked_by:
+          type: integer
+          format: int64
+          description: 처음 확인한 운영자
+
   parameters:
     Page:
       name: page
@@ -2026,6 +2592,15 @@ components:
       schema:
         type: string
       example: cam-01
+
+    ZoneId:
+      name: zone_id
+      in: path
+      required: true
+      description: 감시영역 ID (contracts의 문자열 ID)
+      schema:
+        type: string
+      example: zone-201-door
 
     EventId:
       name: event_id

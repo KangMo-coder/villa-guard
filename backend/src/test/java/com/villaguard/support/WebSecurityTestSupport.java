@@ -9,7 +9,13 @@ import java.util.Optional;
 import javax.crypto.spec.SecretKeySpec;
 
 import com.villaguard.auth.AuthService;
+import com.villaguard.camera.CameraConfigService;
 import com.villaguard.event.EventIngestService;
+import com.villaguard.operator.OperatorCatalogService;
+import com.villaguard.operator.OperatorEventService;
+import com.villaguard.operator.OperatorReportService;
+import com.villaguard.operator.VerdictService;
+import com.villaguard.operator.ZoneService;
 import com.villaguard.security.JwtConfig;
 import com.villaguard.security.JwtTokenProvider;
 import com.villaguard.security.SecurityConfig;
@@ -39,6 +45,8 @@ import org.springframework.test.web.servlet.MockMvc;
 /**
  * 웹 계층 테스트 공통 설정.
  * 컨트롤러 + 실제 보안 설정(SecurityConfig·JwtConfig)을 올리고, DB 대신 UserRepository를 목으로 바꾼다.
+ * @WebMvcTest는 모든 컨트롤러를 올리므로, 컨트롤러가 쓰는 서비스도 여기서 목으로 둔다(없으면 컨텍스트가 뜨지 않음).
+ * 서비스 목은 기본으로 null을 돌려준다 → 보안·입력 검증만 보는 테스트는 따로 설정하지 않아도 된다.
  * 시드는 BE-7 기준(세대당 대표 계정)과 같은 모양으로 주민 1명·운영자 1명을 만든다.
  */
 @WebMvcTest
@@ -83,6 +91,25 @@ public abstract class WebSecurityTestSupport {
 	/** @WebMvcTest가 모든 컨트롤러를 올리므로 워커 이벤트 컨트롤러(BE-4)의 서비스도 목으로 둔다 */
 	@MockitoBean
 	protected EventIngestService eventIngestService;
+
+	// BE-8 서비스 (컨트롤러 테스트에서 given(...)으로 응답을 정함)
+	@MockitoBean
+	protected CameraConfigService cameraConfigService;
+
+	@MockitoBean
+	protected OperatorReportService operatorReportService;
+
+	@MockitoBean
+	protected VerdictService verdictService;
+
+	@MockitoBean
+	protected ZoneService zoneService;
+
+	@MockitoBean
+	protected OperatorCatalogService operatorCatalogService;
+
+	@MockitoBean
+	protected OperatorEventService operatorEventService;
 
 	/** 텔레그램 연결 컨트롤러(BE-9)의 서비스 */
 	@MockitoBean

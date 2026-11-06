@@ -1,9 +1,14 @@
 package com.villaguard.event;
 
+import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.Optional;
 
+import com.villaguard.camera.ZoneType;
 import jakarta.persistence.LockModeType;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -23,5 +28,35 @@ public interface EventRepository extends JpaRepository<Event, String> {
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("select e from Event e where e.id = :id")
 	Optional<Event> findByIdForUpdate(@Param("id") String id);
+
+	/** A07 필터 조건 (search와 count가 같이 씀). 비어 있는 조건(null)은 걸지 않는다 */
+	String OPERATOR_FILTER = """
+			where (:from is null or e.startedAt >= :from)
+			  and (:to is null or e.startedAt < :to)
+			  and (:zoneType is null or z.type = :zoneType)
+			  and e.level in :levels
+			  and e.action in :actions
+			  and (:unitId is null or exists (
+			        select 1 from ZoneUnit zu where zu.id.zoneId = z.id and zu.id.unitId = :unitId))
+			  and (:viewed is null
+			       or (:viewed = true and exists (
+			            select 1 from EventView v where v.id.eventId = e.id and v.id.userId = :viewerId))
+			       or (:viewed = false and not exists (
+			            select 1 from EventView v2 where v2.id.eventId = e.id and v2.id.userId = :viewerId)))
+			""";
+
+	/**
+	 * A07 운영자 이벤트 목록 (세대 전용·공용 모두). 영역을 함께 불러온다. 정렬은 Pageable로(started_at 최신순).
+	 *
+	 * @param levels 등급. 필터가 없으면 전체 값을 넘긴다 (빈 IN을 피하려고)
+	 * @param actions 행동. 위와 같음
+	 * @param viewed 운영자 본인(viewerId)의 열람 여부. null이면 전체
+	 */
+	@Query(value = "select e from Event e join fetch e.zone z " + OPERATOR_FILTER,
+			countQuery = "select count(e) from Event e join e.zone z " + OPERATOR_FILTER)
+	Page<Event> searchForOperator(@Param("from") LocalDateTime from, @Param("to") LocalDateTime to,
+			@Param("zoneType") ZoneType zoneType, @Param("unitId") Long unitId,
+			@Param("levels") Collection<EventLevel> levels, @Param("actions") Collection<EventAction> actions,
+			@Param("viewed") Boolean viewed, @Param("viewerId") Long viewerId, Pageable pageable);
 
 }

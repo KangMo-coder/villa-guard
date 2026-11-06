@@ -71,6 +71,7 @@
 - 상태 코드: 생성 `201`, 조회·변경 `200`, 본문 없는 성공 `204`
 - 값이 없는 필드는 빼지 않고 `null`로 보냅니다. FE가 필드가 있는지 따로 확인하지 않아도 됩니다.
 - **시각**은 ISO 8601 한국 시간 초 단위입니다(contracts 1.2). 예: `2026-11-02T22:14:05+09:00`
+    - 백엔드 구현: 요청·응답 DTO의 시각은 `OffsetDateTime`, 엔티티는 `LocalDateTime`(한국 시간)이며 `KstTime.toApi()`·`fromApi()`로 바꿉니다. `spring.jackson.time-zone`은 설정하지 않습니다(BE-3·BE-7)
 - **ID**
     - `event_id`: UUID 문자열(워커가 만듦)
     - `camera_id`, `zone_id`: 문자열(예: `cam-01`, `zone-201-door`)
@@ -151,11 +152,13 @@ contracts 1.3과 같은 형식을 씁니다.
 | 409 | `REPORT_ALREADY_EXISTS` | 이미 신고한 이벤트에 다시 신고 | D-07 |
 | 409 | `RESPONSE_LOCKED` | 신고 후 응답 변경 시도 | D-06 |
 | 409 | `VERDICT_ALREADY_EXISTS` | 이미 판정한 이벤트에 다시 판정 | D-06(v2.8) |
+| 409 | `ZONE_ALREADY_EXISTS` | (A06) 이미 있는 `zone_id`로 감시영역 생성 | 9장(`zone_id` 운영자 입력) |
 | 409 | `TELEGRAM_ALREADY_LINKED` | 이미 텔레그램이 연결된 사용자가 연결 시작 | 아키텍처 흐름 C |
 | 400 | `ZONE_CAMERA_MISMATCH` | (워커) 영역이 카메라 소속이 아님 | contracts |
 | 409 | `EVENT_ENDED` | (워커) 종료된 이벤트 변경 | contracts |
 
 - 중복 요청(같은 신고를 두 번 보냄)도 `409`로 돌려줍니다. FE는 이미 반영된 것으로 보고 화면을 다시 조회합니다.
+- A06 감시영역의 입력 규칙(공용 영역에 세대 지정, 세대 전용 영역의 세대 누락·중복·도어락 누락, 프레임 밖 사각형, 없는 카메라·세대)은 **새 코드를 만들지 않고** `400 INVALID_REQUEST` + `errors`로 돌려줍니다. 입력값 문제라 FE가 `errors[].field`(`unit_ids`, `rect`, `door_lock_point` 등)로 해당 칸을 표시하면 됩니다(BE-8)
 
 ## 7. 문서화 (OpenAPI)
 
@@ -249,11 +252,13 @@ ErrorResponse:
 | Must | A08 | `GET /api/operator/reports` | 신고 목록 | BE-8 |
 | Must | A08 | `POST /api/operator/events/{event_id}/verdict` | 판정·근거 저장(이벤트당 1회, 저장 후 잠금). A08 신고 건은 필수, A07 일반 이벤트는 선택이며 같은 API를 씀(D-06) | BE-8 |
 | Must | (화면 없음) | `GET /api/operator/export` | 판정 완료 데이터 내보내기(D-12). 응답 형식은 9장 | BE-10 |
-| Should | 워커 | `PUT /api/cameras/{camera_id}/snapshot` | contracts 3.6 그대로 | BE-8 |
-| Should | A06 | `GET /api/operator/cameras/{camera_id}/snapshot`, `/api/operator/zones` | 스냅샷 조회·영역 저장 | BE-8 |
-| Should | A07 | `GET /api/operator/events` | 운영자 이벤트 목록·필터 | BE-8 |
+| Should | 워커 | `PUT /api/cameras/{camera_id}/snapshot` | contracts 3.6 그대로. 저장소·`<img>`용 서명 URL을 클립과 같이 쓰려고 BE-8에서 옮김 | BE-9 (남주연, 클립 저장소) |
+| Should | A06 | `GET /api/operator/cameras/{camera_id}/snapshot` | 스냅샷 조회. 위와 같은 이유로 BE-8에서 옮김 | BE-9 (남주연, 클립 저장소) |
+| Should | A06 | `GET·POST /api/operator/zones`, `GET·PUT /api/operator/zones/{zone_id}` | 감시영역 조회·생성·수정. **삭제 없음**(9장) | BE-8 |
+| Should | A06 | `GET /api/operator/cameras`, `GET /api/operator/units` | A06에서 카메라·대상 세대를 고르는 **조회만** (추가). 등록·수정은 아래 Could | BE-8 |
+| Should | A07 | `GET /api/operator/events` | 운영자 이벤트 목록·필터(기간·영역 유형·세대·등급·행동·본인 열람) | BE-8 |
 | Should | A07 | `POST /api/operator/events/{event_id}/check` | 운영자 확인 처리 (추가) | BE-8 |
-| Could | A05 | `/api/operator/cameras` | 카메라 조회·등록·수정 | BE-8 |
+| Could | A05 | `/api/operator/cameras` | 카메라 등록·수정. 조회는 위 Should | BE-8 |
 | Could | A03·A04 | `/api/operator/buildings`, `/api/operator/units`, `/api/operator/users` | 건물·세대·주민 계정. Must 단계는 시드 | BE-8 |
 
 ### 8.3 상태 값 (서호진 파트 초안)
@@ -293,11 +298,14 @@ ErrorResponse:
 
 - [x] 개인 열람 기록(남주연): 상세 조회(`GET /api/events/{event_id}`) 때 자동 기록하고 응답의 `my_view`에 담음. 열람은 확인 상태를 바꾸지 않음(D-08). #55
 - [x] 텔레그램 연결 코드 유효기간, 재발급 시 이전 코드 무효 여부(서호진): 유효기간 10분, 한 번만 사용, 다시 발급하면 이전 미사용 코드는 무효. 이미 연결된 상태면 `409 TELEGRAM_ALREADY_LINKED`
-- [ ] 주민 계정 초기 비밀번호 방식(남주연)
-- [ ] 감시영역 생성 API를 둘지 시드로만 넣을지(남주연)
+- [x] 주민 계정 초기 비밀번호 방식(남주연): A04 계정 발급 화면은 Could라 MVP에서 구현하지 않습니다. 계정은 기본 시드(`db/seed-base`)로 만들고, 시드 공통 비밀번호는 배포 DB에 처음 적용한 직후 서버에서 UPDATE로 바꾸며 `token_version`을 올립니다(BE-5, `V1_1__seed_base.sql` 머리말). BE-8
+- [x] 감시영역 생성 API를 둘지 시드로만 넣을지(남주연): 생성·수정·조회 API를 둡니다(`/api/operator/zones`, A06 Should, 구현은 BE-8 두 번째 PR). Must 단계는 시드로 응답합니다.
+    - **삭제 API는 두지 않습니다.** `event.zone_id`가 `zone`을 참조하는 FK(`fk_event_zone`)라서 이벤트가 한 번이라도 생긴 영역은 DB가 삭제를 막습니다. 지우려면 이벤트·응답·신고·판정 이력까지 같이 지워야 해서 MVP에서는 다루지 않고, 쓰지 않는 영역은 수정으로 정리합니다. 필요해지면 '사용 중지' 상태 컬럼(새 마이그레이션) 등을 따로 논의합니다
+    - `zone_id`는 운영자가 입력합니다(워커 로그·로컬 설정과 같은 읽을 수 있는 id, 예 `zone-201-door`). 이미 있으면 `409 ZONE_ALREADY_EXISTS`(6.3)
+    - 세대 전용(`PRIVATE`) 영역의 대상 세대는 1개 이상이며 여러 세대를 고를 수 있습니다(다중 선택, D-04, tables.md 3.7). 공용(`COMMON`)은 세대를 지정하지 않습니다
 - [x] 신고 사유 enum 값(남주연): `schema.sql` CHECK의 `RESIDENT_ENTRY`(입주민·가족 출입), `VISITOR_DELIVERY`(방문객·배달·택배), `MAINTENANCE`(시설 점검·관리 작업), `OTHER`(기타) 4개로 확정. #55
 - [x] 클립 상태(남주연): `clip_status`(`PREPARING`·`READY`·`EXPIRED`) + `clip_url` + `clip_url_expires_at`. DB 컬럼(`clip_key`·`clip_deleted_at`)에서 계산. #55
-- [ ] A03 운영 상태는 화면에서 빼는 방향(남주연 확인): `building` 테이블에 상태 컬럼이 없음
+- [x] A03 운영 상태는 화면에서 뺍니다(남주연 확인): `building` 테이블에 상태 컬럼이 없고 화면 정의서 v0.6도 '운영 상태 항목 제외'입니다. BE-8
 - [x] 오탐 신고 경로(남주연): `/report`로 분리. `NORMAL` 응답과 신고를 한 트랜잭션으로 저장하고 `/response`는 `SUSPICIOUS`·`UNSURE`만 받음. #55
 - [x] 내보내기 응답 형식(남주연): ZIP 하나(`events.json` 또는 `events.csv` + 학습 동의한 클립 `clips/<event_id>.mp4`). 필드 이름은 화면 정의서 8.1 기준. #55
 - [x] U02·A02 현황 API 담당(작업 명세 미배정): 카메라 수신 상태를 함께 보여 주므로 서호진 담당(10/23 BE 합의)

@@ -39,6 +39,11 @@ public class ApiException extends RuntimeException {
 		return new ApiException(errors);
 	}
 
+	/** 400 INVALID_REQUEST + 칸 하나 (BE-8: 없는 카메라·세대처럼 DB를 봐야 아는 입력 오류) */
+	public static ApiException invalid(String field, String reason) {
+		return invalid(List.of(new ErrorResponse.FieldError(field, reason)));
+	}
+
 	public ErrorCode getErrorCode() {
 		return this.errorCode;
 	}
