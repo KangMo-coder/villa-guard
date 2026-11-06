@@ -71,6 +71,7 @@
 - 상태 코드: 생성 `201`, 조회·변경 `200`, 본문 없는 성공 `204`
 - 값이 없는 필드는 빼지 않고 `null`로 보냅니다. FE가 필드가 있는지 따로 확인하지 않아도 됩니다.
 - **시각**은 ISO 8601 한국 시간 초 단위입니다(contracts 1.2). 예: `2026-11-02T22:14:05+09:00`
+    - 백엔드 구현: 요청·응답 DTO의 시각은 `OffsetDateTime`, 엔티티는 `LocalDateTime`(한국 시간)이며 `KstTime.toApi()`·`fromApi()`로 바꿉니다. `spring.jackson.time-zone`은 설정하지 않습니다(BE-3·BE-7)
 - **ID**
     - `event_id`: UUID 문자열(워커가 만듦)
     - `camera_id`, `zone_id`: 문자열(예: `cam-01`, `zone-201-door`)
@@ -292,11 +293,14 @@ ErrorResponse:
 
 - [x] 개인 열람 기록(남주연): 상세 조회(`GET /api/events/{event_id}`) 때 자동 기록하고 응답의 `my_view`에 담음. 열람은 확인 상태를 바꾸지 않음(D-08). #55
 - [x] 텔레그램 연결 코드 유효기간, 재발급 시 이전 코드 무효 여부(서호진): 유효기간 10분, 한 번만 사용, 다시 발급하면 이전 미사용 코드는 무효. 이미 연결된 상태면 `409 TELEGRAM_ALREADY_LINKED`
-- [ ] 주민 계정 초기 비밀번호 방식(남주연)
-- [ ] 감시영역 생성 API를 둘지 시드로만 넣을지(남주연)
+- [x] 주민 계정 초기 비밀번호 방식(남주연): A04 계정 발급 화면은 Could라 MVP에서 구현하지 않습니다. 계정은 기본 시드(`db/seed-base`)로 만들고, 시드 공통 비밀번호는 배포 DB에 처음 적용한 직후 서버에서 UPDATE로 바꾸며 `token_version`을 올립니다(BE-5, `V1_1__seed_base.sql` 머리말). BE-8
+- [x] 감시영역 생성 API를 둘지 시드로만 넣을지(남주연): 생성·수정·조회 API를 둡니다(`/api/operator/zones`, A06 Should, 구현은 BE-8 두 번째 PR). Must 단계는 시드로 응답합니다.
+    - **삭제 API는 두지 않습니다.** `event.zone_id`가 `zone`을 참조하는 FK(`fk_event_zone`)라서 이벤트가 한 번이라도 생긴 영역은 DB가 삭제를 막습니다. 지우려면 이벤트·응답·신고·판정 이력까지 같이 지워야 해서 MVP에서는 다루지 않고, 쓰지 않는 영역은 수정으로 정리합니다. 필요해지면 '사용 중지' 상태 컬럼(새 마이그레이션) 등을 따로 논의합니다
+    - `zone_id`는 운영자가 입력합니다(워커 로그·로컬 설정과 같은 읽을 수 있는 id, 예 `zone-201-door`)
+    - 세대 전용(`PRIVATE`) 영역의 대상 세대는 1개 이상이며 여러 세대를 고를 수 있습니다(다중 선택, D-04, tables.md 3.7). 공용(`COMMON`)은 세대를 지정하지 않습니다
 - [x] 신고 사유 enum 값(남주연): `schema.sql` CHECK의 `RESIDENT_ENTRY`(입주민·가족 출입), `VISITOR_DELIVERY`(방문객·배달·택배), `MAINTENANCE`(시설 점검·관리 작업), `OTHER`(기타) 4개로 확정. #55
 - [x] 클립 상태(남주연): `clip_status`(`PREPARING`·`READY`·`EXPIRED`) + `clip_url` + `clip_url_expires_at`. DB 컬럼(`clip_key`·`clip_deleted_at`)에서 계산. #55
-- [ ] A03 운영 상태는 화면에서 빼는 방향(남주연 확인): `building` 테이블에 상태 컬럼이 없음
+- [x] A03 운영 상태는 화면에서 뺍니다(남주연 확인): `building` 테이블에 상태 컬럼이 없고 화면 정의서 v0.6도 '운영 상태 항목 제외'입니다. BE-8
 - [x] 오탐 신고 경로(남주연): `/report`로 분리. `NORMAL` 응답과 신고를 한 트랜잭션으로 저장하고 `/response`는 `SUSPICIOUS`·`UNSURE`만 받음. #55
 - [x] 내보내기 응답 형식(남주연): ZIP 하나(`events.json` 또는 `events.csv` + 학습 동의한 클립 `clips/<event_id>.mp4`). 필드 이름은 화면 정의서 8.1 기준. #55
 - [x] U02·A02 현황 API 담당(작업 명세 미배정): 카메라 수신 상태를 함께 보여 주므로 서호진 담당(10/23 BE 합의)

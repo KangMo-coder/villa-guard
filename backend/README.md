@@ -51,7 +51,7 @@ SPRING_PROFILES_ACTIVE=local ./gradlew bootRun         # Windows PowerShell: $en
 | 종류 | DB | Docker |
 |---|---|---|
 | 웹·보안 테스트 (`@WebMvcTest`) | 없음 (저장소는 목) | 필요 없음 |
-| DB 테스트 (`MySqlTestSupport` 상속: `com.villaguard.db`, `event`, `notification`) | Testcontainers MySQL 8.4 | **필요**. 꺼져 있으면 DB 테스트만 skipped로 건너뜀 |
+| DB 테스트 (`MySqlTestSupport` 상속: `com.villaguard.db`, `event`, `notification`, `camera`, `operator`) | Testcontainers MySQL 8.4 | **필요**. 꺼져 있으면 DB 테스트만 skipped로 건너뜀 |
 
 - DB 테스트는 Flyway로 스키마·시드를 적용한 뒤 `ddl-auto=validate`로 엔티티와 테이블이 맞는지, 시드 건수, CHECK 제약, JDBC·JVM 시간대(KST)를 확인합니다.
 - DB 테스트는 `main()`과 같은 방식으로 JVM 기본 시간대를 Asia/Seoul로 고정하고 돕니다(`MySqlTestSupport`). 노트북 시간대와 관계없이 배포와 같은 조건입니다.
@@ -118,15 +118,27 @@ SPRING_PROFILES_ACTIVE=local ./gradlew bootRun         # Windows PowerShell: $en
 - 이벤트 저장과 주민 알림 작업(`notification`, `PENDING`) 생성은 한 트랜잭션입니다(Transactional Outbox). 실제 텔레그램 발송은 BE-9 발송 작업자가 합니다.
 - READ COMMITTED로 두는 이유: MySQL 기본(REPEATABLE READ)이면 트랜잭션의 첫 조회 시점으로 결과가 고정되어, 잠금을 기다린 요청이 앞 요청이 커밋한 알림 작업을 못 볼 수 있습니다.
 
+## 운영자 API (BE-8)
+
+운영자 API는 기본 격리 수준(REPEATABLE READ)이고, 아래 행을 트랜잭션의 첫 조회로 잠급니다.
+
+| 요청 | 먼저 잠그는 행 | 이유 |
+|---|---|---|
+| `POST /api/operator/events/{event_id}/verdict` | 이벤트 행 `SELECT ... FOR UPDATE` | 판정은 이벤트당 1회. 동시에 두 번 저장해도 뒤 요청은 `409 VERDICT_ALREADY_EXISTS`. 그래도 `uk_operator_verdict_event` 위반이 나면 409로 바꿈 |
+
+- 판정 저장과 `fp_report.status = REVIEWED`는 한 트랜잭션입니다(tables.md 1.2).
+- 판정 동시 요청 테스트(`VerdictConcurrencyDbTest`)는 실제로 커밋하고, 끝나면 시드 이벤트 01의 판정을 지웁니다.
+
 ## 패키지
 
 ```
 com.villaguard
 ├─ auth          로그인 API
 ├─ user          건물·세대·사용자 엔티티, /api/me
-├─ camera        카메라·감시영역·영역-세대 매핑 엔티티, 저장소(카메라 확인, 영역 행 잠금)
+├─ camera        카메라·감시영역·영역-세대 매핑 엔티티, 저장소(카메라 확인, 영역 행 잠금), 워커 카메라 설정 API
 ├─ event         이벤트·열람·응답·신고·판정 엔티티, 워커 이벤트 API(POST·PATCH /api/events)와 수신 서비스
 ├─ notification  알림 작업(Outbox) 엔티티, 주민 알림 대상·5분 재발송 제한 판단
+├─ operator      운영자 API: 신고 목록(A08), 판정
 ├─ telegram      텔레그램 연결 코드 엔티티
 ├─ security      보안 체인, JWT 발급·검증, token_version 확인, 워커 키 필터, 401·403 응답
 ├─ config        설정값(app.jwt, app.worker)

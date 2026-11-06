@@ -783,7 +783,10 @@ paths:
         `docs/contracts.md` 3.4를 옮긴 것입니다. 계약이 우선입니다.
         - 워커가 시작할 때와 5분마다 읽고, `updated_at`이 바뀌면 영역을 교체합니다
         - 좌표는 원본 전체 프레임 기준 0~1, 좌상단 원점(D-16). 워커가 `width`·`height`를 곱해 픽셀로 바꿉니다
-        - `door_lock_point`: 세대 전용(`PRIVATE`)은 항상 있고, 공용(`COMMON`)은 없으면 `null`(D-16)
+        - `door_lock_point`: 세대 전용(`PRIVATE`)은 항상 있고, 공용(`COMMON`)은 선택이라 없으면 `null`(D-16). 예시의 공동현관처럼 공용에도 있을 수 있고, 담장처럼 문이 없으면 `null`입니다
+        - 좌표는 소수 넷째 자리까지입니다
+        - 영역 순서는 `zone_id` 순입니다
+        - 없는 카메라는 `404`
         - 세대 매핑은 넣지 않습니다. 알림 대상은 백엔드만 압니다(D-05)
         - Must 단계는 시드 데이터로 응답합니다(감시영역 지정 A06은 Should)
       operationId: getCameraConfig
@@ -810,7 +813,7 @@ paths:
                   - zone_id: zone-common-entrance
                     type: COMMON
                     rect: { x: 0.05, y: 0.10, width: 0.30, height: 0.80 }
-                    door_lock_point: null
+                    door_lock_point: { x: 0.21, y: 0.52 }
                 updated_at: '2026-11-01T10:00:00+09:00'
         '401':
           $ref: '#/components/responses/WorkerUnauthorized'
