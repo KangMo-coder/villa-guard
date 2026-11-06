@@ -11,8 +11,11 @@ import javax.crypto.spec.SecretKeySpec;
 import com.villaguard.auth.AuthService;
 import com.villaguard.camera.CameraConfigService;
 import com.villaguard.event.EventIngestService;
+import com.villaguard.operator.OperatorCatalogService;
+import com.villaguard.operator.OperatorEventService;
 import com.villaguard.operator.OperatorReportService;
 import com.villaguard.operator.VerdictService;
+import com.villaguard.operator.ZoneService;
 import com.villaguard.security.JwtConfig;
 import com.villaguard.security.JwtTokenProvider;
 import com.villaguard.security.SecurityConfig;
@@ -97,6 +100,15 @@ public abstract class WebSecurityTestSupport {
 
 	@MockitoBean
 	protected VerdictService verdictService;
+
+	@MockitoBean
+	protected ZoneService zoneService;
+
+	@MockitoBean
+	protected OperatorCatalogService operatorCatalogService;
+
+	@MockitoBean
+	protected OperatorEventService operatorEventService;
 
 	protected User resident;
 

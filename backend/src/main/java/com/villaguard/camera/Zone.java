@@ -69,6 +69,17 @@ public class Zone extends AssignedIdEntity<String> {
 		this.doorLockPoint = doorLockPoint;
 	}
 
+	/**
+	 * A06 영역 수정. id와 카메라는 바꾸지 않는다(워커 이벤트·로컬 설정이 id로 영역을 가리킴).
+	 * 대상 세대(zone_unit)는 ZoneService에서 따로 바꾼다.
+	 */
+	public void update(String name, ZoneType type, NormalizedRect rect, DoorLockPoint doorLockPoint) {
+		this.name = name;
+		this.type = type;
+		this.rect = rect;
+		this.doorLockPoint = doorLockPoint;
+	}
+
 	public String getId() {
 		return this.id;
 	}
