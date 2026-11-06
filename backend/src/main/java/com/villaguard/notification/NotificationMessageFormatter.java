@@ -26,8 +26,10 @@ import com.villaguard.event.EventLevel;
  */
 public class NotificationMessageFormatter {
 
+	/** SUSPECT 알림 제목 (D-05) */
 	static final String SUSPECT_TITLE = "침입 의심 감지";
 
+	/** CAUTION 알림 제목 (화면 명세 8.3) */
 	static final String CAUTION_TITLE = "주의 상황 감지";
 
 	private final String frontUrl;

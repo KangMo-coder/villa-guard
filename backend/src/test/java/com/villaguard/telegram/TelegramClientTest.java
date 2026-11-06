@@ -83,7 +83,7 @@ class TelegramClientTest {
 			.andRespond(withSuccess("""
 					{"ok":true,"result":[
 					  {"update_id":101,"message":{"message_id":5,"date":1762300000,
-					    "chat":{"id":42,"type":"private","first_name":"호진"},
+					    "chat":{"id":42,"type":"private","first_name":"테스트"},
 					    "from":{"id":42,"is_bot":false},"text":"/start Ab3dEf9h"}},
 					  {"update_id":102,"edited_message":{"message_id":6}}
 					]}""", MediaType.APPLICATION_JSON));
