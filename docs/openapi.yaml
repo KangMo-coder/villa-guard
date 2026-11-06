@@ -1257,7 +1257,7 @@ paths:
             $ref: '#/components/schemas/ZoneType'
         - name: unit_id
           in: query
-          description: 이 세대에 매핑된 영역의 이벤트만(공용 이벤트는 빠짐)
+          description: 이 세대에 매핑된 영역의 이벤트만(공용 이벤트는 빠짐). 이벤트 발생 당시가 아니라 **현재 대상 세대 기준**이라, 영역의 대상 세대를 바꾸면 지난 이벤트도 바뀐 기준으로 걸러집니다
           schema:
             type: integer
             format: int64

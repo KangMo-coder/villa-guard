@@ -12,7 +12,8 @@ import com.villaguard.event.EventLevel;
  *
  * @param from 감지 시각(started_at) 시작, 포함
  * @param to 감지 시각 끝, 포함하지 않음 (U03과 같음)
- * @param unitId 이 세대에 매핑된 영역의 이벤트만. 공용 영역 이벤트는 빠진다
+ * @param unitId 이 세대에 매핑된 영역의 이벤트만. 공용 영역 이벤트는 빠진다.
+ *               이벤트 당시가 아니라 현재 zone_unit 기준이다(대상 세대를 바꾸면 지난 이벤트도 바뀐 기준으로 걸러짐)
  * @param viewed 운영자 본인 열람 여부
  */
 public record OperatorEventFilter(OffsetDateTime from, OffsetDateTime to, ZoneType zoneType, Long unitId,

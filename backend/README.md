@@ -132,6 +132,7 @@ SPRING_PROFILES_ACTIVE=local ./gradlew bootRun         # Windows PowerShell: $en
 - 판정 저장과 `fp_report.status = REVIEWED`는 한 트랜잭션입니다(tables.md 1.2).
 - 감시영역 생성·수정을 READ COMMITTED로 두는 이유: REPEATABLE READ에서는 수정의 `DELETE FROM zone_unit`이 빈 구간 잠금(gap lock)을 남기고 camera 행을 기다리는 사이, 같은 카메라의 생성이 camera 행을 잡은 채 그 구간에 `zone_unit`을 INSERT하려고 해서 교착이 납니다(#70 리뷰, `ZoneConcurrencyDbTest`).
 - 감시영역을 저장하면 `camera.config_updated_at`을 올립니다(이전 값보다 최소 1초 뒤). 워커가 5분마다 비교해 영역을 바꿉니다(contracts 3.4). **삭제 API는 없습니다**(`event.zone_id` FK, api-conventions 9장).
+- **MVP 한계: 운영 중에는 영역의 대상 세대나 위치를 바꾸지 않습니다.** 이벤트의 대상 세대를 따로 저장하지 않고 영역의 현재 매핑(`zone_unit`)으로 판단해서, 기존 영역을 고치면 지난 이벤트도 바뀐 기준으로 보입니다(주민 이벤트 목록·상세 권한, A07 `unit_id` 필터). 반대로 새 영역을 만들면 삭제·사용 중지가 없어 옛 영역이 워커 설정 조회에 남아 계속 감시됩니다. 사용 중지 컬럼(예: `disabled_at`, 설정 조회에서 제외)은 결정 문서에 Could로 남겨 둡니다(#70 리뷰).
 - 판정 동시 요청 테스트(`VerdictConcurrencyDbTest`)는 실제로 커밋하고, 끝나면 시드 이벤트 01의 판정을 지웁니다.
 
 ## 패키지
