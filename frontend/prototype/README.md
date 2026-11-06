@@ -4,4 +4,7 @@
 - 배포본: https://villa-guard-proto.vercel.app/
 - 로컬에서 보기: 이 폴더의 `index.html`을 브라우저로 열기
 
+# 파일구조
+| frontend/prototype/ | 화면 정의서 v0.5 기준 HTML 프로토타입 (Vercel 배포본) | 이창현 |
+
 화면 정의서는 노션 페이지만 원본으로 관리하고, 이 폴더에는 프로토타입 HTML만 둡니다.
