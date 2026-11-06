@@ -41,6 +41,11 @@ spring:
     property-naming-strategy: SNAKE_CASE
     # 값이 없는 필드도 빼지 않고 null로 보냄 (api-conventions 4장)
     default-property-inclusion: always
+  task:
+    scheduling:
+      pool:
+        # @Scheduled 스레드: 알림 발송 작업자 + 카메라 끊김 점검 (SchedulingConfig)
+        size: 2
 
 app:
   jwt:

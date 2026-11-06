@@ -216,3 +216,26 @@ contracts 1.2·api-conventions 4장: API 시각은 ISO 8601 한국 시간 초 �
 - 한 메시지 처리에서 오류가 나면 건너뛰고 다음으로 넘어갑니다(주민은 Start를 다시 누르면 됨).
 - 쉬는 시간: 401·404(토큰 오류) 1분, 409(같은 토큰으로 다른 곳에서 polling 중) 경고 후 30초, 네트워크·5xx 5초, 429는 `retry_after`. 같은 문제는 처음 한 번만 로그를 남기고 풀리면 한 번 알립니다.
 - 테스트는 `app.telegram.polling-enabled: false`(application-test.yml)로 polling을 끕니다.
+
+### 발송 작업자
+
+- `NotificationDispatcher`가 1초마다 `PENDING`이고 보낼 시각이 된 주민 알림(`RESIDENT_INTRUSION`)을 최대 20개 가져와 보냅니다. 오래된 `PENDING`도 그대로 보냅니다(D-10 v2.13). 텔레그램이 꺼져 있으면 만들지 않고, 테스트는 `app.telegram.dispatcher-enabled: false`로 끕니다.
+
+| 단계 | 트랜잭션 (READ COMMITTED) | 내용 |
+|---|---|---|
+| 가져오기 | `SELECT ... FOR UPDATE SKIP LOCKED LIMIT 20` → `next_attempt_at` = 지금 + 2분(예약) → 커밋 | 다른 작업자가 잠근 행은 건너뜀. 예약한 행은 2분 동안 다시 안 잡힘 |
+| 발송 직전 확인 | 행마다. `users.telegram_chat_id`를 다시 읽음 | 해제(NULL)면 `FAILED`("텔레그램 연결 해제됨"), 바뀌었으면 행의 `chat_id`를 현재 값으로 |
+| 보내기 | 트랜잭션 밖 | 문구는 보내기 직전 시각으로 만듦. 50ms 간격, 같은 채팅은 1초 간격 |
+| 결과 기록 | 행마다. `PENDING`이고 `next_attempt_at` = 예약 시각인 행만 | 예약이 풀려 다른 작업자가 다시 잡은 행이면 0행이라 덮어쓰지 않음 |
+
+- 예약 시각은 초 단위로 잘라 씁니다. `next_attempt_at`은 `DATETIME`(초)이라 소수점이 있으면 MySQL이 반올림해서, 결과 기록 조건이 같은 시각인데도 맞지 않습니다.
+- 재시도: 네트워크·5xx는 30초·1분·2분·5분 뒤(5번째 실패는 `FAILED`), 429는 `retry_after` 뒤, 봇 토큰 오류(401·404)는 1분 뒤. 429·토큰 오류는 `attempt_count`를 세지 않고 작업자 전체가 그만큼 쉽니다. 403(봇 차단)은 `FAILED`이고 연결을 자동으로 해제하지 않습니다(tables.md 3.13).
+- 예약 만료 30초 전이 지나면 남은 행은 보내지 않고 둡니다. 예상 못 한 오류가 난 행도 기록하지 않고 넘어가서, 예약이 풀리면 다시 잡힙니다.
+- 시각은 주입한 `Clock`(`common/time/ClockConfig`)으로 읽어 테스트에서 고정합니다.
+
+한계:
+
+- 텔레그램이 메시지를 받은 뒤 결과를 기록하기 전에 서버가 죽거나 응답 시간이 초과되면, 예약이 풀린 뒤 **같은 알림이 한 번 더 갈 수 있습니다**(architecture.md 7장 "별도로 고려").
+- 발송 직전 확인과 실제 발송 사이에 주민이 연결을 해제하면, 그 알림 한 건은 **이전 chat으로 갈 수 있습니다**.
+- CAUTION 알림을 받을지(`caution_alert_enabled`)는 **알림 작업을 만든 시점(이벤트 수신 때)** 기준입니다. 그 뒤에 설정을 끄더라도 이미 만든 알림은 보냅니다.
+- 알림 제목은 아직 이벤트 등급(`event.level`)으로 정합니다. 등급 상향을 구현하면 알림 행을 만든 시점의 등급(`notification.level`, V2)으로 바꿉니다.

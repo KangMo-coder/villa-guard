@@ -197,7 +197,7 @@
 | status | VARCHAR(10) | NN, 기본 `OPEN`, CHECK | `OPEN` \| `ENDED`. `ENDED` ⇔ `ended_at` 있음 |
 | started_at | DATETIME | NN | 조건 충족 구간의 첫 구간 시작. **5분 재발송 제한의 기준 시각** (D-10) |
 | ended_at | DATETIME | CHECK ≥ started_at | 마지막 감지 시각. PATCH로 한 번만 |
-| received_at | DATETIME | NN, 기본 현재 시각 | 백엔드 수신 시각. 지연 도착 'N분 전 감지'(D-10)와 발송 지연 측정에 씀 |
+| received_at | DATETIME | NN, 기본 현재 시각 | 백엔드 수신 시각. 알림 발송 지연 측정(`notification.sent_at`과 비교)에 씀. 알림의 'N분 전'은 발송 시각 − `started_at`(D-10 v2.13) |
 | confidence | DECIMAL(4,3) | NN, CHECK 0~1 | 운영자 화면에만 표시 |
 | model_version | VARCHAR(50) | NN | |
 | debug | JSON | | 검증·표시하지 않음 |
@@ -288,7 +288,7 @@
 | recipient_user_id | BIGINT | FK → users | 주민 알림일 때만 |
 | chat_id | BIGINT | NN | **실제로 보낸 수신처**. 주민은 그 시점의 `users.telegram_chat_id`, 운영자는 설정값 |
 | status | VARCHAR(10) | NN, 기본 `PENDING`, CHECK | `PENDING` \| `SENT` \| `FAILED`. `SENT` ⇔ `sent_at` 있음 |
-| attempt_count | INT | NN, 기본 0 | 재시도 횟수 |
+| attempt_count | INT | NN, 기본 0 | 텔레그램에 실제로 보내 본 횟수 (봇 토큰 오류·429는 세지 않음, 아래 재시도) |
 | next_attempt_at | DATETIME | NN | 다음 시도 시각 (재시도 간격) |
 | sent_at | DATETIME | | 텔레그램 접수 성공 시각. `received_at`과 빼서 발송 지연 측정 |
 | last_error | VARCHAR(500) | | |
@@ -302,7 +302,10 @@
 | `OPERATOR_CAMERA_DOWN` [Should] | camera | NULL (장애마다 새로 생김. 반복 방지는 `camera.health_status`) |
 | `OPERATOR_CAMERA_RECOVERED` [Should] | camera | NULL |
 
-- **상태 전이**: 일시적 실패(네트워크·5xx·429)는 `PENDING`을 유지한 채 `attempt_count`를 올리고 `next_attempt_at`을 미룹니다. 재시도 횟수 초과나 연결 해제·봇 차단(403) 같은 최종 실패만 `FAILED`로 둡니다. 발송 작업자는 `status = 'PENDING' AND next_attempt_at <= 지금`만 조회합니다(`idx_notification_pending`).
+- **상태 전이**: 일시적 실패(네트워크·5xx·429)와 봇 토큰 오류(401·404)는 `PENDING`을 유지하고 `next_attempt_at`을 미룹니다. 재시도 횟수 초과나 연결 해제·봇 차단(403) 같은 최종 실패만 `FAILED`로 둡니다. 발송 작업자는 `status = 'PENDING' AND next_attempt_at <= 지금`만 조회합니다(`idx_notification_pending`).
+- **재시도 (BE-9)**: 네트워크·5xx는 `attempt_count`를 올리고 다시 보냅니다. 첫 시도를 포함해 최대 5번 보냄(재시도는 4번: 30초·1분·2분·5분 뒤). 5번째도 실패하면 `FAILED`입니다. 429는 `retry_after` 뒤, 봇 토큰 오류(401·404)는 1분 뒤로 미루고 둘 다 `attempt_count`를 세지 않습니다(토큰을 고치면 쌓인 알림이 늦게라도 나감, D-10 v2.13). 403(봇 차단)은 `FAILED`이고 연결을 자동으로 해제하지 않습니다.
+- **발송 작업자의 예약 (BE-9)**: `SELECT ... FOR UPDATE SKIP LOCKED LIMIT 20`으로 가져와 `next_attempt_at`을 지금 + 2분으로 미뤄(예약) 커밋한 뒤 트랜잭션 밖에서 보냅니다. 결과는 `PENDING`이고 `next_attempt_at`이 예약 시각 그대로인 행만 바꿔서, 예약이 풀려 다른 작업자가 다시 잡은 행은 덮어쓰지 않습니다. 시각은 컬럼 정밀도(초)에 맞게 잘라 씁니다. 서버가 보내는 중에 죽으면 2분 뒤 다시 잡히고, 텔레그램이 이미 받은 뒤였다면 한 번 더 갈 수 있습니다.
+- **`last_error`**: 텔레그램 오류 설명이나 "텔레그램 연결 해제됨"만 넣고 토큰·`chat_id`는 넣지 않습니다(500자에서 자름). 성공해도 지우지 않아 재시도 뒤 성공한 것을 알 수 있습니다.
 - **발송 직전 수신처 확인**: 행을 만들 때 `chat_id`를 복사해 두고, 보내기 직전에 `users.telegram_chat_id`를 다시 읽습니다. NULL(연결 해제)이면 보내지 않고 `FAILED`, 바뀌었으면 현재 값으로 보냅니다.
 - **5분 재발송 제한(D-10)**: 같은 영역·등급에서 감지 시각(`started_at`) 앞뒤 5분 안에 **알림 작업이 생성된 이벤트**가 있는지로 판단합니다(`event`와 `notification`을 조인, 알림 상태(발송 대기·성공·실패)와 관계없이). "직전 이벤트"와 비교하면 3분 간격으로 감지가 이어질 때 첫 알림 뒤로 알림이 전혀 가지 않기 때문입니다. 앞뒤를 보는 이유는 지연 도착 이벤트 때문입니다. 경계는 제외하므로 정확히 5분 차이면 발송합니다(contracts 5장). 기존 인덱스(`idx_event_zone_level_started`, `idx_notification_event`)로 처리됩니다. (결정 문서 v2.9 D-10으로 확정)
 - **동시 요청 처리(BE-4)**: 이벤트 생성은 먼저 그 영역 행을 `SELECT ... FOR UPDATE`로 잠그고 READ COMMITTED 트랜잭션에서 5분 제한을 판단합니다. 같은 영역의 이벤트 생성이 한 줄로 처리되고, 잠금을 기다린 요청도 앞 요청이 커밋한 알림 작업을 보므로 알림 작업이 두 번 생기지 않습니다(MySQL 기본인 REPEATABLE READ에서는 첫 조회 시점으로 결과가 고정되어 못 볼 수 있음). 이벤트 갱신(PATCH)은 이벤트 행을 `SELECT ... FOR UPDATE`로 잠급니다.
@@ -394,6 +397,7 @@ ORDER BY v.created_at;
 
 | 버전 | 일자 | 내용 | 작성 |
 |---|---|---|---|
+| v0.6 | 2026-11-06 | BE-9 반영: 3.4 `used_at`(무효화 포함)·`expires_at` 10분, 3.8 `received_at` 용도(D-10 v2.13), 3.13 재시도·발송 작업자 예약·`last_error`·`attempt_count` | 서호진 |
 | v0.5 | 2026-11-03 | BE-4 반영: 3.13 5분 재발송 제한의 경계(정확히 5분이면 발송)·알림 상태 무관, 동시 요청 처리 방식(영역 행 잠금 + READ COMMITTED, PATCH는 이벤트 행 잠금). 1.2 동시 요청 처리 행 추가 | 서호진 |
 | v0.4 | 2026-10-31 | BE-7 반영: 스키마는 Flyway V1(`V1__schema.sql`)으로 적용하고 `schema.sql`은 V1 시점 기준 문서(A5, 파일 표), 테스트 DB는 Testcontainers MySQL(A6), 시드 위치(기본·샘플, 6장). 3.13 5분 재발송 제한 기준 확정 표시(결정 문서 v2.9) | 남주연 |
 | v0.3 | 2026-10-22 | 서호진 리뷰 반영: 시간대 규칙(1장), 5분 재발송 제한 기준·알림 상태 전이·발송 직전 수신처 확인·dedup 처리(3.13, 1.2), 텔레그램 계정 연결 담당 서호진(3.4), 5장 확인 결과 | 남주연 |

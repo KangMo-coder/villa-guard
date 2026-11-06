@@ -1,17 +1,20 @@
 package com.villaguard.notification;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 
 import com.villaguard.event.EventLevel;
 import com.villaguard.user.User;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 /**
- * 알림 작업 저장소 (tables.md 3.13). 알림 대상 결정(BE-4)에 쓰는 조회를 함께 둔다.
+ * 알림 작업 저장소 (tables.md 3.13). 알림 대상 결정(BE-4)과 발송 작업자(BE-9)에 쓰는 쿼리를 함께 둔다.
  */
 public interface NotificationRepository extends JpaRepository<Notification, Long> {
 
@@ -49,5 +52,88 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
 	boolean existsNotifiedEventBetween(@Param("zoneId") String zoneId, @Param("level") EventLevel level,
 			@Param("from") LocalDateTime from, @Param("to") LocalDateTime to,
 			@Param("excludeEventId") String excludeEventId);
+
+	// ---- 발송 작업자 (BE-9). 결과 기록은 모두 "PENDING이고 예약 시각이 그대로인 행"만 바꾼다.
+	// 예약이 풀려 다른 작업자가 다시 잡은 행이면 0행이 되어 상대 결과를 덮어쓰지 않는다.
+
+	/**
+	 * 보낼 시각이 된 주민 알림을 잠그고 가져온다. 다른 작업자가 잠근 행은 건너뛴다(SKIP LOCKED).
+	 * 인덱스: idx_notification_pending (status, next_attempt_at)
+	 */
+	@Query(value = """
+			SELECT id FROM notification
+			WHERE status = 'PENDING' AND type = 'RESIDENT_INTRUSION' AND next_attempt_at <= :now
+			ORDER BY next_attempt_at, id
+			LIMIT :limit
+			FOR UPDATE SKIP LOCKED""", nativeQuery = true)
+	List<Long> lockDueResidentIds(@Param("now") LocalDateTime now, @Param("limit") int limit);
+
+	/** 예약: next_attempt_at을 예약 시각으로 미뤄 그동안 다른 작업자가 집지 않게 한다 */
+	@Modifying
+	@Query("update Notification n set n.nextAttemptAt = :reservedUntil where n.id in :ids")
+	int reserve(@Param("ids") Collection<Long> ids, @Param("reservedUntil") LocalDateTime reservedUntil);
+
+	/** 예약한 알림과 이벤트·영역·수신자 (발송 직전 확인용). 수신자의 telegram_chat_id는 지금 값을 읽는다 */
+	@Query("""
+			select n from Notification n
+			join fetch n.event e join fetch e.zone join fetch n.recipient
+			where n.id = :id and n.status = com.villaguard.notification.NotificationStatus.PENDING
+			  and n.nextAttemptAt = :reservedUntil
+			""")
+	Optional<Notification> findReserved(@Param("id") Long id, @Param("reservedUntil") LocalDateTime reservedUntil);
+
+	/** 수신처가 바뀌었으면 실제로 보낼 값으로 바꾼다 (tables.md 3.13 chat_id = 실제로 보낸 수신처) */
+	@Modifying
+	@Query("""
+			update Notification n set n.chatId = :chatId
+			where n.id = :id and n.status = com.villaguard.notification.NotificationStatus.PENDING
+			  and n.nextAttemptAt = :reservedUntil
+			""")
+	int redirect(@Param("id") Long id, @Param("reservedUntil") LocalDateTime reservedUntil,
+			@Param("chatId") Long chatId);
+
+	@Modifying
+	@Query("""
+			update Notification n
+			set n.status = com.villaguard.notification.NotificationStatus.SENT, n.sentAt = :sentAt,
+			    n.attemptCount = n.attemptCount + 1
+			where n.id = :id and n.status = com.villaguard.notification.NotificationStatus.PENDING
+			  and n.nextAttemptAt = :reservedUntil
+			""")
+	int markSent(@Param("id") Long id, @Param("reservedUntil") LocalDateTime reservedUntil,
+			@Param("sentAt") LocalDateTime sentAt);
+
+	@Modifying
+	@Query("""
+			update Notification n
+			set n.status = com.villaguard.notification.NotificationStatus.FAILED,
+			    n.attemptCount = n.attemptCount + :increment, n.lastError = :error
+			where n.id = :id and n.status = com.villaguard.notification.NotificationStatus.PENDING
+			  and n.nextAttemptAt = :reservedUntil
+			""")
+	int markFailed(@Param("id") Long id, @Param("reservedUntil") LocalDateTime reservedUntil,
+			@Param("increment") int increment, @Param("error") String error);
+
+	/** PENDING 그대로 다음 시도 시각을 정한다 (재시도·설정 문제·429) */
+	@Modifying
+	@Query("""
+			update Notification n
+			set n.nextAttemptAt = :nextAttemptAt, n.attemptCount = n.attemptCount + :increment, n.lastError = :error
+			where n.id = :id and n.status = com.villaguard.notification.NotificationStatus.PENDING
+			  and n.nextAttemptAt = :reservedUntil
+			""")
+	int retryAt(@Param("id") Long id, @Param("reservedUntil") LocalDateTime reservedUntil,
+			@Param("nextAttemptAt") LocalDateTime nextAttemptAt, @Param("increment") int increment,
+			@Param("error") String error);
+
+	/** 작업자가 쉬게 되어 이번 묶음에서 보내지 못한 행을 쉬는 시간 뒤로 미룬다 (횟수는 그대로) */
+	@Modifying
+	@Query("""
+			update Notification n set n.nextAttemptAt = :nextAttemptAt
+			where n.id in :ids and n.status = com.villaguard.notification.NotificationStatus.PENDING
+			  and n.nextAttemptAt = :reservedUntil
+			""")
+	int deferAll(@Param("ids") Collection<Long> ids, @Param("reservedUntil") LocalDateTime reservedUntil,
+			@Param("nextAttemptAt") LocalDateTime nextAttemptAt);
 
 }

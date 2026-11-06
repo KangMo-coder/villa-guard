@@ -1,0 +1,127 @@
+package com.villaguard.notification;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.Optional;
+
+import com.villaguard.event.Event;
+import com.villaguard.notification.RetryPolicy.Action;
+import com.villaguard.notification.RetryPolicy.Decision;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * 발송 작업자의 DB 작업 (tables.md 3.13). 모두 짧은 트랜잭션이고 텔레그램 호출은 트랜잭션 밖(NotificationDispatcher)에서 한다.
+ * <ol>
+ * <li>가져오기: 보낼 시각이 된 PENDING 주민 알림을 FOR UPDATE SKIP LOCKED로 잠그고 next_attempt_at을 지금 + 2분으로 미뤄(예약) 커밋한다.
+ * 서버가 보내는 중에 죽으면 행은 PENDING 그대로라 2분 뒤에 다시 잡힌다</li>
+ * <li>발송 직전 확인: users.telegram_chat_id를 다시 읽어 NULL(해제)이면 FAILED, 바뀌었으면 행의 chat_id를 현재 값으로</li>
+ * <li>결과 기록: PENDING이고 예약 시각이 그대로인 행만 바꾼다. 예약이 풀려 다른 작업자가 다시 잡았으면 0행</li>
+ * </ol>
+ * 시각은 모두 초 단위로 잘라 쓴다. next_attempt_at은 DATETIME(초)이라 소수점이 있는 값을 넣으면 MySQL이 반올림해서,
+ * 예약 시각 비교(next_attempt_at = 예약 시각)가 같은 시각인데도 맞지 않게 된다.
+ */
+@Service
+public class NotificationSendService {
+
+	/** 예약 시간. 이 안에 보내고 결과를 남긴다 */
+	static final Duration RESERVATION = Duration.ofMinutes(2);
+
+	/** 발송 직전 확인에서 연결 해제를 발견했을 때 last_error */
+	static final String UNLINKED_ERROR = "텔레그램 연결 해제됨";
+
+	/** notification.last_error VARCHAR(500) */
+	private static final int LAST_ERROR_MAX = 500;
+
+	private final NotificationRepository repository;
+
+	private final Clock clock;
+
+	public NotificationSendService(NotificationRepository repository, Clock clock) {
+		this.repository = repository;
+		this.clock = clock;
+	}
+
+	/** 보낼 시각이 된 주민 알림을 최대 limit개 가져와 예약한다 */
+	@Transactional(isolation = Isolation.READ_COMMITTED)
+	public ClaimedBatch claim(int limit) {
+		LocalDateTime now = seconds(LocalDateTime.now(this.clock));
+		List<Long> ids = this.repository.lockDueResidentIds(now, limit);
+		if (ids.isEmpty()) {
+			return new ClaimedBatch(List.of(), null);
+		}
+		LocalDateTime reservedUntil = now.plus(RESERVATION);
+		this.repository.reserve(ids, reservedUntil);
+		return new ClaimedBatch(List.copyOf(ids), reservedUntil);
+	}
+
+	/**
+	 * 발송 직전 확인. 보낼 수 있으면 보낼 값을 돌려준다. 예약이 풀렸거나 이미 처리됐거나 연결 해제(FAILED로 기록)면 비어 있다.
+	 */
+	@Transactional(isolation = Isolation.READ_COMMITTED)
+	public Optional<DispatchItem> prepare(long id, LocalDateTime reservedUntil) {
+		Notification notification = this.repository.findReserved(id, reservedUntil).orElse(null);
+		if (notification == null) {
+			return Optional.empty();
+		}
+		Long currentChatId = notification.getRecipient().getTelegramChatId();
+		if (currentChatId == null) {
+			this.repository.markFailed(id, reservedUntil, 0, UNLINKED_ERROR);
+			return Optional.empty();
+		}
+		if (!currentChatId.equals(notification.getChatId())) {
+			this.repository.redirect(id, reservedUntil, currentChatId);
+		}
+		Event event = notification.getEvent();
+		return Optional.of(new DispatchItem(id, reservedUntil, currentChatId, notification.getAttemptCount(),
+				event.getId(), event.getLevel(), event.getAction(), event.getZone().getName(), event.getStartedAt()));
+	}
+
+	/** 텔레그램 접수 성공. 바뀐 행 수(0이면 예약이 풀려 다른 작업자가 잡은 행) */
+	@Transactional(isolation = Isolation.READ_COMMITTED)
+	public int recordSent(long id, LocalDateTime reservedUntil, LocalDateTime sentAt) {
+		return this.repository.markSent(id, reservedUntil, seconds(sentAt));
+	}
+
+	/**
+	 * 발송 실패. FAIL이면 FAILED, 그 밖에는 PENDING 그대로 now + delay에 다시. 바뀐 행 수를 돌려준다.
+	 *
+	 * @param error 실패 사유. TelegramApiException 메시지(토큰을 가렸고 chat_id 없음)만 넘긴다
+	 */
+	@Transactional(isolation = Isolation.READ_COMMITTED)
+	public int recordFailure(long id, LocalDateTime reservedUntil, Decision decision, String error,
+			LocalDateTime now) {
+		int increment = decision.countAttempt() ? 1 : 0;
+		String lastError = truncate(error);
+		if (decision.action() == Action.FAIL) {
+			return this.repository.markFailed(id, reservedUntil, increment, lastError);
+		}
+		return this.repository.retryAt(id, reservedUntil, seconds(now).plus(decision.delay()), increment, lastError);
+	}
+
+	/** 작업자가 쉬게 되어 보내지 못한 행을 nextAttemptAt으로 미룬다 (횟수는 그대로) */
+	@Transactional(isolation = Isolation.READ_COMMITTED)
+	public int deferAll(List<Long> ids, LocalDateTime reservedUntil, LocalDateTime nextAttemptAt) {
+		if (ids.isEmpty()) {
+			return 0;
+		}
+		return this.repository.deferAll(ids, reservedUntil, seconds(nextAttemptAt));
+	}
+
+	private static LocalDateTime seconds(LocalDateTime value) {
+		return value.truncatedTo(ChronoUnit.SECONDS);
+	}
+
+	private static String truncate(String error) {
+		if (error == null || error.length() <= LAST_ERROR_MAX) {
+			return error;
+		}
+		return error.substring(0, LAST_ERROR_MAX);
+	}
+
+}

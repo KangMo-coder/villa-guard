@@ -1922,7 +1922,7 @@ components:
         received_at:
           type: string
           format: date-time
-          description: 백엔드 수신 시각. `started_at`과 1분 이상 차이 나면 지연 도착(D-10)
+          description: 백엔드 수신 시각. 알림 발송 지연 측정에 씁니다. 알림의 'N분 전'은 발송 시각과 `started_at`의 차이입니다(D-10 v2.13)
           examples: ["2026-11-02T22:14:06+09:00"]
         confidence:
           type: [number, 'null']
