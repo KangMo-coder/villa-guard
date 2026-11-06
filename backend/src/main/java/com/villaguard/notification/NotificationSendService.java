@@ -18,7 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
  * <ol>
  * <li>가져오기: 보낼 시각이 된 PENDING 주민 알림을 FOR UPDATE SKIP LOCKED로 잠그고 next_attempt_at을 지금 + 2분으로 미뤄(예약) 커밋한다.
  * 서버가 보내는 중에 죽으면 행은 PENDING 그대로라 2분 뒤에 다시 잡힌다</li>
- * <li>발송 직전 확인: 알림을 만든 지 24시간이 넘었으면 보내지 않고 FAILED. users.telegram_chat_id를 다시 읽어 NULL(해제)이면 FAILED,
+ * <li>발송 직전 확인: 이벤트 감지 시각(started_at)부터 24시간이 넘었으면 보내지 않고 FAILED. users.telegram_chat_id를 다시 읽어 NULL(해제)이면 FAILED,
  * 바뀌었으면 행의 chat_id를 현재 값으로. 예약 조건 안에서 판단하므로 다른 작업자가 보내는 중인 행을 바꾸지 않는다</li>
  * <li>결과 기록: PENDING이고 예약 시각이 그대로인 행만 바꾼다. 예약이 풀려 다른 작업자가 다시 잡았으면 0행.
  * attempt_count는 sendMessage를 부른 횟수(진단용)라 결과와 관계없이 1 올린다</li>
@@ -36,13 +36,14 @@ public class NotificationSendService {
 	static final String UNLINKED_ERROR = "텔레그램 연결 해제됨";
 
 	/**
-	 * 알림을 만든 지(created_at) 이 시간이 넘도록 못 보냈으면 보내지 않고 FAILED. 정확히 24시간이면 보낸다.
-	 * 장애가 길어져도 늦게라도 보내되(D-10 v2.13) 끝없이 쌓이지 않게 하는 상한 (원모 확인 예정)
+	 * 이벤트 감지 시각(started_at)부터 이 시간이 넘도록 못 보냈으면 보내지 않고 FAILED. 정확히 24시간이면 보낸다 (D-10 v2.14).
+	 * 장애가 길어져도 늦게라도 보내되 끝없이 쌓이지 않게 하는 상한. 알림 작업을 만든 시각(created_at)이 아니라 감지 시각 기준이라,
+	 * 워커 장애로 이벤트가 늦게 도착해 알림 작업이 뒤늦게 만들어져도 오래전 일을 알리지 않는다
 	 */
 	static final Duration STALE_AFTER = Duration.ofHours(24);
 
-	/** 24시간이 지나 보내지 않았을 때 last_error */
-	static final String STALE_ERROR = "24시간 안에 보내지 못함";
+	/** 감지 후 24시간이 지나 보내지 않았을 때 last_error */
+	static final String STALE_ERROR = "감지 후 24시간 안에 보내지 못함";
 
 	/** notification.last_error VARCHAR(500) */
 	private static final int LAST_ERROR_MAX = 500;
@@ -79,8 +80,9 @@ public class NotificationSendService {
 		if (notification == null) {
 			return Optional.empty();
 		}
+		Event event = notification.getEvent();
 		LocalDateTime now = seconds(LocalDateTime.now(this.clock));
-		if (notification.getCreatedAt().plus(STALE_AFTER).isBefore(now)) {
+		if (event.getStartedAt().plus(STALE_AFTER).isBefore(now)) {
 			this.repository.markFailed(id, reservedUntil, 0, STALE_ERROR);
 			return Optional.empty();
 		}
@@ -92,7 +94,6 @@ public class NotificationSendService {
 		if (!currentChatId.equals(notification.getChatId())) {
 			this.repository.redirect(id, reservedUntil, currentChatId);
 		}
-		Event event = notification.getEvent();
 		return Optional.of(new DispatchItem(id, reservedUntil, currentChatId, notification.getAttemptCount(),
 				event.getId(), event.getLevel(), event.getAction(), event.getZone().getName(), event.getStartedAt()));
 	}

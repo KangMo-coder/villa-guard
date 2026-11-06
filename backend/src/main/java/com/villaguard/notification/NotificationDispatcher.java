@@ -25,7 +25,7 @@ import org.springframework.stereotype.Component;
  * 주민 침입 알림 발송 작업자 (Transactional Outbox, contracts 5장, tables.md 3.13). 1초마다 한 번 돈다.
  * <ul>
  * <li>보낼 시각이 된 PENDING 주민 알림을 최대 20개 가져와 2분 예약하고(NotificationSendService), 트랜잭션 밖에서 하나씩 보낸다.
- * 오래된 PENDING도 보낸다(D-10 v2.13). 알림을 만든 지 24시간이 넘은 것만 발송 직전 확인에서 정리한다</li>
+ * 오래된 PENDING도 보낸다(D-10 v2.13). 감지 시각부터 24시간이 넘은 것만 발송 직전 확인에서 정리한다(D-10 v2.14)</li>
  * <li>간격: 보낼 때마다 50ms 이상, 같은 채팅은 1초 이상 (텔레그램 발송 속도 제한)</li>
  * <li>예약 만료 30초 전이 지나면 남은 행은 보내지 않고 둔다. 예약이 풀리면 다시 잡힌다</li>
  * <li>문구는 보내기 직전 시각으로 만든다. 재시도 때도 다시 계산한다</li>
@@ -58,6 +58,11 @@ public class NotificationDispatcher {
 
 	/** 실패한 행을 묶음의 남은 행보다 뒤로 보내는 간격 */
 	static final Duration FAILED_ROW_DELAY = Duration.ofSeconds(1);
+
+	/** 403(주민이 봇을 차단)일 때 last_error 앞에 붙인다. 운영자가 알림이 안 가는 세대를 찾을 수 있게 */
+	static final String BLOCKED_PREFIX = "봇 차단: ";
+
+	private static final int FORBIDDEN = 403;
 
 	/** 기다리기 (테스트에서는 시계만 앞으로 보냄) */
 	@FunctionalInterface
@@ -186,7 +191,9 @@ public class NotificationDispatcher {
 		Decision decision = RetryPolicy.decide(e, this.consecutiveOutages);
 		LocalDateTime failedAt = now();
 		if (!decision.pausesDispatcher()) {
-			this.service.recordFailed(item.id(), item.reservedUntil(), e.getMessage());
+			boolean blocked = e.httpStatus() != null && e.httpStatus() == FORBIDDEN;
+			this.service.recordFailed(item.id(), item.reservedUntil(),
+					blocked ? BLOCKED_PREFIX + e.getMessage() : e.getMessage());
 			log.info("알림 발송 실패 id={} {} ({}) → FAILED: {}", item.id(), e.kind(), e.httpStatus(), e.getMessage());
 			return true;
 		}

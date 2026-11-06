@@ -340,9 +340,25 @@ class NotificationDispatchDbTest extends MySqlTestSupport {
 
 		newDispatcher().runOnce();
 
-		assertThat(row(id)).containsEntry("status", "FAILED").containsEntry("attempt_count", 1);
+		assertThat(row(id)).containsEntry("status", "FAILED")
+			.containsEntry("attempt_count", 1)
+			.containsEntry("last_error", "봇 차단: 텔레그램 sendMessage 실패 (403): Forbidden: bot was blocked by the user");
 		assertThat(this.jdbc.queryForObject("SELECT telegram_chat_id FROM users WHERE id = 3", Long.class))
 			.isEqualTo(920100003L);
+	}
+
+	@Test
+	@DisplayName("400(채팅 없음 등)은 FAILED이고 '봇 차단:'을 붙이지 않는다")
+	void badRequestIsFailedWithoutBlockedPrefix() {
+		long id = duePending(3L);
+		willThrow(new TelegramApiException(Kind.PERMANENT, 400, null, "텔레그램 sendMessage 실패 (400): Bad Request: chat not found"))
+			.given(this.client)
+			.sendMessage(anyLong(), anyString());
+
+		newDispatcher().runOnce();
+
+		assertThat(row(id)).containsEntry("status", "FAILED")
+			.containsEntry("last_error", "텔레그램 sendMessage 실패 (400): Bad Request: chat not found");
 	}
 
 	@Test
@@ -377,31 +393,9 @@ class NotificationDispatchDbTest extends MySqlTestSupport {
 	}
 
 	@Test
-	@DisplayName("감지가 오래전이어도 알림을 만든 지 24시간이 안 됐으면 보낸다 (지연 도착, D-10 v2.13)")
-	void oldEventIsSent() {
-		long id = pending(event(Duration.ofDays(3)), 3L, NOW_SECONDS.minusDays(3));
-
-		newDispatcher().runOnce();
-
-		then(this.client).should().sendMessage(eq(920100003L), contains("(72시간 전)"));
-		assertThat(row(id)).containsEntry("status", "SENT");
-	}
-
-	@Test
-	@DisplayName("알림을 만든 지 정확히 24시간이면 보낸다")
-	void exactly24HoursIsSent() {
-		long id = pending(event(Duration.ofDays(1)), 3L, NOW_SECONDS.minusDays(1), NOW_SECONDS.minusHours(24));
-
-		newDispatcher().runOnce();
-
-		assertThat(row(id)).containsEntry("status", "SENT");
-	}
-
-	@Test
-	@DisplayName("알림을 만든 지 24시간이 넘으면 보내지 않고 FAILED, 고정 문구, 횟수 그대로")
-	void over24HoursIsFailed() {
-		long id = pending(event(Duration.ofDays(1)), 3L, NOW_SECONDS.minusDays(1),
-				NOW_SECONDS.minusHours(24).minusSeconds(1));
+	@DisplayName("이벤트는 3일 전 감지인데 알림 작업은 방금 만들어짐(워커 장애로 늦게 도착): 보내지 않고 FAILED (D-10 v2.14)")
+	void lateArrivedOldEventIsNotSent() {
+		long id = pending(event(Duration.ofDays(3)), 3L, NOW_SECONDS.minusSeconds(1), NOW_SECONDS.minusSeconds(5));
 
 		newDispatcher().runOnce();
 
@@ -409,6 +403,41 @@ class NotificationDispatchDbTest extends MySqlTestSupport {
 		assertThat(row(id)).containsEntry("status", "FAILED")
 			.containsEntry("last_error", NotificationSendService.STALE_ERROR)
 			.containsEntry("attempt_count", 0);
+	}
+
+	@Test
+	@DisplayName("감지 시각부터 정확히 24시간이면 보낸다 (경과는 24시간 전)")
+	void exactly24HoursIsSent() {
+		long id = pending(event(Duration.ofHours(24)), 3L, NOW_SECONDS.minusSeconds(1), NOW_SECONDS.minusMinutes(1));
+
+		newDispatcher().runOnce();
+
+		then(this.client).should().sendMessage(eq(920100003L), contains("(24시간 전)"));
+		assertThat(row(id)).containsEntry("status", "SENT");
+	}
+
+	@Test
+	@DisplayName("감지 시각부터 24시간 1초면 보내지 않고 FAILED, 고정 문구, 횟수 그대로")
+	void over24HoursIsFailed() {
+		long id = pending(event(Duration.ofHours(24).plusSeconds(1)), 3L, NOW_SECONDS.minusSeconds(1),
+				NOW_SECONDS.minusMinutes(1));
+
+		newDispatcher().runOnce();
+
+		then(this.client).should(never()).sendMessage(anyLong(), anyString());
+		assertThat(row(id)).containsEntry("status", "FAILED")
+			.containsEntry("last_error", NotificationSendService.STALE_ERROR)
+			.containsEntry("attempt_count", 0);
+	}
+
+	@Test
+	@DisplayName("알림 작업이 오래전에 만들어졌어도 감지 시각부터 24시간이 안 됐으면 보낸다 (기준은 created_at이 아님)")
+	void oldCreatedAtButRecentEventIsSent() {
+		long id = pending(event(Duration.ofHours(23)), 3L, NOW_SECONDS.minusSeconds(1), NOW_SECONDS.minusHours(30));
+
+		newDispatcher().runOnce();
+
+		assertThat(row(id)).containsEntry("status", "SENT");
 	}
 
 	@Test

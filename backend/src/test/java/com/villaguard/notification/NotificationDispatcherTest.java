@@ -212,7 +212,7 @@ class NotificationDispatcherTest {
 		this.dispatcher.runOnce();
 
 		then(this.service).should()
-			.recordFailed(1L, TOKEN, "텔레그램 sendMessage 실패 (403): Forbidden: bot was blocked by the user");
+			.recordFailed(1L, TOKEN, "봇 차단: 텔레그램 sendMessage 실패 (403): Forbidden: bot was blocked by the user");
 		then(this.client).should().sendMessage(eq(CHAT_B), anyString());
 		then(this.service).should(never()).deferAll(any(), any(), any());
 		assertThat(output).contains("id=1").doesNotContain(String.valueOf(CHAT_A));
