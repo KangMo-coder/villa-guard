@@ -22,6 +22,14 @@ public record TelegramUpdate(@JsonProperty("update_id") long updateId, @JsonProp
 	@JsonIgnoreProperties(ignoreUnknown = true)
 	public record Message(@JsonProperty("message_id") long messageId, @JsonProperty("date") long date,
 			@JsonProperty("chat") Chat chat, @JsonProperty("text") String text) {
+
+		/** 글(/start 연결 코드가 들어 있음)은 길이만 보여 준다 */
+		@Override
+		public String toString() {
+			return "Message[messageId=" + this.messageId + ", date=" + this.date + ", chat=" + this.chat + ", text="
+					+ ((this.text != null) ? "(가림, " + this.text.length() + "자)" : null) + "]";
+		}
+
 	}
 
 	/**
@@ -30,6 +38,13 @@ public record TelegramUpdate(@JsonProperty("update_id") long updateId, @JsonProp
 	 */
 	@JsonIgnoreProperties(ignoreUnknown = true)
 	public record Chat(@JsonProperty("id") long id, @JsonProperty("type") String type) {
+
+		/** chat_id는 가린다 */
+		@Override
+		public String toString() {
+			return "Chat[id=(가림), type=" + this.type + "]";
+		}
+
 	}
 
 }

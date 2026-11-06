@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.BDDMockito.willThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -23,8 +24,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
-import com.villaguard.notification.RetryPolicy.Action;
-import com.villaguard.notification.RetryPolicy.Decision;
 import com.villaguard.support.MutableClock;
 import com.villaguard.support.MySqlTestSupport;
 import com.villaguard.telegram.TelegramApiException;
@@ -35,6 +34,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -131,14 +131,27 @@ class NotificationDispatchDbTest extends MySqlTestSupport {
 		return id;
 	}
 
-	/** PENDING 주민 알림 행. chat_id는 그 주민의 현재 연결 값을 복사(BE-4와 같음) */
+	/**
+	 * PENDING 주민 알림 행. chat_id는 그 주민의 현재 연결 값을 복사(BE-4와 같음).
+	 * created_at은 테스트 시계 기준 1분 전으로 넣는다 (DB 기본값은 실제 현재 시각이라 테스트 시계와 맞지 않음)
+	 */
 	private long pending(String eventId, long userId, LocalDateTime nextAttemptAt) {
+		return pending(eventId, userId, nextAttemptAt, NOW_SECONDS.minusMinutes(1));
+	}
+
+	private long pending(String eventId, long userId, LocalDateTime nextAttemptAt, LocalDateTime createdAt) {
 		this.jdbc.update("""
-				INSERT INTO notification (type, event_id, recipient_user_id, chat_id, next_attempt_at, dedup_key)
-				VALUES ('RESIDENT_INTRUSION', ?, ?, ?, ?, ?)""", eventId, userId, CHATS.get(userId), nextAttemptAt,
-				"RESIDENT_INTRUSION:" + eventId + ":" + userId);
+				INSERT INTO notification (type, event_id, recipient_user_id, chat_id, next_attempt_at, dedup_key, created_at)
+				VALUES ('RESIDENT_INTRUSION', ?, ?, ?, ?, ?, ?)""", eventId, userId, CHATS.get(userId), nextAttemptAt,
+				"RESIDENT_INTRUSION:" + eventId + ":" + userId, createdAt);
 		return this.jdbc.queryForObject("SELECT id FROM notification WHERE dedup_key = ?", Long.class,
 				"RESIDENT_INTRUSION:" + eventId + ":" + userId);
+	}
+
+	/** 테스트 이벤트 알림 중 SENT 개수 */
+	private int sentCount() {
+		return this.jdbc.queryForObject("SELECT COUNT(*) FROM notification WHERE event_id LIKE ? AND status = 'SENT'",
+				Integer.class, PREFIX + "%");
 	}
 
 	private long duePending(long userId) {
@@ -232,8 +245,8 @@ class NotificationDispatchDbTest extends MySqlTestSupport {
 	}
 
 	@Test
-	@DisplayName("일시적 실패: PENDING, 횟수 1, 30초 뒤 다시, last_error에 토큰·chat_id 없음")
-	void transientRetry() {
+	@DisplayName("일시적 실패(장애): PENDING, 횟수 1, 쉬는 시각(30초) + 1초 뒤로, last_error에 토큰·chat_id 없음")
+	void outageKeepsPending() {
 		long id = duePending(3L);
 		willThrow(new TelegramApiException(Kind.TRANSIENT, 502, null, "텔레그램 sendMessage 실패 (502): HTTP 502"))
 			.given(this.client)
@@ -244,23 +257,76 @@ class NotificationDispatchDbTest extends MySqlTestSupport {
 		Map<String, Object> row = row(id);
 		assertThat(row).containsEntry("status", "PENDING")
 			.containsEntry("attempt_count", 1)
-			.containsEntry("next_attempt_at", NOW_SECONDS.plusSeconds(30))
+			.containsEntry("next_attempt_at", NOW_SECONDS.plusSeconds(31))
 			.containsEntry("last_error", "텔레그램 sendMessage 실패 (502): HTTP 502");
 		assertThat((String) row.get("last_error")).doesNotContain("920100003").doesNotContain(TOKEN);
 	}
 
 	@Test
-	@DisplayName("일시적 실패 5번째는 FAILED")
-	void transientFifthFails() {
+	@DisplayName("장애가 길어져 같은 행이 10번 실패해도 FAILED가 되지 않음 (횟수만 10)")
+	void outageNeverFails() {
 		long id = duePending(3L);
-		this.jdbc.update("UPDATE notification SET attempt_count = 4 WHERE id = ?", id);
 		willThrow(new TelegramApiException(Kind.TRANSIENT, null, null, "텔레그램 sendMessage 실패 (네트워크): HttpTimeoutException"))
 			.given(this.client)
 			.sendMessage(anyLong(), anyString());
+		NotificationDispatcher dispatcher = newDispatcher();
 
-		newDispatcher().runOnce();
+		for (int i = 0; i < 10; i++) {
+			dispatcher.runOnce();
+			// 가장 긴 쉬는 시간(5분) + 1초보다 길게
+			this.clock.advance(Duration.ofMinutes(6));
+		}
 
-		assertThat(row(id)).containsEntry("status", "FAILED").containsEntry("attempt_count", 5);
+		assertThat(row(id)).containsEntry("status", "PENDING").containsEntry("attempt_count", 10);
+	}
+
+	@Test
+	@DisplayName("장애가 풀리면 쌓인 알림이 모두 간다 (묶음 20개보다 많아도)")
+	void backlogIsFlushedAfterOutage() {
+		List<Long> ids = new ArrayList<>();
+		for (int i = 0; i < 7; i++) {
+			String eventId = event(Duration.ofSeconds(30));
+			for (long userId : CHATS.keySet()) {
+				ids.add(pending(eventId, userId, NOW_SECONDS.minusSeconds(1)));
+			}
+		}
+		TelegramApiException outage = new TelegramApiException(Kind.TRANSIENT, 502, null, "텔레그램 sendMessage 실패 (502)");
+		willThrow(outage).willThrow(outage).willThrow(outage).willDoNothing().given(this.client)
+			.sendMessage(anyLong(), anyString());
+		NotificationDispatcher dispatcher = newDispatcher();
+
+		for (int i = 0; i < 20 && sentCount() < ids.size(); i++) {
+			dispatcher.runOnce();
+			this.clock.advance(Duration.ofMinutes(6));
+		}
+
+		assertThat(sentCount()).isEqualTo(ids.size());
+		then(this.client).should(times(ids.size() + 3)).sendMessage(anyLong(), anyString());
+	}
+
+	@Test
+	@DisplayName("실패한 행은 맨 뒤로: 장애가 풀린 다음 묶음에서 다른 행이 먼저 간다")
+	void failedRowGoesLast() {
+		String eventId = event(Duration.ofSeconds(30));
+		long first = pending(eventId, 3L, NOW_SECONDS.minusSeconds(2));
+		long second = pending(eventId, 4L, NOW_SECONDS.minusSeconds(1));
+		willThrow(new TelegramApiException(Kind.TRANSIENT, 502, null, "텔레그램 sendMessage 실패 (502)")).willDoNothing()
+			.given(this.client)
+			.sendMessage(anyLong(), anyString());
+		NotificationDispatcher dispatcher = newDispatcher();
+
+		dispatcher.runOnce();
+		assertThat((LocalDateTime) row(first).get("next_attempt_at"))
+			.isAfter((LocalDateTime) row(second).get("next_attempt_at"));
+		this.clock.advance(Duration.ofSeconds(32));
+		dispatcher.runOnce();
+
+		InOrder order = inOrder(this.client);
+		order.verify(this.client).sendMessage(eq(920100003L), anyString());
+		order.verify(this.client).sendMessage(eq(920100004L), anyString());
+		order.verify(this.client).sendMessage(eq(920100003L), anyString());
+		assertThat(row(first)).containsEntry("status", "SENT");
+		assertThat(row(second)).containsEntry("status", "SENT");
 	}
 
 	@Test
@@ -280,7 +346,7 @@ class NotificationDispatchDbTest extends MySqlTestSupport {
 	}
 
 	@Test
-	@DisplayName("설정 문제(401): PENDING, 횟수 그대로, 1분 뒤")
+	@DisplayName("설정 문제(401): PENDING, 횟수는 보낸 만큼 +1(진단용), 쉬는 시각(1분) + 1초 뒤로")
 	void configKeepsPending() {
 		long id = duePending(3L);
 		this.jdbc.update("UPDATE notification SET attempt_count = 2 WHERE id = ?", id);
@@ -291,12 +357,12 @@ class NotificationDispatchDbTest extends MySqlTestSupport {
 		newDispatcher().runOnce();
 
 		assertThat(row(id)).containsEntry("status", "PENDING")
-			.containsEntry("attempt_count", 2)
-			.containsEntry("next_attempt_at", NOW_SECONDS.plusMinutes(1));
+			.containsEntry("attempt_count", 3)
+			.containsEntry("next_attempt_at", NOW_SECONDS.plusMinutes(1).plusSeconds(1));
 	}
 
 	@Test
-	@DisplayName("429: retry_after 뒤, 횟수 그대로")
+	@DisplayName("429: PENDING, 횟수 +1, retry_after + 1초 뒤로")
 	void tooManyRequests() {
 		long id = duePending(3L);
 		willThrow(new TelegramApiException(Kind.TRANSIENT, 429, Duration.ofSeconds(12), "텔레그램 sendMessage 실패 (429)"))
@@ -306,19 +372,43 @@ class NotificationDispatchDbTest extends MySqlTestSupport {
 		newDispatcher().runOnce();
 
 		assertThat(row(id)).containsEntry("status", "PENDING")
-			.containsEntry("attempt_count", 0)
-			.containsEntry("next_attempt_at", NOW_SECONDS.plusSeconds(12));
+			.containsEntry("attempt_count", 1)
+			.containsEntry("next_attempt_at", NOW_SECONDS.plusSeconds(13));
 	}
 
 	@Test
-	@DisplayName("만든 지 오래된 PENDING도 보낸다 (D-10 v2.13)")
-	void oldPendingIsSent() {
+	@DisplayName("감지가 오래전이어도 알림을 만든 지 24시간이 안 됐으면 보낸다 (지연 도착, D-10 v2.13)")
+	void oldEventIsSent() {
 		long id = pending(event(Duration.ofDays(3)), 3L, NOW_SECONDS.minusDays(3));
 
 		newDispatcher().runOnce();
 
 		then(this.client).should().sendMessage(eq(920100003L), contains("(72시간 전)"));
 		assertThat(row(id)).containsEntry("status", "SENT");
+	}
+
+	@Test
+	@DisplayName("알림을 만든 지 정확히 24시간이면 보낸다")
+	void exactly24HoursIsSent() {
+		long id = pending(event(Duration.ofDays(1)), 3L, NOW_SECONDS.minusDays(1), NOW_SECONDS.minusHours(24));
+
+		newDispatcher().runOnce();
+
+		assertThat(row(id)).containsEntry("status", "SENT");
+	}
+
+	@Test
+	@DisplayName("알림을 만든 지 24시간이 넘으면 보내지 않고 FAILED, 고정 문구, 횟수 그대로")
+	void over24HoursIsFailed() {
+		long id = pending(event(Duration.ofDays(1)), 3L, NOW_SECONDS.minusDays(1),
+				NOW_SECONDS.minusHours(24).minusSeconds(1));
+
+		newDispatcher().runOnce();
+
+		then(this.client).should(never()).sendMessage(anyLong(), anyString());
+		assertThat(row(id)).containsEntry("status", "FAILED")
+			.containsEntry("last_error", NotificationSendService.STALE_ERROR)
+			.containsEntry("attempt_count", 0);
 	}
 
 	@Test
@@ -344,17 +434,14 @@ class NotificationDispatchDbTest extends MySqlTestSupport {
 
 		// 앞 작업자가 늦게 결과를 남기려 함
 		assertThat(this.service.recordSent(id, tokenA, this.clock.nowKst())).isZero();
-		assertThat(this.service.recordFailure(id, tokenA, new Decision(Action.FAIL, null, true), "늦은 실패",
-				this.clock.nowKst()))
-			.isZero();
+		assertThat(this.service.recordFailed(id, tokenA, "늦은 실패")).isZero();
+		assertThat(this.service.recordRetry(id, tokenA, this.clock.nowKst().plusMinutes(1), "늦은 장애")).isZero();
 		assertThat(row(id)).containsEntry("status", "PENDING").containsEntry("next_attempt_at", tokenB);
 
 		// 뒤 작업자의 결과는 기록됨
 		assertThat(this.service.recordSent(id, tokenB, this.clock.nowKst())).isEqualTo(1);
 		assertThat(row(id)).containsEntry("status", "SENT").containsEntry("attempt_count", 1);
-		assertThat(this.service.recordFailure(id, tokenA, new Decision(Action.FAIL, null, true), "늦은 실패",
-				this.clock.nowKst()))
-			.isZero();
+		assertThat(this.service.recordFailed(id, tokenA, "늦은 실패")).isZero();
 		assertThat(row(id)).containsEntry("status", "SENT").containsEntry("last_error", null);
 	}
 

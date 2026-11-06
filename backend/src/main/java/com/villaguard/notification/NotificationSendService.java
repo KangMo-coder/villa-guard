@@ -8,8 +8,6 @@ import java.util.List;
 import java.util.Optional;
 
 import com.villaguard.event.Event;
-import com.villaguard.notification.RetryPolicy.Action;
-import com.villaguard.notification.RetryPolicy.Decision;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -20,8 +18,10 @@ import org.springframework.transaction.annotation.Transactional;
  * <ol>
  * <li>가져오기: 보낼 시각이 된 PENDING 주민 알림을 FOR UPDATE SKIP LOCKED로 잠그고 next_attempt_at을 지금 + 2분으로 미뤄(예약) 커밋한다.
  * 서버가 보내는 중에 죽으면 행은 PENDING 그대로라 2분 뒤에 다시 잡힌다</li>
- * <li>발송 직전 확인: users.telegram_chat_id를 다시 읽어 NULL(해제)이면 FAILED, 바뀌었으면 행의 chat_id를 현재 값으로</li>
- * <li>결과 기록: PENDING이고 예약 시각이 그대로인 행만 바꾼다. 예약이 풀려 다른 작업자가 다시 잡았으면 0행</li>
+ * <li>발송 직전 확인: 알림을 만든 지 24시간이 넘었으면 보내지 않고 FAILED. users.telegram_chat_id를 다시 읽어 NULL(해제)이면 FAILED,
+ * 바뀌었으면 행의 chat_id를 현재 값으로. 예약 조건 안에서 판단하므로 다른 작업자가 보내는 중인 행을 바꾸지 않는다</li>
+ * <li>결과 기록: PENDING이고 예약 시각이 그대로인 행만 바꾼다. 예약이 풀려 다른 작업자가 다시 잡았으면 0행.
+ * attempt_count는 sendMessage를 부른 횟수(진단용)라 결과와 관계없이 1 올린다</li>
  * </ol>
  * 시각은 모두 초 단위로 잘라 쓴다. next_attempt_at은 DATETIME(초)이라 소수점이 있는 값을 넣으면 MySQL이 반올림해서,
  * 예약 시각 비교(next_attempt_at = 예약 시각)가 같은 시각인데도 맞지 않게 된다.
@@ -34,6 +34,15 @@ public class NotificationSendService {
 
 	/** 발송 직전 확인에서 연결 해제를 발견했을 때 last_error */
 	static final String UNLINKED_ERROR = "텔레그램 연결 해제됨";
+
+	/**
+	 * 알림을 만든 지(created_at) 이 시간이 넘도록 못 보냈으면 보내지 않고 FAILED. 정확히 24시간이면 보낸다.
+	 * 장애가 길어져도 늦게라도 보내되(D-10 v2.13) 끝없이 쌓이지 않게 하는 상한 (원모 확인 예정)
+	 */
+	static final Duration STALE_AFTER = Duration.ofHours(24);
+
+	/** 24시간이 지나 보내지 않았을 때 last_error */
+	static final String STALE_ERROR = "24시간 안에 보내지 못함";
 
 	/** notification.last_error VARCHAR(500) */
 	private static final int LAST_ERROR_MAX = 500;
@@ -61,12 +70,18 @@ public class NotificationSendService {
 	}
 
 	/**
-	 * 발송 직전 확인. 보낼 수 있으면 보낼 값을 돌려준다. 예약이 풀렸거나 이미 처리됐거나 연결 해제(FAILED로 기록)면 비어 있다.
+	 * 발송 직전 확인. 보낼 수 있으면 보낼 값을 돌려준다. 예약이 풀렸거나 이미 처리됐으면, 또는 24시간 지남·연결 해제(FAILED로 기록,
+	 * 보내지 않았으므로 attempt_count는 그대로)면 비어 있다.
 	 */
 	@Transactional(isolation = Isolation.READ_COMMITTED)
 	public Optional<DispatchItem> prepare(long id, LocalDateTime reservedUntil) {
 		Notification notification = this.repository.findReserved(id, reservedUntil).orElse(null);
 		if (notification == null) {
+			return Optional.empty();
+		}
+		LocalDateTime now = seconds(LocalDateTime.now(this.clock));
+		if (notification.getCreatedAt().plus(STALE_AFTER).isBefore(now)) {
+			this.repository.markFailed(id, reservedUntil, 0, STALE_ERROR);
 			return Optional.empty();
 		}
 		Long currentChatId = notification.getRecipient().getTelegramChatId();
@@ -89,19 +104,23 @@ public class NotificationSendService {
 	}
 
 	/**
-	 * 발송 실패. FAIL이면 FAILED, 그 밖에는 PENDING 그대로 now + delay에 다시. 바뀐 행 수를 돌려준다.
+	 * 최종 실패(400·403 등): FAILED. attempt_count +1. 바뀐 행 수를 돌려준다.
 	 *
 	 * @param error 실패 사유. TelegramApiException 메시지(토큰을 가렸고 chat_id 없음)만 넘긴다
 	 */
 	@Transactional(isolation = Isolation.READ_COMMITTED)
-	public int recordFailure(long id, LocalDateTime reservedUntil, Decision decision, String error,
-			LocalDateTime now) {
-		int increment = decision.countAttempt() ? 1 : 0;
-		String lastError = truncate(error);
-		if (decision.action() == Action.FAIL) {
-			return this.repository.markFailed(id, reservedUntil, increment, lastError);
-		}
-		return this.repository.retryAt(id, reservedUntil, seconds(now).plus(decision.delay()), increment, lastError);
+	public int recordFailed(long id, LocalDateTime reservedUntil, String error) {
+		return this.repository.markFailed(id, reservedUntil, 1, truncate(error));
+	}
+
+	/**
+	 * 장애·429·설정 문제: PENDING 그대로 nextAttemptAt에 다시. attempt_count +1. 바뀐 행 수를 돌려준다.
+	 *
+	 * @param error 실패 사유. TelegramApiException 메시지(토큰을 가렸고 chat_id 없음)만 넘긴다
+	 */
+	@Transactional(isolation = Isolation.READ_COMMITTED)
+	public int recordRetry(long id, LocalDateTime reservedUntil, LocalDateTime nextAttemptAt, String error) {
+		return this.repository.retryAt(id, reservedUntil, seconds(nextAttemptAt), 1, truncate(error));
 	}
 
 	/** 작업자가 쉬게 되어 보내지 못한 행을 nextAttemptAt으로 미룬다 (횟수는 그대로) */

@@ -25,11 +25,13 @@ import org.springframework.stereotype.Component;
  * 주민 침입 알림 발송 작업자 (Transactional Outbox, contracts 5장, tables.md 3.13). 1초마다 한 번 돈다.
  * <ul>
  * <li>보낼 시각이 된 PENDING 주민 알림을 최대 20개 가져와 2분 예약하고(NotificationSendService), 트랜잭션 밖에서 하나씩 보낸다.
- * 오래된 PENDING도 그대로 보낸다(D-10 v2.13)</li>
+ * 오래된 PENDING도 보낸다(D-10 v2.13). 알림을 만든 지 24시간이 넘은 것만 발송 직전 확인에서 정리한다</li>
  * <li>간격: 보낼 때마다 50ms 이상, 같은 채팅은 1초 이상 (텔레그램 발송 속도 제한)</li>
  * <li>예약 만료 30초 전이 지나면 남은 행은 보내지 않고 둔다. 예약이 풀리면 다시 잡힌다</li>
  * <li>문구는 보내기 직전 시각으로 만든다. 재시도 때도 다시 계산한다</li>
- * <li>실패 처리는 RetryPolicy. 설정 문제(401·404)와 429는 작업자 전체가 쉬고, 묶음의 남은 행도 그 뒤로 미룬다</li>
+ * <li>실패 처리는 RetryPolicy. 일시적 실패(장애)·429·설정 문제(401·404)는 작업자 전체가 쉬고, 묶음의 남은 행은 쉬는 시각으로,
+ * 실패한 행은 쉬는 시각 + 1초로 미룬다(맨 뒤로: 그 행만의 문제여도 다른 알림을 막지 않게)</li>
+ * <li>장애가 이어지면 쉬는 시간이 30초·1분·2분·5분으로 늘고, 한 건이라도 성공하면 처음으로 돌아간다</li>
  * <li>예상 못 한 예외가 나면 그 행은 기록하지 않고 넘어간다. 예약이 풀리면 다시 잡힌다</li>
  * </ul>
  * 로그에는 알림 id·실패 종류만 남기고 토큰·chat_id는 남기지 않는다. 같은 쉬는 이유는 처음 한 번만 남긴다.
@@ -54,6 +56,9 @@ public class NotificationDispatcher {
 
 	static final String RECOVERED_LOG = "텔레그램 발송이 다시 정상입니다";
 
+	/** 실패한 행을 묶음의 남은 행보다 뒤로 보내는 간격 */
+	static final Duration FAILED_ROW_DELAY = Duration.ofSeconds(1);
+
 	/** 기다리기 (테스트에서는 시계만 앞으로 보냄) */
 	@FunctionalInterface
 	interface Sleeper {
@@ -72,8 +77,11 @@ public class NotificationDispatcher {
 
 	private final Sleeper sleeper;
 
-	/** 이 시각 전까지는 가져오지 않는다 (설정 문제·429). 쉬지 않으면 null */
+	/** 이 시각 전까지는 가져오지 않는다 (장애·429·설정 문제). 쉬지 않으면 null */
 	private LocalDateTime pausedUntil;
+
+	/** 연속 장애 횟수 (일시적 실패마다 +1, 성공하면 0). 쉬는 시간을 정한다 */
+	private int consecutiveOutages;
 
 	/** 지금 이어지고 있는 쉬는 이유 (같은 로그를 반복하지 않으려고) */
 	private String currentProblem;
@@ -163,6 +171,7 @@ public class NotificationDispatcher {
 			return failed(item, e);
 		}
 		this.service.recordSent(item.id(), item.reservedUntil(), now());
+		this.consecutiveOutages = 0;
 		if (this.currentProblem != null) {
 			log.info(RECOVERED_LOG);
 			this.currentProblem = null;
@@ -171,23 +180,32 @@ public class NotificationDispatcher {
 	}
 
 	private boolean failed(DispatchItem item, TelegramApiException e) {
-		Decision decision = RetryPolicy.decide(e, item.attemptCount());
+		if (RetryPolicy.isOutage(e)) {
+			this.consecutiveOutages++;
+		}
+		Decision decision = RetryPolicy.decide(e, this.consecutiveOutages);
 		LocalDateTime failedAt = now();
-		this.service.recordFailure(item.id(), item.reservedUntil(), decision, e.getMessage(), failedAt);
 		if (!decision.pausesDispatcher()) {
-			log.info("알림 발송 실패 id={} {} ({}) → {}: {}", item.id(), e.kind(), e.httpStatus(), decision.action(),
-					e.getMessage());
+			this.service.recordFailed(item.id(), item.reservedUntil(), e.getMessage());
+			log.info("알림 발송 실패 id={} {} ({}) → FAILED: {}", item.id(), e.kind(), e.httpStatus(), e.getMessage());
 			return true;
 		}
 		this.pausedUntil = failedAt.plus(decision.delay());
+		this.service.recordRetry(item.id(), item.reservedUntil(), this.pausedUntil.plus(FAILED_ROW_DELAY),
+				e.getMessage());
 		String problem = e.kind() + ":" + e.httpStatus();
 		if (!problem.equals(this.currentProblem)) {
 			this.currentProblem = problem;
-			log.warn("텔레그램 발송 {}초 쉼 ({}): {}", decision.delay().toSeconds(),
-					(e.kind() == TelegramApiException.Kind.CONFIG) ? "봇 토큰을 확인해 주세요" : "텔레그램 속도 제한",
-					e.getMessage());
+			log.warn("텔레그램 발송 쉼 ({}초부터, {}): {}", decision.delay().toSeconds(), reason(e), e.getMessage());
 		}
 		return false;
+	}
+
+	private static String reason(TelegramApiException e) {
+		if (e.kind() == TelegramApiException.Kind.CONFIG) {
+			return "봇 토큰을 확인해 주세요";
+		}
+		return RetryPolicy.isOutage(e) ? "텔레그램 연결 장애, 풀릴 때까지 늘려 가며 쉼" : "텔레그램 속도 제한";
 	}
 
 	/** 발송 간격을 지킨다. 기다리는 중에 멈추면(interrupt) false */

@@ -23,7 +23,6 @@ import java.util.Optional;
 
 import com.villaguard.event.EventAction;
 import com.villaguard.event.EventLevel;
-import com.villaguard.notification.RetryPolicy.Action;
 import com.villaguard.support.MutableClock;
 import com.villaguard.telegram.TelegramApiException;
 import com.villaguard.telegram.TelegramApiException.Kind;
@@ -32,6 +31,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
@@ -82,6 +82,17 @@ class NotificationDispatcherTest {
 			given(this.service.prepare(item.id(), TOKEN)).willReturn(Optional.of(item));
 		}
 		given(this.service.claim(anyInt())).willReturn(new ClaimedBatch(ids, TOKEN), new ClaimedBatch(List.of(), null));
+	}
+
+	/** 실행할 때마다 그 시각 기준으로 새로 예약한 행 하나를 돌려준다 (시계를 몇 분씩 넘기는 테스트용) */
+	private void claimsFreshEachRun(long id, long chatId) {
+		given(this.service.claim(anyInt()))
+			.willAnswer((invocation) -> new ClaimedBatch(List.of(id), this.clock.nowKst().plusMinutes(2)));
+		given(this.service.prepare(eq(id), any())).willAnswer((invocation) -> {
+			LocalDateTime token = invocation.getArgument(1);
+			return Optional.of(new DispatchItem(id, token, chatId, 0, "e0000000-0000-4000-8000-00000000000" + id,
+					EventLevel.SUSPECT, EventAction.INTRUSION_ATTEMPT, "201호 현관", NOW.minusSeconds(30)));
+		});
 	}
 
 	@Test
@@ -149,7 +160,7 @@ class NotificationDispatcherTest {
 	}
 
 	@Test
-	@DisplayName("설정 문제(401·404): 그 행과 묶음의 남은 행을 1분 뒤로 미루고, 1분 동안은 가져오지 않음")
+	@DisplayName("설정 문제(401·404): 그 행은 쉬는 시각 + 1초(맨 뒤), 남은 행은 1분 뒤로 미루고 1분 동안은 가져오지 않음")
 	void configPausesDispatcher() {
 		claims(item(1, CHAT_A), item(2, CHAT_B), item(3, CHAT_B));
 		willThrow(new TelegramApiException(Kind.CONFIG, 401, null, "텔레그램 sendMessage 실패 (401): Unauthorized"))
@@ -159,8 +170,7 @@ class NotificationDispatcherTest {
 		this.dispatcher.runOnce();
 
 		then(this.service).should()
-			.recordFailure(eq(1L), eq(TOKEN), eq(new RetryPolicy.Decision(Action.DEFER, Duration.ofMinutes(1), false)),
-					anyString(), eq(NOW));
+			.recordRetry(1L, TOKEN, NOW.plusMinutes(1).plusSeconds(1), "텔레그램 sendMessage 실패 (401): Unauthorized");
 		then(this.service).should().deferAll(List.of(2L, 3L), TOKEN, NOW.plusMinutes(1));
 		then(this.client).should(never()).sendMessage(eq(CHAT_B), anyString());
 
@@ -183,6 +193,7 @@ class NotificationDispatcherTest {
 
 		this.dispatcher.runOnce();
 
+		then(this.service).should().recordRetry(eq(1L), eq(TOKEN), eq(NOW.plusSeconds(13)), anyString());
 		then(this.service).should().deferAll(List.of(2L), TOKEN, NOW.plusSeconds(12));
 		this.clock.advance(Duration.ofSeconds(11));
 		this.dispatcher.runOnce();
@@ -201,16 +212,15 @@ class NotificationDispatcherTest {
 		this.dispatcher.runOnce();
 
 		then(this.service).should()
-			.recordFailure(eq(1L), eq(TOKEN), eq(new RetryPolicy.Decision(Action.FAIL, null, true)),
-					eq("텔레그램 sendMessage 실패 (403): Forbidden: bot was blocked by the user"), any());
+			.recordFailed(1L, TOKEN, "텔레그램 sendMessage 실패 (403): Forbidden: bot was blocked by the user");
 		then(this.client).should().sendMessage(eq(CHAT_B), anyString());
 		then(this.service).should(never()).deferAll(any(), any(), any());
 		assertThat(output).contains("id=1").doesNotContain(String.valueOf(CHAT_A));
 	}
 
 	@Test
-	@DisplayName("502 같은 일시적 실패는 그 행만 재시도로 기록하고, 작업자는 쉬지 않고 나머지 행을 계속 보냄")
-	void transientContinues() {
+	@DisplayName("502 같은 일시적 실패는 장애로 보고 작업자가 30초 쉰다. 그 행은 PENDING으로 맨 뒤, 남은 행은 30초 뒤로")
+	void outagePausesDispatcher() {
 		claims(item(1, CHAT_A), item(2, CHAT_B));
 		willThrow(new TelegramApiException(Kind.TRANSIENT, 502, null, "텔레그램 sendMessage 실패 (502): HTTP 502"))
 			.given(this.client)
@@ -219,15 +229,75 @@ class NotificationDispatcherTest {
 		this.dispatcher.runOnce();
 
 		then(this.service).should()
-			.recordFailure(eq(1L), eq(TOKEN),
-					eq(new RetryPolicy.Decision(Action.RETRY, Duration.ofSeconds(30), true)), anyString(), eq(NOW));
-		then(this.client).should().sendMessage(eq(CHAT_B), anyString());
-		then(this.service).should().recordSent(eq(2L), eq(TOKEN), any());
-		then(this.service).should(never()).deferAll(any(), any(), any());
+			.recordRetry(1L, TOKEN, NOW.plusSeconds(31), "텔레그램 sendMessage 실패 (502): HTTP 502");
+		then(this.service).should(never()).recordFailed(anyLong(), any(), any());
+		then(this.service).should().deferAll(List.of(2L), TOKEN, NOW.plusSeconds(30));
+		then(this.client).should(never()).sendMessage(eq(CHAT_B), anyString());
 
-		// 쉬지 않으므로 다음 실행에서 바로 다시 가져온다
+		this.clock.advance(Duration.ofSeconds(29));
 		this.dispatcher.runOnce();
-		then(this.service).should(times(2)).claim(anyInt());
+		then(this.service).should(times(1)).claim(anyInt());
+	}
+
+	@Test
+	@DisplayName("장애가 이어지면 쉬는 시간이 30초 → 1분 → 2분 → 5분, 그 뒤는 5분 유지")
+	void outagePauseGrows() {
+		claimsFreshEachRun(1L, CHAT_A);
+		willThrow(new TelegramApiException(Kind.TRANSIENT, null, null, "텔레그램 sendMessage 실패 (네트워크)"))
+			.given(this.client)
+			.sendMessage(anyLong(), anyString());
+
+		List<Duration> pauses = new ArrayList<>();
+		ArgumentCaptor<LocalDateTime> next = ArgumentCaptor.forClass(LocalDateTime.class);
+		for (int i = 0; i < 6; i++) {
+			LocalDateTime failedAt = this.clock.nowKst();
+			this.dispatcher.runOnce();
+			then(this.service).should(times(i + 1)).recordRetry(eq(1L), any(), next.capture(), anyString());
+			Duration pause = Duration.between(failedAt, next.getValue()).minusSeconds(1);
+			pauses.add(pause);
+			this.clock.advance(pause.plusSeconds(1));
+		}
+
+		assertThat(pauses).containsExactly(Duration.ofSeconds(30), Duration.ofMinutes(1), Duration.ofMinutes(2),
+				Duration.ofMinutes(5), Duration.ofMinutes(5), Duration.ofMinutes(5));
+	}
+
+	@Test
+	@DisplayName("한 건이라도 성공하면 쉬는 시간은 처음(30초)으로. '다시 정상' 로그는 한 번")
+	void successResetsOutage(CapturedOutput output) {
+		claimsFreshEachRun(1L, CHAT_A);
+		TelegramApiException outage = new TelegramApiException(Kind.TRANSIENT, 502, null, "텔레그램 sendMessage 실패 (502)");
+		willThrow(outage).willThrow(outage).willDoNothing().willThrow(outage).given(this.client)
+			.sendMessage(anyLong(), anyString());
+
+		this.dispatcher.runOnce();
+		this.clock.advance(Duration.ofSeconds(31));
+		this.dispatcher.runOnce();
+		this.clock.advance(Duration.ofSeconds(61));
+		this.dispatcher.runOnce();
+		this.clock.advance(Duration.ofSeconds(2));
+		LocalDateTime failedAt = this.clock.nowKst();
+		this.dispatcher.runOnce();
+
+		then(this.service).should()
+			.recordRetry(eq(1L), any(), eq(failedAt.plusSeconds(31)), eq("텔레그램 sendMessage 실패 (502)"));
+		assertThat(output.getOut().split(NotificationDispatcher.RECOVERED_LOG, -1)).hasSize(2);
+	}
+
+	@Test
+	@DisplayName("같은 장애는 쉼 로그를 한 번만 남긴다")
+	void outageLoggedOnce(CapturedOutput output) {
+		claimsFreshEachRun(1L, CHAT_A);
+		willThrow(new TelegramApiException(Kind.TRANSIENT, 502, null, "텔레그램 sendMessage 실패 (502): 장애중"))
+			.given(this.client)
+			.sendMessage(anyLong(), anyString());
+
+		for (int i = 0; i < 5; i++) {
+			this.dispatcher.runOnce();
+			this.clock.advance(Duration.ofMinutes(6));
+		}
+
+		assertThat(output.getOut().split("장애중", -1)).hasSize(2);
 	}
 
 	@Test
@@ -240,7 +310,8 @@ class NotificationDispatcherTest {
 		this.dispatcher.runOnce();
 
 		then(this.service).should(never()).recordSent(eq(1L), any(), any());
-		then(this.service).should(never()).recordFailure(eq(1L), any(), any(), any(), any());
+		then(this.service).should(never()).recordFailed(eq(1L), any(), any());
+		then(this.service).should(never()).recordRetry(eq(1L), any(), any(), any());
 		then(this.service).should(never()).deferAll(any(), any(), any());
 		then(this.client).should().sendMessage(eq(CHAT_B), anyString());
 		then(this.service).should().recordSent(eq(2L), eq(TOKEN), any());

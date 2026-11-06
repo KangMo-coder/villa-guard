@@ -18,4 +18,19 @@ public record TelegramLinkStart(String status, String deepLink, OffsetDateTime e
 		return new TelegramLinkStart(TelegramLinkStatus.Value.PENDING.name(), deepLink, KstTime.toApi(expiresAt));
 	}
 
+	/** 딥링크의 연결 코드(start= 뒤)는 가린다. 로그에 찍혀도 남이 그 코드로 연결하지 못하게 */
+	@Override
+	public String toString() {
+		return "TelegramLinkStart[status=" + this.status + ", deepLink=" + maskCode(this.deepLink) + ", expiresAt="
+				+ this.expiresAt + "]";
+	}
+
+	static String maskCode(String deepLink) {
+		if (deepLink == null) {
+			return null;
+		}
+		int start = deepLink.indexOf("start=");
+		return (start < 0) ? deepLink : deepLink.substring(0, start + "start=".length()) + "(가림)";
+	}
+
 }

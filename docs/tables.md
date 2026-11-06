@@ -288,7 +288,7 @@
 | recipient_user_id | BIGINT | FK → users | 주민 알림일 때만 |
 | chat_id | BIGINT | NN | **실제로 보낸 수신처**. 주민은 그 시점의 `users.telegram_chat_id`, 운영자는 설정값 |
 | status | VARCHAR(10) | NN, 기본 `PENDING`, CHECK | `PENDING` \| `SENT` \| `FAILED`. `SENT` ⇔ `sent_at` 있음 |
-| attempt_count | INT | NN, 기본 0 | 텔레그램에 실제로 보내 본 횟수 (봇 토큰 오류·429는 세지 않음, 아래 재시도) |
+| attempt_count | INT | NN, 기본 0 | `sendMessage`를 부른 횟수(결과와 관계없이, 진단용). 이 횟수로 `FAILED`가 되지는 않음 |
 | next_attempt_at | DATETIME | NN | 다음 시도 시각 (재시도 간격) |
 | sent_at | DATETIME | | 텔레그램 접수 성공 시각. `received_at`과 빼서 발송 지연 측정 |
 | last_error | VARCHAR(500) | | |
@@ -302,8 +302,9 @@
 | `OPERATOR_CAMERA_DOWN` [Should] | camera | NULL (장애마다 새로 생김. 반복 방지는 `camera.health_status`) |
 | `OPERATOR_CAMERA_RECOVERED` [Should] | camera | NULL |
 
-- **상태 전이**: 일시적 실패(네트워크·5xx·429)와 봇 토큰 오류(401·404)는 `PENDING`을 유지하고 `next_attempt_at`을 미룹니다. 재시도 횟수 초과나 연결 해제·봇 차단(403) 같은 최종 실패만 `FAILED`로 둡니다. 발송 작업자는 `status = 'PENDING' AND next_attempt_at <= 지금`만 조회합니다(`idx_notification_pending`).
-- **재시도 (BE-9)**: 네트워크·5xx는 `attempt_count`를 올리고 다시 보냅니다. 첫 시도를 포함해 최대 5번 보냄(재시도는 4번: 30초·1분·2분·5분 뒤). 5번째도 실패하면 `FAILED`입니다. 429는 `retry_after` 뒤, 봇 토큰 오류(401·404)는 1분 뒤로 미루고 둘 다 `attempt_count`를 세지 않습니다(토큰을 고치면 쌓인 알림이 늦게라도 나감, D-10 v2.13). 403(봇 차단)은 `FAILED`이고 연결을 자동으로 해제하지 않습니다.
+- **상태 전이**: 일시적 실패(네트워크·5xx)·429·봇 토큰 오류(401·404)는 `PENDING`을 유지하고 `next_attempt_at`을 미룹니다. `FAILED`는 최종 실패(400·봇 차단 403), 연결 해제, 알림을 만든 지 24시간이 지난 경우뿐입니다. 발송 작업자는 `status = 'PENDING' AND next_attempt_at <= 지금`만 조회합니다(`idx_notification_pending`).
+- **재시도 (BE-9)**: 일시적 실패(네트워크·5xx, 발송 중 409)는 알림 하나의 실패가 아니라 텔레그램 쪽 장애로 봅니다. 알림은 `PENDING` 그대로 두고 발송 작업자 전체가 연속 장애 횟수에 따라 30초·1분·2분·5분 쉬며(그 뒤는 5분 유지), 한 건이라도 성공하면 처음(30초)으로 돌아갑니다. 429는 `retry_after`, 봇 토큰 오류(401·404)는 1분 동안 작업자 전체가 쉽니다. 쉬게 만든 행은 쉬는 시각 + 1초, 묶음의 남은 행은 쉬는 시각으로 미뤄서 실패한 행이 다음 묶음의 맨 뒤로 갑니다. 횟수로 `FAILED`가 되지 않으므로 장애가 길어져도 풀리면 쌓인 알림이 나갑니다(D-10 v2.13). 403(봇 차단)은 `FAILED`이고 연결을 자동으로 해제하지 않습니다.
+- **24시간 정리 (BE-9)**: 알림을 만든 지(`created_at`) 24시간이 넘도록 못 보낸 `PENDING`은 발송 직전 확인에서 보내지 않고 `FAILED`(`last_error` "24시간 안에 보내지 못함")로 둡니다. 정확히 24시간이면 보냅니다. 예약한 행 안에서 판단하므로 다른 작업자가 보내는 중인 행은 바꾸지 않습니다(24시간은 원모 확인 예정).
 - **발송 작업자의 예약 (BE-9)**: `SELECT ... FOR UPDATE SKIP LOCKED LIMIT 20`으로 가져와 `next_attempt_at`을 지금 + 2분으로 미뤄(예약) 커밋한 뒤 트랜잭션 밖에서 보냅니다. 결과는 `PENDING`이고 `next_attempt_at`이 예약 시각 그대로인 행만 바꿔서, 예약이 풀려 다른 작업자가 다시 잡은 행은 덮어쓰지 않습니다. 시각은 컬럼 정밀도(초)에 맞게 잘라 씁니다. 서버가 보내는 중에 죽으면 2분 뒤 다시 잡히고, 텔레그램이 이미 받은 뒤였다면 한 번 더 갈 수 있습니다.
 - **`last_error`**: 텔레그램 오류 설명이나 "텔레그램 연결 해제됨"만 넣고 토큰·`chat_id`는 넣지 않습니다(500자에서 자름). 성공해도 지우지 않아 재시도 뒤 성공한 것을 알 수 있습니다.
 - **발송 직전 수신처 확인**: 행을 만들 때 `chat_id`를 복사해 두고, 보내기 직전에 `users.telegram_chat_id`를 다시 읽습니다. NULL(연결 해제)이면 보내지 않고 `FAILED`, 바뀌었으면 현재 값으로 보냅니다.
@@ -397,7 +398,7 @@ ORDER BY v.created_at;
 
 | 버전 | 일자 | 내용 | 작성 |
 |---|---|---|---|
-| v0.6 | 2026-11-06 | BE-9 반영: 3.4 `used_at`(무효화 포함)·`expires_at` 10분, 3.8 `received_at` 용도(D-10 v2.13), 3.13 재시도·발송 작업자 예약·`last_error`·`attempt_count` | 서호진 |
+| v0.6 | 2026-11-06 | BE-9 반영: 3.4 `used_at`(무효화 포함)·`expires_at` 10분, 3.8 `received_at` 용도(D-10 v2.13), 3.13 재시도(일시적 실패는 작업자 전체가 쉼, 횟수로 `FAILED` 안 됨)·24시간 정리·발송 작업자 예약·`last_error`·`attempt_count`(`sendMessage` 호출 횟수) | 서호진 |
 | v0.5 | 2026-11-03 | BE-4 반영: 3.13 5분 재발송 제한의 경계(정확히 5분이면 발송)·알림 상태 무관, 동시 요청 처리 방식(영역 행 잠금 + READ COMMITTED, PATCH는 이벤트 행 잠금). 1.2 동시 요청 처리 행 추가 | 서호진 |
 | v0.4 | 2026-10-31 | BE-7 반영: 스키마는 Flyway V1(`V1__schema.sql`)으로 적용하고 `schema.sql`은 V1 시점 기준 문서(A5, 파일 표), 테스트 DB는 Testcontainers MySQL(A6), 시드 위치(기본·샘플, 6장). 3.13 5분 재발송 제한 기준 확정 표시(결정 문서 v2.9) | 남주연 |
 | v0.3 | 2026-10-22 | 서호진 리뷰 반영: 시간대 규칙(1장), 5분 재발송 제한 기준·알림 상태 전이·발송 직전 수신처 확인·dedup 처리(3.13, 1.2), 텔레그램 계정 연결 담당 서호진(3.4), 5장 확인 결과 | 남주연 |

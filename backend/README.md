@@ -80,7 +80,7 @@ SPRING_PROFILES_ACTIVE=local ./gradlew bootRun         # Windows PowerShell: $en
 
 ## 환경 변수 (배포)
 
-배포에서는 프로필 없이 실행하고 아래 값을 모두 환경 변수(`infra/deploy/.env`)로 넣습니다. 하나라도 없으면 기동하지 않습니다.
+배포에서는 프로필 없이 실행하고 아래 값을 환경 변수(`infra/deploy/.env`)로 넣습니다. **선택**이라고 적은 값 말고는 하나라도 없으면 기동하지 않습니다.
 
 | 이름 | 설명 |
 |---|---|
@@ -88,6 +88,9 @@ SPRING_PROFILES_ACTIVE=local ./gradlew bootRun         # Windows PowerShell: $en
 | `DB_USER`, `DB_PASSWORD` | DB 계정 |
 | `JWT_SECRET` | JWT 서명 키(HS256), 32바이트 이상 임의 문자열 |
 | `WORKER_API_KEY` | AI 워커 키(`X-Worker-Key`), 32자 이상 임의 문자열 (contracts 1.1) |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME` | **선택.** 시연용 봇의 토큰과 사용자 이름. 둘 중 하나라도 없으면 텔레그램 꺼짐(앱은 기동, 연결 시작은 503). 아래 "텔레그램 (BE-9)" |
+| `FRONT_URL` | **선택.** 주민 웹 주소(알림 링크). 텔레그램을 켜면 필수(없으면 기동 실패) |
+| `TELEGRAM_OPERATOR_CHAT_ID` | **선택.** 운영자 알림 수신처. 비우면 운영자 알림을 만들지 않음 |
 
 배포에서도 기동할 때 Flyway가 스키마와 기본 시드를 적용합니다(`spring.flyway.enabled: true`가 기본값). 그래서 DB에 연결되지 않으면 앱이 뜨지 않고, `DB_USER` 계정에는 `villa_guard`의 테이블 생성·변경 권한이 필요합니다(앱 계정 하나로 운영, #61 리뷰).
 
@@ -214,22 +217,28 @@ contracts 1.2·api-conventions 4장: API 시각은 ISO 8601 한국 시간 초 �
 - `TelegramPoller`가 전용 스레드 하나에서 `getUpdates`(대기 25초)를 반복합니다. 텔레그램이 꺼져 있으면 만들지 않습니다.
 - offset은 DB에 저장하지 않고 메모리에만 둡니다. 재시작하면 마지막 묶음이 한 번 더 올 수 있지만 `/start`를 다시 처리해도 결과가 같아서(이미 연결됨) 괜찮습니다. 이때 주민은 "이미 연결돼 있어요" 안내를 한 번 더 받을 수 있습니다.
 - 한 메시지 처리에서 오류가 나면 건너뛰고 다음으로 넘어갑니다(주민은 Start를 다시 누르면 됨).
-- 쉬는 시간: 401·404(토큰 오류) 1분, 409(같은 토큰으로 다른 곳에서 polling 중) 경고 후 30초, 네트워크·5xx 5초, 429는 `retry_after`. 같은 문제는 처음 한 번만 로그를 남기고 풀리면 한 번 알립니다.
+- 쉬는 시간: 401·404(토큰 오류)와 400류 최종 실패(요청 자체가 잘못돼 바로 다시 불러도 같음) 1분, 409(같은 토큰으로 다른 곳에서 polling 중) 경고 후 30초, 네트워크·5xx 5초, 429는 `retry_after`. 같은 문제는 처음 한 번만 로그를 남기고 풀리면 한 번 알립니다.
 - 테스트는 `app.telegram.polling-enabled: false`(application-test.yml)로 polling을 끕니다.
 
 ### 발송 작업자
 
-- `NotificationDispatcher`가 1초마다 `PENDING`이고 보낼 시각이 된 주민 알림(`RESIDENT_INTRUSION`)을 최대 20개 가져와 보냅니다. 오래된 `PENDING`도 그대로 보냅니다(D-10 v2.13). 텔레그램이 꺼져 있으면 만들지 않고, 테스트는 `app.telegram.dispatcher-enabled: false`로 끕니다.
+- `NotificationDispatcher`가 1초마다 `PENDING`이고 보낼 시각이 된 주민 알림(`RESIDENT_INTRUSION`)을 최대 20개 가져와 보냅니다. 오래된 `PENDING`도 보냅니다(D-10 v2.13). 알림을 만든 지 24시간이 넘은 것만 보내지 않고 `FAILED`로 정리합니다. 텔레그램이 꺼져 있으면 만들지 않고, 테스트는 `app.telegram.dispatcher-enabled: false`로 끕니다.
 
 | 단계 | 트랜잭션 (READ COMMITTED) | 내용 |
 |---|---|---|
 | 가져오기 | `SELECT ... FOR UPDATE SKIP LOCKED LIMIT 20` → `next_attempt_at` = 지금 + 2분(예약) → 커밋 | 다른 작업자가 잠근 행은 건너뜀. 예약한 행은 2분 동안 다시 안 잡힘 |
-| 발송 직전 확인 | 행마다. `users.telegram_chat_id`를 다시 읽음 | 해제(NULL)면 `FAILED`("텔레그램 연결 해제됨"), 바뀌었으면 행의 `chat_id`를 현재 값으로 |
+| 발송 직전 확인 | 행마다. `created_at`과 `users.telegram_chat_id`를 다시 읽음 | 만든 지 24시간이 넘었으면 `FAILED`("24시간 안에 보내지 못함"), 해제(NULL)면 `FAILED`("텔레그램 연결 해제됨"), 바뀌었으면 행의 `chat_id`를 현재 값으로. 둘 다 보내지 않았으므로 `attempt_count`는 그대로 |
 | 보내기 | 트랜잭션 밖 | 문구는 보내기 직전 시각으로 만듦. 50ms 간격, 같은 채팅은 1초 간격 |
 | 결과 기록 | 행마다. `PENDING`이고 `next_attempt_at` = 예약 시각인 행만 | 예약이 풀려 다른 작업자가 다시 잡은 행이면 0행이라 덮어쓰지 않음 |
 
 - 예약 시각은 초 단위로 잘라 씁니다. `next_attempt_at`은 `DATETIME`(초)이라 소수점이 있으면 MySQL이 반올림해서, 결과 기록 조건이 같은 시각인데도 맞지 않습니다.
-- 재시도: 네트워크·5xx는 30초·1분·2분·5분 뒤(5번째 실패는 `FAILED`), 429는 `retry_after` 뒤, 봇 토큰 오류(401·404)는 1분 뒤. 429·토큰 오류는 `attempt_count`를 세지 않고 작업자 전체가 그만큼 쉽니다. 403(봇 차단)은 `FAILED`이고 연결을 자동으로 해제하지 않습니다(tables.md 3.13).
+- 실패 처리(tables.md 3.13):
+    - 일시적 실패(네트워크·5xx, 발송 중 409)는 텔레그램 쪽 장애로 보고 알림을 `PENDING`으로 둔 채 작업자 전체가 쉽니다. 연속 장애 횟수에 따라 30초 → 1분 → 2분 → 5분, 그 뒤는 5분 유지이고, 한 건이라도 성공하면 처음으로 돌아갑니다. 횟수로 `FAILED`가 되지 않아서 장애가 풀리면 쌓인 알림이 나갑니다.
+    - 429는 `retry_after`, 봇 토큰 오류(401·404)는 1분 동안 작업자 전체가 쉽니다.
+    - 쉬게 만든 행은 쉬는 시각 + 1초로, 묶음의 남은 행은 쉬는 시각으로 미뤄서 실패한 행이 다음 묶음의 맨 뒤로 갑니다(그 행만의 문제여도 다른 알림을 막지 않게).
+    - 최종 실패(400·403 봇 차단)는 그 알림만 `FAILED`이고 작업자는 계속 보냅니다. 403이어도 연결을 자동으로 해제하지 않습니다.
+    - `attempt_count`는 `sendMessage`를 부른 횟수(결과와 관계없이, 진단용)입니다.
+    - 같은 쉬는 이유는 로그를 한 번만 남기고, 풀리면 "다시 정상"을 한 번 남깁니다.
 - 예약 만료 30초 전이 지나면 남은 행은 보내지 않고 둡니다. 예상 못 한 오류가 난 행도 기록하지 않고 넘어가서, 예약이 풀리면 다시 잡힙니다.
 - 시각은 주입한 `Clock`(`common/time/ClockConfig`)으로 읽어 테스트에서 고정합니다.
 
@@ -238,4 +247,5 @@ contracts 1.2·api-conventions 4장: API 시각은 ISO 8601 한국 시간 초 �
 - 텔레그램이 메시지를 받은 뒤 결과를 기록하기 전에 서버가 죽거나 응답 시간이 초과되면, 예약이 풀린 뒤 **같은 알림이 한 번 더 갈 수 있습니다**(architecture.md 7장 "별도로 고려").
 - 발송 직전 확인과 실제 발송 사이에 주민이 연결을 해제하면, 그 알림 한 건은 **이전 chat으로 갈 수 있습니다**.
 - CAUTION 알림을 받을지(`caution_alert_enabled`)는 **알림 작업을 만든 시점(이벤트 수신 때)** 기준입니다. 그 뒤에 설정을 끄더라도 이미 만든 알림은 보냅니다.
+- 알림을 만든 지 24시간이 넘도록 못 보내면(장애가 그만큼 길었던 경우) 보내지 않습니다. 24시간은 `NotificationSendService.STALE_AFTER` 상수이고 원모님 확인 예정입니다.
 - 알림 제목은 아직 이벤트 등급(`event.level`)으로 정합니다. 등급 상향을 구현하면 알림 행을 만든 시점의 등급(`notification.level`, V2)으로 바꿉니다.
