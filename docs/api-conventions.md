@@ -141,6 +141,7 @@ contracts 1.3과 같은 형식을 씁니다.
 | 413 | `PAYLOAD_TOO_LARGE` | 업로드 크기 초과 |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | 지원하지 않는 Content-Type ("지원하지 않는 요청 형식이에요.") |
 | 500 | `INTERNAL_ERROR` | 서버 오류 |
+| 503 | `SERVICE_UNAVAILABLE` | 서버 설정이 없어 지금 쓸 수 없는 기능. 예: 텔레그램 봇 토큰·이름이 없을 때 U07 연결 시작 (BE-9) |
 
 ### 6.3 업무 규칙 코드
 

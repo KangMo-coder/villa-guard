@@ -77,4 +77,9 @@ public class TelegramLinkCode extends AssignedIdEntity<String> {
 		return this.usedAt;
 	}
 
+	/** 연결에 썼다고 기록한다. 이후 이 코드로는 연결하지 않는다 (tables.md 3.4) */
+	public void markUsed(LocalDateTime now) {
+		this.usedAt = now;
+	}
+
 }

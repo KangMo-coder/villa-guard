@@ -17,6 +17,9 @@ app:
     secret: ${JWT_SECRET:local-dev-only-jwt-secret-0123456789abcdef}
   worker:
     api-key: ${WORKER_API_KEY:local-dev-only-worker-key-0123456789abcdef}
+  telegram:
+    # 토큰·봇 이름은 기본값 없음(개발용 봇 값은 각자 환경 변수로). 휴대폰으로 확인할 때는 FRONT_URL을 휴대폰에서 열리는 주소로
+    front-url: ${FRONT_URL:http://localhost:5173}
 
 springdoc:
   # Swagger UI(/swagger-ui.html)가 docs/openapi.yaml을 띄움 (빌드 때 static/openapi.yaml로 복사됨)

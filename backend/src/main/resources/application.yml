@@ -41,6 +41,11 @@ spring:
     property-naming-strategy: SNAKE_CASE
     # 값이 없는 필드도 빼지 않고 null로 보냄 (api-conventions 4장)
     default-property-inclusion: always
+  task:
+    scheduling:
+      pool:
+        # @Scheduled 스레드: 알림 발송 작업자 + 카메라 끊김 점검 (SchedulingConfig)
+        size: 2
 
 app:
   jwt:
@@ -51,6 +56,16 @@ app:
   worker:
     # AI 워커 전용 키 X-Worker-Key. 32자 이상 (contracts 1.1)
     api-key: ${WORKER_API_KEY}
+  telegram:
+    # 토큰이나 봇 이름 중 하나라도 비어 있으면 텔레그램 꺼짐: polling·발송 안 함, POST /api/me/telegram은 503. 앱은 정상 기동
+    # 개발용 봇과 시연용 봇은 토큰이 다름. 같은 토큰으로 두 곳에서 polling하지 않기
+    bot-token: ${TELEGRAM_BOT_TOKEN:}
+    # 봇 사용자 이름(@ 없이). 딥링크 https://t.me/{봇 이름}?start={코드}
+    bot-username: ${TELEGRAM_BOT_USERNAME:}
+    # 운영자 알림 수신처(D-10). 비어 있으면 운영자 알림을 만들지 않음
+    operator-chat-id: ${TELEGRAM_OPERATOR_CHAT_ID:}
+    # 알림 링크 {FRONT_URL}/events/{event_id} (contracts 5장). 텔레그램을 켜면 필수
+    front-url: ${FRONT_URL:}
 
 springdoc:
   # 배포에서는 Swagger를 끈다. 로컬 프로필에서만 켬

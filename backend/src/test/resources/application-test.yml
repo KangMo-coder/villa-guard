@@ -4,3 +4,8 @@ app:
     secret: test-only-jwt-secret-0123456789abcdefghij
   worker:
     api-key: test-only-worker-key-0123456789abcdefghij
+  telegram:
+    # 텔레그램을 켠 DB 테스트(TelegramDbTestSupport)에서도 실제 Bot API로 polling·발송하지 않게 끈다
+    # (발송 작업자는 NotificationDispatchDbTest가 직접 만들어 부른다)
+    polling-enabled: false
+    dispatcher-enabled: false

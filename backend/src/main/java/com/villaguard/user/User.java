@@ -90,6 +90,21 @@ public class User {
 		this.tokenVersion++;
 	}
 
+	/**
+	 * 텔레그램 계정을 연결한다 (BE-9, 아키텍처 흐름 C). chat_id와 연결 시각은 함께만 있다(ck_users_telegram_pair).
+	 * 한 텔레그램 계정은 한 사용자에만 연결된다(uk_users_telegram_chat_id). 연결 코드 확인은 호출하는 쪽에서 한다.
+	 */
+	public void linkTelegram(long chatId, LocalDateTime linkedAt) {
+		this.telegramChatId = chatId;
+		this.telegramLinkedAt = linkedAt;
+	}
+
+	/** 텔레그램 연결을 해제한다 (BE-9, U07). 이후 알림은 발송 직전 확인에서 걸러진다(tables.md 3.13) */
+	public void unlinkTelegram() {
+		this.telegramChatId = null;
+		this.telegramLinkedAt = null;
+	}
+
 	public Long getId() {
 		return this.id;
 	}
