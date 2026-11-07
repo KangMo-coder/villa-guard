@@ -21,6 +21,7 @@ import com.villaguard.operator.ZoneService;
 import com.villaguard.security.JwtConfig;
 import com.villaguard.security.JwtTokenProvider;
 import com.villaguard.security.SecurityConfig;
+import com.villaguard.telegram.TelegramLinkService;
 import com.villaguard.user.Building;
 import com.villaguard.user.Role;
 import com.villaguard.user.Unit;
@@ -118,6 +119,9 @@ public abstract class WebSecurityTestSupport {
 
 	@MockitoBean
 	protected ClipPlaybackService clipPlaybackService;
+	/** 텔레그램 연결 컨트롤러(BE-9)의 서비스 */
+	@MockitoBean
+	protected TelegramLinkService telegramLinkService;
 
 	protected User resident;
 

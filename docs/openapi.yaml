@@ -230,6 +230,7 @@ paths:
         - 코드 유효기간은 10분입니다. 한 번만 쓸 수 있습니다
         - 다시 발급하면 그 사용자의 이전 미사용 코드는 무효가 됩니다
         - 이미 연결된 상태면 `409 TELEGRAM_ALREADY_LINKED`입니다. 다른 텔레그램 계정으로 바꾸려면 먼저 해제합니다
+        - 서버에 텔레그램 봇 설정(토큰·봇 이름)이 없으면 `503 SERVICE_UNAVAILABLE`입니다(api-conventions 6.2). 상태 조회·해제는 그대로 동작합니다
         허용 역할: RESIDENT. 운영자가 호출하면 `403 FORBIDDEN`입니다(운영자 수신처는 설정값, D-10).
       operationId: startTelegramLink
       security:
@@ -254,6 +255,15 @@ paths:
               example:
                 code: TELEGRAM_ALREADY_LINKED
                 message: 이미 텔레그램이 연결되어 있어요. 해제 후 다시 연결해 주세요.
+        '503':
+          description: 서버에 텔레그램 봇 설정이 없음 (`SERVICE_UNAVAILABLE`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: SERVICE_UNAVAILABLE
+                message: 텔레그램 알림을 지금 사용할 수 없어요. 운영자에게 문의해 주세요.
     get:
       tags: [주민]
       summary: U07 텔레그램 연결 상태
@@ -1912,7 +1922,7 @@ components:
         received_at:
           type: string
           format: date-time
-          description: 백엔드 수신 시각. `started_at`과 1분 이상 차이 나면 지연 도착(D-10)
+          description: 백엔드 수신 시각. 알림 발송 지연 측정에 씁니다. 알림의 'N분 전'은 발송 시각과 `started_at`의 차이입니다(D-10 v2.13)
           examples: ["2026-11-02T22:14:06+09:00"]
         confidence:
           type: [number, 'null']

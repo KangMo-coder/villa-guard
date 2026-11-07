@@ -81,7 +81,7 @@ SPRING_PROFILES_ACTIVE=local ./gradlew bootRun         # Windows PowerShell: $en
 
 ## 환경 변수 (배포)
 
-배포에서는 프로필 없이 실행하고 아래 값을 모두 환경 변수(`infra/deploy/.env`)로 넣습니다. 하나라도 없으면 기동하지 않습니다.
+배포에서는 프로필 없이 실행하고 아래 값을 환경 변수(`infra/deploy/.env`)로 넣습니다. **선택**이라고 적은 값 말고는 하나라도 없으면 기동하지 않습니다.
 
 | 이름 | 설명 |
 |---|---|
@@ -90,7 +90,10 @@ SPRING_PROFILES_ACTIVE=local ./gradlew bootRun         # Windows PowerShell: $en
 | `JWT_SECRET` | JWT 서명 키(HS256), 32바이트 이상 임의 문자열 |
 | `WORKER_API_KEY` | AI 워커 키(`X-Worker-Key`), 32자 이상 임의 문자열 (contracts 1.1) |
 | `CLIP_S3_BUCKET` | 클립 저장 S3 버킷 이름 (BE-9, D-14). 액세스 키는 넣지 않습니다. EC2 인스턴스 프로파일로 접근 |
-| `AWS_REGION` | (선택) S3 리전. 없으면 AWS SDK가 EC2 인스턴스 메타데이터에서 찾습니다 |
+| `AWS_REGION` | **선택.** S3 리전. 없으면 AWS SDK가 EC2 인스턴스 메타데이터에서 찾습니다 |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME` | **선택.** 시연용 봇의 토큰과 사용자 이름. 둘 중 하나라도 없으면 텔레그램 꺼짐(앱은 기동, 연결 시작은 503). 아래 "텔레그램 (BE-9)" |
+| `FRONT_URL` | **선택.** 주민 웹 주소(알림 링크). 텔레그램을 켜면 필수(없으면 기동 실패) |
+| `TELEGRAM_OPERATOR_CHAT_ID` | **선택.** 운영자 알림 수신처. 비우면 운영자 알림을 만들지 않음 |
 
 배포에서도 기동할 때 Flyway가 스키마와 기본 시드를 적용합니다(`spring.flyway.enabled: true`가 기본값). 그래서 DB에 연결되지 않으면 앱이 뜨지 않고, `DB_USER` 계정에는 `villa_guard`의 테이블 생성·변경 권한이 필요합니다(앱 계정 하나로 운영, #61 리뷰).
 
@@ -194,3 +197,77 @@ contracts 1.2·api-conventions 4장: API 시각은 ISO 8601 한국 시간 초 �
 - `OffsetDateTime`은 오프셋을 그대로 유지해 나갑니다(Jackson 3.1). `spring.jackson.time-zone`을 설정하면 바뀌니 설정하지 않습니다. `ApiTimeJsonTest`가 실제 JSON 형식을 고정해 둡니다.
 - 요청에 `Z` 등 다른 오프셋이 와도 `fromApi`가 같은 순간의 한국 시간으로 바꿉니다.
 - JVM 기본 시간대는 `main()`에서 Asia/Seoul로 고정합니다(`KstTime.useAsJvmDefault()`). 배포 이미지 기본값(UTC)과 관계없이 `LocalDateTime.now()`가 KST가 됩니다.
+
+## 텔레그램 (BE-9)
+
+### 환경 변수
+
+아래 값은 **없어도 앱이 기동합니다**. 토큰이나 봇 이름 중 하나라도 없으면 텔레그램 꺼짐으로 보고 polling·발송 작업자를 만들지 않으며, `POST /api/me/telegram`은 `503 SERVICE_UNAVAILABLE`입니다(상태 조회·해제는 그대로 동작). 다른 팀원 로컬과 테스트는 꺼진 상태로 돕니다.
+
+| 이름 | 설명 |
+|---|---|
+| `TELEGRAM_BOT_TOKEN` | Bot API 토큰(BotFather 발급) |
+| `TELEGRAM_BOT_USERNAME` | 봇 사용자 이름(`@` 없이). 딥링크 `https://t.me/{봇 이름}?start={연결 코드}` |
+| `FRONT_URL` | 주민 웹 주소. 알림 링크 `{FRONT_URL}/events/{event_id}`(contracts 5장). 텔레그램을 켜면 필수(없으면 기동 실패). local 프로필 기본값은 `http://localhost:5173` |
+| `TELEGRAM_OPERATOR_CHAT_ID` | 운영자 알림 수신처(D-10, 화면 없이 설정값). 비우면 운영자 알림을 만들지 않음 |
+
+### 토큰 운영 규칙
+
+- 토큰은 환경 변수(`.env`)로만 넣고 레포·로그·이슈에 남기지 않습니다. 앱은 토큰과 운영자 `chat_id`를 로그에 쓰지 않습니다.
+- **개발용 봇과 시연용 봇은 토큰이 다릅니다.** 개발용 토큰은 각자 로컬에만, 시연용 토큰은 EC2 `.env`에만 둡니다. 같은 토큰으로 두 곳에서 polling하면 텔레그램이 한쪽에 409를 주고 `/start` 메시지가 어느 쪽으로 갈지 정해지지 않습니다.
+- `org.springframework.web.client` 로그를 DEBUG로 켜면 Bot API 요청 주소(`/bot<토큰>/...`)에 든 토큰이 그대로 찍힙니다. **배포·시연에서는 켜지 않습니다.**
+- 토큰이 틀리면(Bot API 401·404) 특정 알림의 실패로 보지 않고 발송·polling을 잠깐 쉽니다. 쌓인 알림은 토큰을 고치면 늦게라도 나갑니다(D-10 v2.13).
+
+### 시계
+
+알림의 "N분 전" 표시는 발송 시각(서버 시계)과 감지 시각(`started_at`, 워커 PC 시계)의 차이로 계산합니다(D-10 v2.13). **워커 PC와 서버는 시계를 자동 동기화(NTP)해야 합니다.** 감지 시각이 발송 시각보다 미래로 오면 "N분 전"은 빼고 감지 시각만 씁니다.
+
+### 계정 연결 (U07)
+
+| 요청 | 먼저 잠그는 행 | 이유 |
+|---|---|---|
+| `POST /api/me/telegram` (READ COMMITTED) | 사용자 행 `SELECT ... FOR UPDATE` → 이전 미사용 코드 무효(`used_at`) → 새 코드 INSERT | 같은 사용자가 동시에 눌러도 미사용 코드가 1개만 남게 함 |
+| `DELETE /api/me/telegram` (READ COMMITTED) | 사용자 행 `SELECT ... FOR UPDATE` → `chat_id` 해제, 미사용 코드 무효 | 연결 대기 중이면 연결 취소 |
+| 봇 `/start {코드}` (READ COMMITTED) | 코드의 사용자 id만 잠금 없이 읽음 → 사용자 행 `SELECT ... FOR UPDATE` → 코드 확인 → `chat_id` 저장, 코드 `used_at` | 연결 시작·해제와 같은 순서라 교착이 없고, 같은 코드를 두 채팅이 동시에 눌러도 하나만 연결 |
+
+- 연결 코드는 32자(base64url), 10분 유효, 한 번만 사용합니다(api-conventions 9장).
+- `/start` 결과별 봇 안내: 연결됨, 이미 연결됨(같은 메시지를 다시 받은 경우 포함), 만료(없는 코드·만료·이미 씀·무효, 흐름 C 5번 문구), 이 텔레그램이 다른 계정에 연결됨(코드는 그대로 둠). 코드 없는 `/start`에는 웹에서 연결하라고 안내하고, 그룹 메시지나 다른 글에는 답하지 않습니다.
+
+### long polling
+
+- `TelegramPoller`가 전용 스레드 하나에서 `getUpdates`(대기 25초)를 반복합니다. 텔레그램이 꺼져 있으면 만들지 않습니다.
+- offset은 DB에 저장하지 않고 메모리에만 둡니다. 재시작하면 마지막 묶음이 한 번 더 올 수 있지만 `/start`를 다시 처리해도 결과가 같아서(이미 연결됨) 괜찮습니다. 이때 주민은 "이미 연결돼 있어요" 안내를 한 번 더 받을 수 있습니다.
+- 한 메시지 처리에서 오류가 나면 건너뛰고 다음으로 넘어갑니다(주민은 Start를 다시 누르면 됨).
+- 쉬는 시간: 401·404(토큰 오류)와 400류 최종 실패(요청 자체가 잘못돼 바로 다시 불러도 같음) 1분, 409(같은 토큰으로 다른 곳에서 polling 중) 경고 후 30초, 네트워크·5xx 5초, 429는 `retry_after`. 같은 문제는 처음 한 번만 로그를 남기고 풀리면 한 번 알립니다.
+- 테스트는 `app.telegram.polling-enabled: false`(application-test.yml)로 polling을 끕니다.
+
+### 발송 작업자
+
+- `NotificationDispatcher`가 1초마다 `PENDING`이고 보낼 시각이 된 주민 알림(`RESIDENT_INTRUSION`)을 최대 20개 가져와 보냅니다. 오래된 `PENDING`도 보냅니다(D-10 v2.13). 이벤트 감지 시각(`started_at`)부터 24시간이 넘은 것만 보내지 않고 `FAILED`로 정리합니다(D-10 v2.14). 텔레그램이 꺼져 있으면 만들지 않고, 테스트는 `app.telegram.dispatcher-enabled: false`로 끕니다.
+
+| 단계 | 트랜잭션 (READ COMMITTED) | 내용 |
+|---|---|---|
+| 가져오기 | `SELECT ... FOR UPDATE SKIP LOCKED LIMIT 20` → `next_attempt_at` = 지금 + 2분(예약) → 커밋 | 다른 작업자가 잠근 행은 건너뜀. 예약한 행은 2분 동안 다시 안 잡힘 |
+| 발송 직전 확인 | 행마다. 이벤트 `started_at`과 `users.telegram_chat_id`를 다시 읽음 | 감지 후 24시간이 넘었으면 `FAILED`("감지 후 24시간 안에 보내지 못함"), 해제(NULL)면 `FAILED`("텔레그램 연결 해제됨"), 바뀌었으면 행의 `chat_id`를 현재 값으로. 둘 다 보내지 않았으므로 `attempt_count`는 그대로 |
+| 보내기 | 트랜잭션 밖 | 문구는 보내기 직전 시각으로 만듦. 50ms 간격, 같은 채팅은 1초 간격 |
+| 결과 기록 | 행마다. `PENDING`이고 `next_attempt_at` = 예약 시각인 행만 | 예약이 풀려 다른 작업자가 다시 잡은 행이면 0행이라 덮어쓰지 않음 |
+
+- 예약 시각은 초 단위로 잘라 씁니다. `next_attempt_at`은 `DATETIME`(초)이라 소수점이 있으면 MySQL이 반올림해서, 결과 기록 조건이 같은 시각인데도 맞지 않습니다.
+- 실패 처리(tables.md 3.13):
+    - 일시적 실패(네트워크·5xx, 발송 중 409)는 텔레그램 쪽 장애로 보고 알림을 `PENDING`으로 둔 채 작업자 전체가 쉽니다. 연속 장애 횟수에 따라 30초 → 1분 → 2분 → 5분, 그 뒤는 5분 유지이고, 한 건이라도 성공하면 처음으로 돌아갑니다. 횟수로 `FAILED`가 되지 않아서 장애가 풀리면 쌓인 알림이 나갑니다.
+    - 429는 `retry_after`, 봇 토큰 오류(401·404)는 1분 동안 작업자 전체가 쉽니다.
+    - 쉬게 만든 행은 쉬는 시각 + 1초로, 묶음의 남은 행은 쉬는 시각으로 미뤄서 실패한 행이 다음 묶음의 맨 뒤로 갑니다(그 행만의 문제여도 다른 알림을 막지 않게).
+    - 최종 실패(400·403 봇 차단)는 그 알림만 `FAILED`이고 작업자는 계속 보냅니다. 403이어도 연결을 자동으로 해제하지 않고, `last_error` 앞에 "봇 차단: "을 붙여 운영자가 알림이 안 가는 세대를 찾을 수 있게 합니다.
+    - `attempt_count`는 `sendMessage`를 부른 횟수(결과와 관계없이, 진단용)입니다.
+    - 같은 쉬는 이유는 로그를 한 번만 남기고, 풀리면 "다시 정상"을 한 번 남깁니다.
+- 예약 만료 30초 전이 지나면 남은 행은 보내지 않고 둡니다. 예상 못 한 오류가 난 행도 기록하지 않고 넘어가서, 예약이 풀리면 다시 잡힙니다.
+- 시각은 주입한 `Clock`(`common/time/ClockConfig`, Asia/Seoul)으로 읽어 테스트에서 고정합니다. JVM 기본 시간대가 UTC인 배포 이미지에서도 한국 시간으로 계산됩니다(`NotificationTimeZoneTest`).
+
+한계:
+
+- 텔레그램이 메시지를 받은 뒤 결과를 기록하기 전에 서버가 죽거나 응답 시간이 초과되면, 예약이 풀린 뒤 **같은 알림이 한 번 더 갈 수 있습니다**(architecture.md 7장 "별도로 고려").
+- `sendMessage`도 polling과 같은 읽기 시간 제한(35초)을 씁니다. 텔레그램이 메시지를 이미 받았는데 응답이 늦어 시간 초과가 나면 일시적 실패로 보고 다시 보내므로, **재시도 때 같은 알림이 한 번 더 갈 수 있습니다**.
+- 발송 직전 확인과 실제 발송 사이에 주민이 연결을 해제하면, 그 알림 한 건은 **이전 chat으로 갈 수 있습니다**.
+- CAUTION 알림을 받을지(`caution_alert_enabled`)는 **알림 작업을 만든 시점(이벤트 수신 때)** 기준입니다. 그 뒤에 설정을 끄더라도 이미 만든 알림은 보냅니다.
+- 감지 시각부터 24시간이 넘도록 못 보낸 알림은 보내지 않습니다(장애가 그만큼 길었거나 워커 장애로 이벤트가 늦게 도착한 경우, D-10 v2.14). 24시간은 `NotificationSendService.STALE_AFTER` 상수입니다. 못 보낸 알림 건수 안내는 Should로 남겨 둡니다.
+- 알림 제목은 아직 이벤트 등급(`event.level`)으로 정합니다. 등급 상향을 구현하면 알림 행을 만든 시점의 등급(`notification.level`, V2)으로 바꿉니다.

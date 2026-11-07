@@ -27,6 +27,11 @@ public enum ErrorCode {
 	VERDICT_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 판정한 이벤트예요."),
 	/** A06 영역 생성: 같은 zone_id가 이미 있음 (zone_id는 운영자 입력) */
 	ZONE_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 있는 영역 ID예요."),
+	/** 이미 텔레그램이 연결된 사용자가 연결 시작 (api-conventions 6.3, BE-9). 문구는 openapi 예시 */
+	TELEGRAM_ALREADY_LINKED(HttpStatus.CONFLICT, "이미 텔레그램이 연결되어 있어요. 해제 후 다시 연결해 주세요."),
+	// 공통 코드 (api-conventions 6.2)
+	/** 서버 설정이 없어 지금 쓸 수 없는 기능. 예: 텔레그램 봇 토큰·이름 없음 (api-conventions 6.2, BE-9) */
+	SERVICE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "지금은 이 기능을 사용할 수 없어요."),
 	/**
 	 * (워커) 클립 50MB 초과 (contracts 3.3, BE-9). 문구는 openapi 예시.
 	 * Spring 7의 HttpStatus 413 이름은 CONTENT_TOO_LARGE라서 코드 이름은 계약대로 PAYLOAD_TOO_LARGE로 직접 둔다
