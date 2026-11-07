@@ -27,8 +27,11 @@ public enum ErrorCode {
 	VERDICT_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 판정한 이벤트예요."),
 	/** A06 영역 생성: 같은 zone_id가 이미 있음 (zone_id는 운영자 입력) */
 	ZONE_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 있는 영역 ID예요."),
-	// PAYLOAD_TOO_LARGE(413)는 클립 업로드(BE-9)에서 contracts 문구와 함께 추가.
-	// Spring 7의 HttpStatus 413 이름은 CONTENT_TOO_LARGE라서 업로드 크기 초과는 직접 PAYLOAD_TOO_LARGE로 매핑해야 함
+	/**
+	 * (워커) 클립 50MB 초과 (contracts 3.3, BE-9). 문구는 openapi 예시.
+	 * Spring 7의 HttpStatus 413 이름은 CONTENT_TOO_LARGE라서 코드 이름은 계약대로 PAYLOAD_TOO_LARGE로 직접 둔다
+	 */
+	PAYLOAD_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "클립은 50MB 이하만 올릴 수 있습니다"),
 	INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "서버 오류가 발생했어요. 잠시 후 다시 시도해 주세요.");
 
 	private final HttpStatus status;

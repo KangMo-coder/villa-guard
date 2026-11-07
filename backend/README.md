@@ -12,7 +12,8 @@ docker compose up -d                                   # MySQL 8.4 (localhost:33
 SPRING_PROFILES_ACTIVE=local ./gradlew bootRun         # Windows PowerShell: $env:SPRING_PROFILES_ACTIVE="local"; ./gradlew bootRun
 ```
 
-- `local` 프로필은 DB 접속 정보·JWT 키·워커 키에 개발용 기본값이 있어서 환경 변수 없이 뜹니다. 기본값은 로컬 전용입니다.
+- `local` 프로필은 DB 접속 정보·JWT 키·워커 키·클립 재생 URL 서명 키에 개발용 기본값이 있어서 환경 변수 없이 뜹니다. 기본값은 로컬 전용입니다.
+- 클립은 `backend/data/clips/<event_id>.mp4`에 저장됩니다(`.gitignore`). 아래 '클립 (BE-9)' 참고
 - 앱이 뜰 때 Flyway가 **스키마(V1)·기본 시드(V1.1)·샘플 시드(V1.2)**를 적용합니다. 이미 적용된 버전은 건너뜁니다.
   - DB가 꺼져 있으면 앱이 뜨지 않습니다. 먼저 `docker compose up -d`.
   - DB를 처음 상태로 되돌리려면 `docker compose down -v` → `docker compose up -d` → 앱 다시 기동.
@@ -40,7 +41,7 @@ SPRING_PROFILES_ACTIVE=local ./gradlew bootRun         # Windows PowerShell: $en
 - 이벤트 id는 `e0000000-0000-4000-8000-0000000000NN` (NN = 01~10). 알림 링크 `/events/{event_id}` 진입 확인에 씁니다.
   내용은 `src/main/resources/db/seed-sample/V1_2__seed_sample.sql`의 이벤트 표를 보세요.
 - 시각은 적용한 시점 기준 상대값(10분 전, 1일 전 …)입니다. 날짜를 새로 맞추려면 DB를 초기화하고 다시 기동합니다.
-- 클립은 `clip_key`만 있고 실제 파일은 없습니다(저장·재생 URL은 BE-9).
+- 클립은 `clip_key`만 있고 실제 파일은 없습니다. 키 형식은 BE-9와 같은 `clips/<event_id>.mp4`라서, 재생을 확인하려면 아무 MP4를 `backend/data/clips/<event_id>.mp4`로 복사하거나 워커 클립 업로드(`POST /api/events/{event_id}/clip`)로 올리면 됩니다. 파일이 없으면 재생 API가 404를 줍니다.
 
 ### 테스트
 
@@ -88,6 +89,8 @@ SPRING_PROFILES_ACTIVE=local ./gradlew bootRun         # Windows PowerShell: $en
 | `DB_USER`, `DB_PASSWORD` | DB 계정 |
 | `JWT_SECRET` | JWT 서명 키(HS256), 32바이트 이상 임의 문자열 |
 | `WORKER_API_KEY` | AI 워커 키(`X-Worker-Key`), 32자 이상 임의 문자열 (contracts 1.1) |
+| `CLIP_S3_BUCKET` | 클립 저장 S3 버킷 이름 (BE-9, D-14). 액세스 키는 넣지 않습니다. EC2 인스턴스 프로파일로 접근 |
+| `AWS_REGION` | (선택) S3 리전. 없으면 AWS SDK가 EC2 인스턴스 메타데이터에서 찾습니다 |
 
 배포에서도 기동할 때 Flyway가 스키마와 기본 시드를 적용합니다(`spring.flyway.enabled: true`가 기본값). 그래서 DB에 연결되지 않으면 앱이 뜨지 않고, `DB_USER` 계정에는 `villa_guard`의 테이블 생성·변경 권한이 필요합니다(앱 계정 하나로 운영, #61 리뷰).
 
@@ -135,6 +138,23 @@ SPRING_PROFILES_ACTIVE=local ./gradlew bootRun         # Windows PowerShell: $en
 - **MVP 한계: 운영 중에는 영역의 대상 세대나 위치를 바꾸지 않습니다.** 이벤트의 대상 세대를 따로 저장하지 않고 영역의 현재 매핑(`zone_unit`)으로 판단해서, 기존 영역을 고치면 지난 이벤트도 바뀐 기준으로 보입니다(주민 이벤트 목록·상세 권한, A07 `unit_id` 필터). 반대로 새 영역을 만들면 삭제·사용 중지가 없어 옛 영역이 워커 설정 조회에 남아 계속 감시됩니다. 사용 중지 컬럼(예: `disabled_at`, 설정 조회에서 제외)은 결정 문서에 Could로 남겨 둡니다(#70 리뷰).
 - 판정 동시 요청 테스트(`VerdictConcurrencyDbTest`)는 실제로 커밋하고, 끝나면 시드 이벤트 01의 판정을 지웁니다.
 
+## 클립 (BE-9)
+
+워커가 `POST /api/events/{event_id}/clip`(contracts 3.3)으로 올린 MP4를 저장하고, 주민·운영자에게는 만료되는 재생 URL로만 줍니다.
+
+| | 개발 (`local` 프로필) | 배포 (프로필 없음) |
+|---|---|---|
+| 저장소 (`app.clip.storage`) | 로컬 폴더 `app.clip.local.dir`(기본 `./data`) | S3 `CLIP_S3_BUCKET` (퍼블릭 차단, EC2 인스턴스 프로파일) |
+| 키 (`event.clip_key`) | `clips/<event_id>.mp4` | 같음 |
+| 재생 URL (`clip_url`) | `http://localhost:8080/api/clips/{event_id}?expires=&signature=` (HMAC-SHA256 서명, `CLIP_URL_SECRET`) | S3 서명 URL |
+| 재생 | `GET /api/clips/{event_id}`가 서명·만료 확인 후 파일 전송, Range 요청은 206 | 브라우저가 S3에서 직접 받음 (이 API는 404) |
+
+- **크기**: multipart 파일 50MB·요청 55MB, 메모리에 올리지 않고 임시 파일로 받음(`file-size-threshold: 0B`). 50MB 초과는 `413 PAYLOAD_TOO_LARGE`. Nginx 상한은 60MB이고 Tomcat `max-swallow-size`도 60MB로 맞춰 413 응답 전에 연결이 끊기지 않게 함(architecture 143줄)
+- **입력 확인**: 빈 파일, MP4가 아닌 파일(앞부분 `ftyp` 상자만 확인), `clip_ended_at`이 `clip_started_at`보다 앞섬 → `400 INVALID_REQUEST` + `errors`. 코덱·해상도·fps는 워커 책임이라 보지 않음
+- **저장 순서**: 이벤트 확인(없으면 404, 파일 저장 안 함) → 파일 저장(트랜잭션 밖) → 짧은 트랜잭션에서 이벤트 행 `SELECT ... FOR UPDATE` 후 클립 칸 갱신. 이벤트 상태(OPEN·ENDED)와 관계없이 받고, 다시 올리면 같은 키에 덮어씀
+- **재생 URL 발급**: 이벤트 상세 API(BE-10)가 `ClipUrlIssuer.issue(event)`로 받음. `READY`일 때만 값이 있고 유효시간은 10분(`app.clip.url-ttl`). 만료되면 FE가 상세를 다시 불러 새 URL을 받음
+- 저장소의 삭제 메서드(`ClipStorage.delete`)는 [Should] 30일 삭제(D-11)에서 씀
+
 ## 패키지
 
 ```
@@ -145,6 +165,7 @@ com.villaguard
 ├─ event         이벤트·열람·응답·신고·판정 엔티티, 워커 이벤트 API(POST·PATCH /api/events)와 수신 서비스
 ├─ notification  알림 작업(Outbox) 엔티티, 주민 알림 대상·5분 재발송 제한 판단
 ├─ operator      운영자 API: 신고 목록(A08), 판정, 감시영역(A06), 카메라·세대 조회, 이벤트 조회·확인(A07)
+├─ clip          클립 저장소(로컬·S3), 워커 클립 업로드 API, 재생 URL 발급, 로컬 재생 API(BE-9)
 ├─ telegram      텔레그램 연결 코드 엔티티
 ├─ security      보안 체인, JWT 발급·검증, token_version 확인, 워커 키 필터, 401·403 응답
 ├─ config        설정값(app.jwt, app.worker)

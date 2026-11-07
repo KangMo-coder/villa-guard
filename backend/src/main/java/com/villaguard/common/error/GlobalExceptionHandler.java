@@ -12,6 +12,8 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /**
@@ -48,6 +50,22 @@ public class GlobalExceptionHandler {
 	/** JSON 형식 오류, 타입 불일치(enum 값 오류 등), 경로·쿼리 값 타입 오류 → 400 INVALID_REQUEST */
 	@ExceptionHandler({ HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class })
 	public ResponseEntity<ErrorResponse> handleBadInput(Exception e) {
+		return ResponseEntity.badRequest().body(ErrorResponse.of(ErrorCode.INVALID_REQUEST));
+	}
+
+	/**
+	 * 업로드 크기 초과(multipart 설정: 파일 50MB·요청 55MB) → 413 PAYLOAD_TOO_LARGE (contracts 3.3, BE-9).
+	 * 지금 파일 업로드는 클립뿐이라 클립 문구를 쓴다. 컨트롤러에 가기 전(요청을 읽을 때) 나는 예외라 여기서 처리한다.
+	 */
+	@ExceptionHandler(MaxUploadSizeExceededException.class)
+	public ResponseEntity<ErrorResponse> handleTooLarge(MaxUploadSizeExceededException e) {
+		return ResponseEntity.status(ErrorCode.PAYLOAD_TOO_LARGE.status())
+			.body(ErrorResponse.of(ErrorCode.PAYLOAD_TOO_LARGE));
+	}
+
+	/** multipart 본문이 깨짐(경계 문자열 오류 등) → 400 INVALID_REQUEST. 그대로 두면 500이 됨 */
+	@ExceptionHandler(MultipartException.class)
+	public ResponseEntity<ErrorResponse> handleBadMultipart(MultipartException e) {
 		return ResponseEntity.badRequest().body(ErrorResponse.of(ErrorCode.INVALID_REQUEST));
 	}
 

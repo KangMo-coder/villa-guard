@@ -4,3 +4,9 @@ app:
     secret: test-only-jwt-secret-0123456789abcdefghij
   worker:
     api-key: test-only-worker-key-0123456789abcdefghij
+  clip:
+    storage: local
+    local:
+      dir: ${java.io.tmpdir}/villa-guard-test-clips
+      signing-secret: test-only-clip-url-secret-0123456789abcdef
+      public-base-url: http://localhost:8080

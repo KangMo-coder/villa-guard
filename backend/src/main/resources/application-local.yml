@@ -17,6 +17,15 @@ app:
     secret: ${JWT_SECRET:local-dev-only-jwt-secret-0123456789abcdef}
   worker:
     api-key: ${WORKER_API_KEY:local-dev-only-worker-key-0123456789abcdef}
+  clip:
+    # 로컬 폴더에 저장하고 백엔드 재생 API(GET /api/clips/{event_id})로 재생 (BE-9)
+    storage: ${CLIP_STORAGE:local}
+    local:
+      # backend 폴더에서 실행하면 backend/data/clips/<event_id>.mp4 (.gitignore)
+      dir: ${CLIP_LOCAL_DIR:./data}
+      signing-secret: ${CLIP_URL_SECRET:local-dev-only-clip-url-secret-0123456789}
+      # 브라우저가 백엔드에 닿는 주소. 재생 URL 앞부분이 됨
+      public-base-url: ${CLIP_PUBLIC_BASE_URL:http://localhost:8080}
 
 springdoc:
   # Swagger UI(/swagger-ui.html)가 docs/openapi.yaml을 띄움 (빌드 때 static/openapi.yaml로 복사됨)

@@ -4,6 +4,10 @@
 
 server:
   port: 8080
+  tomcat:
+    # 업로드 크기 초과로 요청을 거절할 때 Tomcat이 남은 본문을 읽어 버리는 상한 (기본 2MB).
+    # 작으면 413 응답 전에 연결을 끊어 워커가 연결 오류(재시도 대상)로 받으므로 Nginx 상한(60MB)과 맞춤 (BE-9)
+    max-swallow-size: 60MB
 
 spring:
   application:
@@ -36,6 +40,13 @@ spring:
     locations: classpath:db/migration,classpath:db/seed-base
     # 운영 DB를 통째로 지우는 flyway clean은 막아 둠 (Spring Boot 기본값과 같음, 명시만 함)
     clean-disabled: true
+  servlet:
+    multipart:
+      # 클립 업로드 (contracts 3.3, architecture 143줄): 파일 50MB, 요청 55MB(시각 파트 등 여유), Nginx는 60MB
+      max-file-size: 50MB
+      max-request-size: 55MB
+      # 메모리에 올리지 않고 바로 임시 파일로 받음 (EC2 t3.small 메모리 절약)
+      file-size-threshold: 0B
   jackson:
     # API 필드 이름은 snake_case (api-conventions 4장)
     property-naming-strategy: SNAKE_CASE
@@ -51,6 +62,15 @@ app:
   worker:
     # AI 워커 전용 키 X-Worker-Key. 32자 이상 (contracts 1.1)
     api-key: ${WORKER_API_KEY}
+  clip:
+    # 클립 저장소 (BE-9, D-14). 배포는 S3(퍼블릭 차단, 서명 URL). EC2 인스턴스 프로파일로 접근해서 액세스 키는 없음
+    storage: ${CLIP_STORAGE:s3}
+    # 재생 URL 유효시간. 만료되면 FE가 상세 API를 다시 불러 새 URL을 받음
+    url-ttl: 10m
+    s3:
+      bucket: ${CLIP_S3_BUCKET:}
+      # 비우면 AWS SDK가 EC2 인스턴스 메타데이터에서 리전을 찾음
+      region: ${AWS_REGION:}
 
 springdoc:
   # 배포에서는 Swagger를 끈다. 로컬 프로필에서만 켬

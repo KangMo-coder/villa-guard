@@ -10,6 +10,8 @@ import javax.crypto.spec.SecretKeySpec;
 
 import com.villaguard.auth.AuthService;
 import com.villaguard.camera.CameraConfigService;
+import com.villaguard.clip.ClipPlaybackService;
+import com.villaguard.clip.ClipUploadService;
 import com.villaguard.event.EventIngestService;
 import com.villaguard.operator.OperatorCatalogService;
 import com.villaguard.operator.OperatorEventService;
@@ -109,6 +111,13 @@ public abstract class WebSecurityTestSupport {
 
 	@MockitoBean
 	protected OperatorEventService operatorEventService;
+
+	// BE-9 클립 업로드·로컬 재생 서비스
+	@MockitoBean
+	protected ClipUploadService clipUploadService;
+
+	@MockitoBean
+	protected ClipPlaybackService clipPlaybackService;
 
 	protected User resident;
 
