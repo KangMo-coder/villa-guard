@@ -82,7 +82,7 @@ zip·영상·라벨 CSV는 레포 밖 폴더에 두고 커밋하지 않습니다
 
 | 파일 | 내용 |
 |---|---|
-| `labels_04.csv` | 04.zip 48클립 다시 표시 (AI-12, 10/30). 150-5·6·152-1~4 `pulling`(xml 누락·경계 오류·walking으로 잘못 붙은 것 수정, 152-2 cam01 summer climbwall→pulling), 151-1~6 `climb_wall` 24클립(성공 1회씩). walking은 146-x·PLACE08만 표시하므로 04.zip에는 없음. **151-x 실패한 시도는 151-1 cam01 spring 1구간만 `attempt=fail`로 표시돼 있고 나머지 24구간은 아직 없음** → 실패 시도 기준(담에 닿은 순간~다시 바깥 땅에 섬, 시도 사이는 비움, #17 10/30)으로 다시 표시하기 전에는 AI-14 학습 입력에 넣지 않음 |
+| `labels_04.csv` | 04.zip 48클립 다시 표시 (AI-12, 10/30). 150-5·6·152-1~4 `pulling`(xml 누락·경계 오류·walking으로 잘못 붙은 것 수정, 152-2 cam01 summer climbwall→pulling), 151-1~6 `climb_wall` 24클립(성공 1회씩). walking은 146-x·PLACE08만 표시하므로 04.zip에는 없음. 151-x 실패한 시도 23구간(19클립)은 `note`에 `attempt=fail` (담에 닿은 순간~다시 바깥 땅에 섬, 시도 사이는 비움, #17 10/30, 11/7 추가) |
 | `labels_place08.csv` | 05.zip PLACE08(153-1~6) 24클립 `step_over` 구간(유나영, AI-11 #15) + 넘기 전후 `walking` 64구간(유나영, AI-13 10/29. xml walking에서 넘기 구간을 뺀 초안을 확인·수정한 행은 `note`에 `src=xml;side=before/after`) + 152-6 cam01·cam02 spring·summer 4클립 `pulling` 구간(강원모) |
 | `labels_01_place01.csv` | 01.zip PLACE01(145-1~6) 24클립 `climb_wall` 구간, C안 재표시 (AI-12, #16). 도움닫기 없음. cam02 일부는 담 뒤에서 일어서는 모습이 가려져 끝을 보이는 범위까지만 잡음(`note`에 표시) |
 | `labels_02_place03.csv` | 02.zip PLACE03(147-1~6) 24클립 `climb_wall` 구간, C안 재표시 (AI-12, #16). 도움닫기는 `note`에 `runup_start`·`runup` |
