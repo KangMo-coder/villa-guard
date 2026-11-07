@@ -12,6 +12,7 @@ import argparse
 import json
 import re
 import threading
+import time
 from datetime import datetime
 from email.parser import BytesParser
 from email.policy import default as email_policy
@@ -226,7 +227,8 @@ def main():
     httpd, state = serve(args.port, args.key, configs)
     print(f"목업 백엔드 http://127.0.0.1:{args.port} (카메라 {list(configs)}) Ctrl+C로 끝")
     try:
-        threading.Event().wait()
+        while True:  # Windows에서는 타임아웃 없는 wait()가 Ctrl+C를 막아서 짧게 끊어 기다린다
+            time.sleep(0.5)
     except KeyboardInterrupt:
         print(f"이벤트 {len(state.events)}, 알림 {len(state.notifications)}, 클립 {len(state.clips)}, "
               f"heartbeat {len(state.heartbeats)}")
