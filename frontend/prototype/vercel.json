@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    {
+      "source": "/events/:event_id",
+      "destination": "/index.html"
+    }
+  ]
+}
