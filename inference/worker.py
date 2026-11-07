@@ -50,9 +50,17 @@ class Clock:
     """영상 안 초 → 실제 시각. --speed로 빨리 돌려도 보내는 시각은 영상 시간 기준"""
 
     def __init__(self, start=None, speed=1.0, realtime=True):
+        self.fixed = start is not None
         self.base = (start or datetime.now(KST)).replace(microsecond=0)
         self.wall0 = time.monotonic()
         self.speed, self.realtime = speed, realtime
+
+    def restart(self):
+        """영상 0초 = 지금. 모델 로드가 끝난 뒤 부른다 (안 그러면 로드 시간만큼 시각이 앞당겨지고 처음 몇 초를 기다리지 않음).
+        --start-at으로 정한 시각은 그대로 두고 대기 기준만 맞춘다"""
+        if not self.fixed:
+            self.base = datetime.now(KST).replace(microsecond=0)
+        self.wall0 = time.monotonic()
 
     def at(self, sec):
         return self.base + timedelta(seconds=float(sec))
@@ -269,6 +277,7 @@ def run_live(args, settings, cfg_src, sink, tracker_factory, clock, heartbeat, l
     name = os.path.basename(args.video)
     tracker = tracker_factory(name, classifier.version)
     buf_t, buf_f, buf_kp, buf_z = (deque(maxlen=win) for _ in range(4))
+    clock.restart()
     t_wall = time.monotonic()
     log(f"[실시간] {name} {reader.width}x{reader.height} {reader.duration_sec:.0f}초, 모델 {classifier.version}, "
         f"시작 시각 {iso(clock.base)}")
@@ -337,6 +346,7 @@ def run_replay(args, settings, sink, tracker_factory, clock, heartbeat, log, sto
     version = rows[0].get("model_version", "replay")
     tracker = tracker_factory(video, version)
     win_sec = settings["window"]["size"] / settings["video"]["target_fps"]
+    clock.restart()
     log(f"[재생] {video} 구간 {len(rows)}개, 모델 {version}, 시작 시각 {iso(clock.base)}, 속도 x{clock.speed}")
     try:
         _replay_loop(rows, clock, stop, sink, tracker, heartbeat, win_sec)
