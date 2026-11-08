@@ -50,7 +50,8 @@ class BackendClient:
         self.session.headers.update({"X-Worker-Key": worker_key})
 
     def call(self, req):
-        """한 번 보낸다 → (상태 코드, 본문). 네트워크 오류면 (None, 오류 이름)"""
+        """한 번 보낸다 → (상태 코드, 본문). 네트워크 오류면 (None, 오류 이름).
+        보낼 파일을 못 열면 (0, 이유): 다시 보내도 같으므로 4xx처럼 버리고 로그만 남긴다"""
         url = self.base + req.path
         try:
             if req.file_path:
@@ -61,6 +62,8 @@ class BackendClient:
                 r = self.session.request(req.method, url, json=req.json_body, timeout=TIMEOUT)
         except requests.RequestException as e:
             return None, type(e).__name__
+        except OSError as e:
+            return 0, f"파일을 열 수 없음 ({type(e).__name__}: {req.file_path})"
         try:
             body = r.json()
         except ValueError:
@@ -68,8 +71,12 @@ class BackendClient:
         return r.status_code, body
 
     def get_json(self, path):
+        return self.get_json_status(path)[1]
+
+    def get_json_status(self, path):
+        """→ (상태 코드, dict 또는 None)"""
         status, body = self.call(Request("GET", path))
-        return body if status == 200 and isinstance(body, dict) else None
+        return status, (body if status == 200 and isinstance(body, dict) else None)
 
 
 def is_retryable(status):
@@ -177,10 +184,14 @@ class Sender(threading.Thread):
                 req = self.q.get(timeout=0.5)
             except queue.Empty:
                 continue
-            if self._send_with_retry(req) == "failed":
-                self._append_outbox(req)
-                last_try = time.time()
-            self.q.task_done()
+            try:
+                if self._send_with_retry(req) == "failed":
+                    self._append_outbox(req)
+                    last_try = time.time()
+            except Exception as e:  # 예상 못 한 오류에도 전송 스레드가 죽지 않게 (뒤 요청이 멈추므로)
+                self.log(f"[전송] {req.label} 처리 중 오류로 버림: {type(e).__name__}: {e}")
+            finally:
+                self.q.task_done()
 
     def drain(self, timeout=60):
         """큐가 빌 때까지 기다린다(종료 전). outbox에 남은 것은 다음 실행에 보낸다"""

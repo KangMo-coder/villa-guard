@@ -178,6 +178,39 @@ class BackendTest(unittest.TestCase):
         self.assertEqual(s.outbox_size(), 0)
         self.assertEqual(len(self.state.log), 1)
 
+    def test_missing_clip_file_does_not_kill_sender(self):
+        s = self.sender()
+        eid = "8f1c2a7e-3b9d-4f4e-9a51-2c6d0e7b1a40"
+        s.submit(Request("POST", "/api/events", json_body=self.event_body(eid)))
+        s.submit(Request("POST", f"/api/events/{eid}/clip", file_path=os.path.join(self.tmp, "none.mp4"),
+                         form={"clip_started_at": "2026-11-07T09:59:55+09:00", "clip_ended_at": "2026-11-07T10:00:35+09:00"}))
+        eid2 = "8f1c2a7e-3b9d-4f4e-9a51-2c6d0e7b1a41"
+        s.submit(Request("POST", "/api/events", json_body=self.event_body(eid2)))
+        s.drain(5)
+        alive = s.is_alive()
+        s.stop()
+        self.assertTrue(alive)
+        self.assertEqual([st for _, st in s.results], [201, 0, 201])  # 클립은 버리고 다음 요청은 나감
+        self.assertEqual(s.outbox_size(), 0)
+        self.assertIn(eid2, self.state.events)
+
+    def test_wrong_worker_key_stops_at_start(self):
+        client = BackendClient(self.base, "wrong-key-0000000000000000000000000")
+        local = os.path.join(self.tmp, "cfg.json")
+        with open(local, "w", encoding="utf-8") as f:
+            json.dump(CONFIG, f)
+        with self.assertRaises(SystemExit) as cm:
+            worker.ConfigSource(client, CAM, local, lambda m: None).load()
+        self.assertIn("WORKER_API_KEY", str(cm.exception))
+        # 실행 중 갱신에서 401이면 멈추지 않고 지금 설정을 유지
+        logs = []
+        src = worker.ConfigSource(BackendClient(self.base, KEY), CAM, "", logs.append)
+        self.assertTrue(src.load())
+        src.client = client
+        self.assertFalse(src.load())
+        self.assertEqual(src.cfg["camera_id"], CAM)
+        self.assertTrue(any("WORKER_API_KEY" in m for m in logs))
+
     def run_worker(self, extra):
         os.environ["WORKER_API_KEY"] = KEY
         args = ["--backend", self.base, "--camera-id", CAM, "--fast", "--no-heartbeat",
@@ -197,6 +230,7 @@ class BackendTest(unittest.TestCase):
             self.assertEqual(ev["status"], "ENDED")
             self.assertTrue(ev["started_at"] <= ev["ended_at"])
             self.assertEqual(len(ev["patches"]), 1)  # 종료 PATCH 한 번
+            self.assertNotIn("confidence", ev["patches"][0])  # 확률이 POST 때와 같으면 보내지 않음
         starts = sorted(ev["started_at"] for ev in self.state.events.values())
         self.assertEqual(starts, ["2026-11-07T10:00:10+09:00", "2026-11-07T10:01:10+09:00"])
         self.assertTrue(all(st < 400 for _, _, st, _ in self.state.log))

@@ -96,8 +96,15 @@ class ConfigSource:
         self.loaded_at = time.monotonic()
         cfg, source = None, None
         if self.client is not None:
-            cfg = self.client.get_json(f"/api/cameras/{self.camera_id}/config")
+            status, cfg = self.client.get_json_status(f"/api/cameras/{self.camera_id}/config")
             source = "백엔드"
+            if status in (401, 403):
+                msg = (f"백엔드가 워커 키를 거부했어요({status}). WORKER_API_KEY가 백엔드 .env 값과 같은지 확인하세요. "
+                       "이대로면 이벤트가 하나도 저장되지 않아요")
+                if self.cfg is None:
+                    raise SystemExit(msg)  # 시작할 때는 멈춘다 (로컬 설정으로 넘어가면 알림이 조용히 안 감)
+                self.log(f"[설정] {msg}")
+                return False
         if cfg is None and self.local_path:
             with open(self.local_path, encoding="utf-8") as f:
                 cfg = json.load(f)
@@ -125,6 +132,7 @@ class EventSink:
         self.clipper, self.log = clipper, log
         self.record_path = record_path
         self.started = {}  # event_id → started_at 문자열 (PATCH에서 ended_at ≥ started_at 보장)
+        self.sent_conf = {}  # event_id → POST로 보낸 confidence (바뀌었을 때만 PATCH에 넣음, contracts 3.2)
         self.n_open = self.n_close = 0
 
     def _record(self, kind, body):
@@ -139,6 +147,7 @@ class EventSink:
     def on_open(self, ev):
         started = iso(self.clock.at(ev["start_sec"]))
         self.started[ev["event_id"]] = started
+        self.sent_conf[ev["event_id"]] = round(float(ev["max_prob"]), 3)
         body = {"event_id": ev["event_id"], "camera_id": self.camera_id, "zone_id": ev["zone_id"],
                 "level": ev["level"], "action": ev["action"], "started_at": started,
                 "confidence": round(float(ev["max_prob"]), 3), "model_version": ev["model_version"],
@@ -153,7 +162,10 @@ class EventSink:
     def on_close(self, ev):
         started = self.started.pop(ev["event_id"], iso(self.clock.at(ev["start_sec"])))
         ended = max(iso(self.clock.at(ev["end_sec"])), started)  # 같은 형식이라 문자열 비교 = 시각 비교
-        body = {"ended_at": ended, "confidence": round(float(ev["max_prob"]), 3)}
+        body = {"ended_at": ended}
+        conf = round(float(ev["max_prob"]), 3)
+        if self.sent_conf.pop(ev["event_id"], None) != conf:
+            body["confidence"] = conf
         self.sender.submit(Request("PATCH", f"/api/events/{ev['event_id']}", json_body=body, event_id=ev["event_id"],
                                    label=f"PATCH 종료 {ev['event_id'][:8]}"))
         self.n_close += 1
@@ -274,6 +286,7 @@ def run_live(args, settings, cfg_src, sink, tracker_factory, clock, heartbeat, l
     classifier = Classifier(mcfg, settings["detector"]["device"])
     perception = Perception(settings["detector"])
     zones = zone_rects_px(cfg_src.cfg, reader.width, reader.height)
+    perception.reset(zones)  # 도어락 영역이 하나면 처음부터 도어락을 넣는다 (#71)
     name = os.path.basename(args.video)
     tracker = tracker_factory(name, classifier.version)
     buf_t, buf_f, buf_kp, buf_z = (deque(maxlen=win) for _ in range(4))
@@ -306,6 +319,7 @@ def _live_loop(reader, clock, stop, cfg_src, perception, classifier, tracker, si
         clock.wait_until(t, stop)
         if cfg_src.due() and cfg_src.load():
             zones = zone_rects_px(cfg_src.cfg, reader.width, reader.height)
+            perception.set_zones(zones)
         kp, box, zone = perception(frame, zones)
         buf_t.append(t); buf_f.append(i); buf_kp.append(kp); buf_z.append(zone["zone_id"] if zone else "")
         n += 1
