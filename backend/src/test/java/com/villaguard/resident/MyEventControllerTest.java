@@ -99,6 +99,19 @@ class MyEventControllerTest extends WebSecurityTestSupport {
 	}
 
 	@Test
+	@DisplayName("level=·action=처럼 값을 비우면 필터 없음 (400이 아님)")
+	void emptyLevelAndAction() throws Exception {
+		this.mockMvc.perform(get(URL + "?level=&action=").header(HttpHeaders.AUTHORIZATION, bearer(this.resident)))
+			.andExpect((result) -> assertThat(result.getResponse().getStatus()).isNotEqualTo(400));
+
+		ArgumentCaptor<MyEventFilter> filter = ArgumentCaptor.forClass(MyEventFilter.class);
+		then(this.myEventService).should().list(filter.capture(), any(), eq(0), eq(20));
+		// 서비스는 null·빈 목록을 모두 필터 없음으로 본다 (MyEventServiceDbTest)
+		assertThat(filter.getValue().levels()).isNullOrEmpty();
+		assertThat(filter.getValue().actions()).isNullOrEmpty();
+	}
+
+	@Test
 	@DisplayName("응답 형식: snake_case, 값이 없어도 null로 포함, 시각은 +09:00")
 	void responseShape() throws Exception {
 		MyEventItem reviewed = new MyEventItem(EVENT_ID, OffsetDateTime.parse("2026-11-02T22:14:05+09:00"),
