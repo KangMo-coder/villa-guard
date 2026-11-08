@@ -31,6 +31,14 @@ def zone_rects_px(cam_cfg, width, height):
     return out
 
 
+def default_door(zones):
+    """도어락이 있는 영역이 하나뿐이면 그 좌표. 사람이 영역에 들어오기 전 프레임에도 도어락을 넣으려고 쓴다
+    (학습의 문 앞 데이터는 사람이 잡혔는지와 상관없이 매 프레임 도어락이 있었음, #71 리뷰).
+    여러 개면 어느 문인지 모르므로 None (사람이 들어간 영역 기준으로 정함)"""
+    doors = [z["door"] for z in zones if z["door"] is not None]
+    return doors[0] if len(doors) == 1 else None
+
+
 def pick_zone(zones, person_box):
     """사람 박스 아래쪽 중앙(발 위치)이 들어간 영역. 여러 개면 면적이 작은 영역 (contracts 3.4)"""
     if person_box is None:
@@ -47,16 +55,21 @@ class Perception:
         self.ex = PoseExtractor(det["det_model"], det["pose_model"], det["device"], det["det_imgsz"],
                                 det["pose_imgsz"], det["det_conf"], det["pad"], det["track_memory"], det["track_gate"])
 
-    def reset(self):
-        """영상이 바뀔 때 추적 상태 초기화"""
+    def reset(self, zones=None):
+        """영상이 바뀔 때 추적 상태 초기화. 도어락 영역이 하나면 처음부터 그 도어락을 넣는다"""
         self.ex.reset()
-        self.last_door = None
+        self.last_door = default_door(zones or [])
+
+    def set_zones(self, zones):
+        """카메라 설정이 바뀌었을 때(워커) 도어락을 새 설정으로 다시 채운다"""
+        self.last_door = default_door(zones)
 
     def __call__(self, frame, zones):
         """frame → (kp16 (16,2) 픽셀 좌표 NaN=결측, 사람 박스 또는 None, 영역 dict 또는 None)
 
         도어락 점(16번째)은 사람이 들어간 영역의 door_lock_point. 사람이 안 잡힌 프레임은 직전 영역의 도어락을 유지
-        (학습 데이터처럼 매 프레임 관측·신뢰도 1, climb_model_spec.md 2장). 영역에 도어락이 없으면 결측.
+        (학습 데이터처럼 매 프레임 관측·신뢰도 1, climb_model_spec.md 2장). 사람이 영역에 들어오기 전에는
+        도어락 영역이 하나뿐이면 그 도어락(reset), 여러 개면 결측. 영역에 도어락이 없으면 결측.
         """
         k17 = self.ex(frame)
         box = None if k17 is None else tuple(float(v) for v in self.ex.prev)

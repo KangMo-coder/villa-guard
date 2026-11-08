@@ -94,9 +94,9 @@ def process_video(path, cam_cfg, settings, out_dir, perception, classifier=None,
     name = os.path.basename(path)
     reader = VideoReader(path, settings["video"]["target_fps"])
     light = LightMeter(settings["light"]["bin_sec"])
-    perception.reset()
     from perception import zone_rects_px
     zones = zone_rects_px(cam_cfg, reader.width, reader.height)
+    perception.reset(zones)
     ts, fis, kps, boxes, zids = [], [], [], [], []
     keep = []  # viz용 (프레임, kp, box) 몇 장
     t0 = time.time()
