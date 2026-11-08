@@ -158,11 +158,11 @@ class UserApiSecurityTest extends WebSecurityTestSupport {
 		}
 
 		@Test
-		@DisplayName("주민 → 주민 전용 API")
+		@DisplayName("주민 → 주민 전용 API (U03 내 세대 이벤트 목록, 401·403이 아님)")
 		void residentCallsResidentApi() throws Exception {
 			UserApiSecurityTest.this.mockMvc
 				.perform(get("/api/me/events").header(HttpHeaders.AUTHORIZATION, bearer(resident)))
-				.andExpect(status().isNotFound());
+				.andExpect((result) -> assertThat(result.getResponse().getStatus()).isNotIn(401, 403));
 		}
 
 		@Test

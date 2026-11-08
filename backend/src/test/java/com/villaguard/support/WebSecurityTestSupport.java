@@ -16,6 +16,7 @@ import com.villaguard.operator.OperatorEventService;
 import com.villaguard.operator.OperatorReportService;
 import com.villaguard.operator.VerdictService;
 import com.villaguard.operator.ZoneService;
+import com.villaguard.resident.MyEventService;
 import com.villaguard.security.JwtConfig;
 import com.villaguard.security.JwtTokenProvider;
 import com.villaguard.security.SecurityConfig;
@@ -114,6 +115,10 @@ public abstract class WebSecurityTestSupport {
 	/** 텔레그램 연결 컨트롤러(BE-9)의 서비스 */
 	@MockitoBean
 	protected TelegramLinkService telegramLinkService;
+
+	/** 주민 이벤트 목록 컨트롤러(U03)의 서비스 */
+	@MockitoBean
+	protected MyEventService myEventService;
 
 	protected User resident;
 
