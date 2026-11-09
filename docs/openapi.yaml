@@ -736,6 +736,15 @@ paths:
               example:
                 code: PAYLOAD_TOO_LARGE
                 message: 클립은 50MB 이하만 올릴 수 있습니다
+        '415':
+          description: 요청이 `multipart/form-data`가 아님 (`UNSUPPORTED_MEDIA_TYPE`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: UNSUPPORTED_MEDIA_TYPE
+                message: 지원하지 않는 요청 형식이에요.
 
   /api/clips/{event_id}:
     get:

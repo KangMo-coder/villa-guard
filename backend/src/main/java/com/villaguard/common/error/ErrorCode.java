@@ -29,11 +29,14 @@ public enum ErrorCode {
 	ZONE_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 있는 영역 ID예요."),
 	/** 이미 텔레그램이 연결된 사용자가 연결 시작 (api-conventions 6.3, BE-9). 문구는 openapi 예시 */
 	TELEGRAM_ALREADY_LINKED(HttpStatus.CONFLICT, "이미 텔레그램이 연결되어 있어요. 해제 후 다시 연결해 주세요."),
-	// PAYLOAD_TOO_LARGE(413)는 클립 업로드(BE-9)에서 contracts 문구와 함께 추가.
-	// Spring 7의 HttpStatus 413 이름은 CONTENT_TOO_LARGE라서 업로드 크기 초과는 직접 PAYLOAD_TOO_LARGE로 매핑해야 함
 	// 공통 코드 (api-conventions 6.2)
 	/** 서버 설정이 없어 지금 쓸 수 없는 기능. 예: 텔레그램 봇 토큰·이름 없음 (api-conventions 6.2, BE-9) */
 	SERVICE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "지금은 이 기능을 사용할 수 없어요."),
+	/**
+	 * (워커) 클립 50MB 초과 (contracts 3.3, BE-9). 문구는 openapi 예시.
+	 * Spring 7의 HttpStatus 413 이름은 CONTENT_TOO_LARGE라서 코드 이름은 계약대로 PAYLOAD_TOO_LARGE로 직접 둔다
+	 */
+	PAYLOAD_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "클립은 50MB 이하만 올릴 수 있습니다"),
 	INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "서버 오류가 발생했어요. 잠시 후 다시 시도해 주세요.");
 
 	private final HttpStatus status;

@@ -51,7 +51,7 @@ public class SecurityConfig {
 	static final RequestMatcher PUBLIC_API = new OrRequestMatcher(
 			pathPattern(HttpMethod.POST, "/api/auth/login"),
 			pathPattern(HttpMethod.GET, "/health"),
-			// 클립 재생: <video src>는 헤더를 못 붙여서 JWT 대신 서명 쿼리로 확인 (검사는 BE-9)
+			// 클립 재생: <video src>는 헤더를 못 붙여서 JWT 대신 서명 쿼리로 확인 (clip.ClipPlaybackService)
 			pathPattern(HttpMethod.GET, "/api/clips/{eventId}"),
 			pathPattern("/error"));
 

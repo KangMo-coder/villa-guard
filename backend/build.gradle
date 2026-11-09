@@ -32,6 +32,13 @@ dependencies {
 	implementation 'org.springframework.boot:spring-boot-starter-flyway'
 	implementation 'org.flywaydb:flyway-mysql'
 	runtimeOnly 'com.mysql:mysql-connector-j'
+	// 클립 저장소 S3 (BE-9, D-14). PUT·삭제·서명 URL(S3Presigner)만 쓰므로 AWS SDK v2의 s3 모듈만 넣는다.
+	// Spring Boot가 버전을 관리하지 않아 BOM으로 맞춘다. 자격 증명은 SDK 기본 순서가 EC2 인스턴스 프로파일을 찾는다(액세스 키 없음)
+	// 동기 클라이언트만 쓰므로 비동기용 Netty 클라이언트는 뺀다 (jar 크기·메모리)
+	implementation platform('software.amazon.awssdk:bom:2.31.0')
+	implementation('software.amazon.awssdk:s3') {
+		exclude group: 'software.amazon.awssdk', module: 'netty-nio-client'
+	}
 
 	testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
 	testImplementation 'org.springframework.boot:spring-boot-starter-security-test'

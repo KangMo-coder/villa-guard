@@ -36,3 +36,6 @@ out/
 ### VS Code ###
 .vscode/
 
+
+# 로컬 클립 저장 폴더 (BE-9, application-local.yml)
+data/
