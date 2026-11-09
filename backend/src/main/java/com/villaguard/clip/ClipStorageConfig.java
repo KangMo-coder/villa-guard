@@ -1,5 +1,7 @@
 package com.villaguard.clip;
 
+import java.time.Clock;
+
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -14,12 +16,12 @@ import org.springframework.context.annotation.Configuration;
 class ClipStorageConfig {
 
 	@Bean
-	ClipStorage clipStorage(ClipProperties properties) {
+	ClipStorage clipStorage(ClipProperties properties, Clock clock) {
 		properties.validate();
 		return switch (properties.storage()) {
 			case LOCAL -> new LocalClipStorage(properties.local().dirPath(), properties.local().signingSecret(),
 					properties.local().publicBaseUrl());
-			case S3 -> S3ClipStorage.create(properties.s3());
+			case S3 -> S3ClipStorage.create(properties.s3(), clock);
 		};
 	}
 

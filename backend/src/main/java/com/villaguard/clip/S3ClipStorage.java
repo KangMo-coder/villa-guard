@@ -7,6 +7,8 @@ import java.time.Duration;
 import java.time.Instant;
 
 import org.springframework.core.io.InputStreamSource;
+import software.amazon.awssdk.awscore.exception.AwsServiceException;
+import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
@@ -25,6 +27,8 @@ import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignReques
  * <li>재생은 S3 서명 URL(GET)로 브라우저가 S3에서 직접 받는다. EC2를 거치지 않아 부담이 없다 (deploy.md)</li>
  * <li>같은 키에 다시 PUT하면 덮어쓴다(버전 관리 꺼짐). 서명 URL은 발급할 때마다 서명 시각이 달라 주소가 바뀌므로
  * 브라우저 캐시에 이전 클립이 남지 않는다</li>
+ * <li>PUT·삭제가 실패하면 SDK 예외 대신 {@link ClipStorageException}(요약만)을 던진다. 권한 오류 메시지에 들어 있을 수 있는
+ * 역할 ARN·버킷 이름이 로그에 남지 않게 하기 위해서다</li>
  * </ul>
  */
 public class S3ClipStorage implements ClipStorage, AutoCloseable {
@@ -50,7 +54,7 @@ public class S3ClipStorage implements ClipStorage, AutoCloseable {
 	}
 
 	/** 설정값으로 클라이언트를 만든다. 리전이 비어 있으면 SDK 기본 순서로 찾는다 */
-	public static S3ClipStorage create(ClipProperties.S3 properties) {
+	public static S3ClipStorage create(ClipProperties.S3 properties, Clock clock) {
 		S3ClientBuilder clientBuilder = S3Client.builder();
 		S3Presigner.Builder presignerBuilder = S3Presigner.builder();
 		String region = properties.region();
@@ -58,8 +62,7 @@ public class S3ClipStorage implements ClipStorage, AutoCloseable {
 			clientBuilder.region(Region.of(region));
 			presignerBuilder.region(Region.of(region));
 		}
-		return new S3ClipStorage(clientBuilder.build(), presignerBuilder.build(), properties.bucket(),
-				Clock.systemUTC());
+		return new S3ClipStorage(clientBuilder.build(), presignerBuilder.build(), properties.bucket(), clock);
 	}
 
 	@Override
@@ -78,12 +81,35 @@ public class S3ClipStorage implements ClipStorage, AutoCloseable {
 				throw new UncheckedIOException(e);
 			}
 		}, size, CONTENT_TYPE);
-		this.client.putObject(request, body);
+		try {
+			this.client.putObject(request, body);
+		}
+		catch (SdkException e) {
+			throw new ClipStorageException(summarize("PutObject", e));
+		}
 	}
 
 	@Override
 	public void delete(String key) {
-		this.client.deleteObject(DeleteObjectRequest.builder().bucket(this.bucket).key(key).build());
+		try {
+			this.client.deleteObject(DeleteObjectRequest.builder().bucket(this.bucket).key(key).build());
+		}
+		catch (SdkException e) {
+			throw new ClipStorageException(summarize("DeleteObject", e));
+		}
+	}
+
+	/**
+	 * 로그용 요약. S3가 응답한 오류면 HTTP 상태와 오류 코드(예: 403 AccessDenied), 아니면(네트워크·자격 증명 등) 예외 종류만.
+	 * 오류 메시지 본문은 넣지 않는다(ARN·버킷 이름이 들어갈 수 있음).
+	 */
+	static String summarize(String operation, SdkException e) {
+		if (e instanceof AwsServiceException service) {
+			String errorCode = (service.awsErrorDetails() != null) ? service.awsErrorDetails().errorCode() : null;
+			return "S3 " + operation + " 실패 (HTTP " + service.statusCode() + ", "
+					+ ((errorCode != null) ? errorCode : e.getClass().getSimpleName()) + ")";
+		}
+		return "S3 " + operation + " 실패 (" + e.getClass().getName() + ")";
 	}
 
 	/** S3 서명 URL. 유효시간은 지금부터 expiresAt까지 */

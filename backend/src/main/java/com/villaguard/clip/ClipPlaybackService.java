@@ -9,7 +9,6 @@ import com.villaguard.event.ClipStatus;
 import com.villaguard.event.Event;
 import com.villaguard.event.EventRepository;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,12 +26,8 @@ public class ClipPlaybackService {
 
 	private final Clock clock;
 
-	@Autowired
-	public ClipPlaybackService(ClipStorage storage, EventRepository eventRepository) {
-		this(storage, eventRepository, Clock.systemUTC());
-	}
-
-	ClipPlaybackService(ClipStorage storage, EventRepository eventRepository, Clock clock) {
+	/** clock은 ClockConfig의 Clock 빈 (테스트는 고정 시계) */
+	public ClipPlaybackService(ClipStorage storage, EventRepository eventRepository, Clock clock) {
 		this.storage = storage;
 		this.eventRepository = eventRepository;
 		this.clock = clock;

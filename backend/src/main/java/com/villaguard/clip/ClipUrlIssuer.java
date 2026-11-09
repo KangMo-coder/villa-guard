@@ -33,9 +33,10 @@ public class ClipUrlIssuer {
 
 	private final Clock clock;
 
+	/** clock은 ClockConfig의 Clock 빈 */
 	@Autowired
-	public ClipUrlIssuer(ClipStorage storage, ClipProperties properties) {
-		this(storage, properties.urlTtl(), Clock.systemUTC());
+	public ClipUrlIssuer(ClipStorage storage, ClipProperties properties, Clock clock) {
+		this(storage, properties.urlTtl(), clock);
 	}
 
 	ClipUrlIssuer(ClipStorage storage, Duration ttl, Clock clock) {

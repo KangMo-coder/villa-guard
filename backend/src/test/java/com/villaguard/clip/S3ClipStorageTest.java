@@ -1,6 +1,8 @@
 package com.villaguard.clip;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.BDDMockito.given;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -19,11 +21,15 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.awscore.exception.AwsErrorDetails;
+import software.amazon.awssdk.awscore.exception.AwsServiceException;
+import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
+import software.amazon.awssdk.services.s3.model.S3Exception;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 
 import org.springframework.core.io.ByteArrayResource;
@@ -115,6 +121,37 @@ class S3ClipStorageTest {
 		verify(this.client).deleteObject(request.capture());
 		assertThat(request.getValue().bucket()).isEqualTo(BUCKET);
 		assertThat(request.getValue().key()).isEqualTo(KEY);
+	}
+
+	@Test
+	@DisplayName("S3 오류는 HTTP 상태·오류 코드만 담은 ClipStorageException으로 바꾼다. ARN·버킷 이름이 든 원래 메시지와 원인은 붙이지 않음")
+	void storeFailureIsSummarized() {
+		String leaky = "User: arn:aws:sts::123456789012:assumed-role/villa-guard-ec2/i-0abc is not authorized to perform: "
+				+ "s3:PutObject on resource: arn:aws:s3:::" + BUCKET + "/" + KEY;
+		// 실제 SDK의 S3Exception.builder().build()는 AwsServiceException 타입으로 돌려준다
+		AwsServiceException denied = S3Exception.builder()
+			.statusCode(403)
+			.awsErrorDetails(AwsErrorDetails.builder().errorCode("AccessDenied").errorMessage(leaky).build())
+			.message(leaky)
+			.build();
+		given(this.client.putObject(any(PutObjectRequest.class), any(RequestBody.class))).willThrow(denied);
+		byte[] data = ClipTestFiles.mp4(10);
+
+		assertThatThrownBy(() -> this.storage.store(KEY, new ByteArrayResource(data), data.length))
+			.isInstanceOf(ClipStorageException.class)
+			.hasMessage("S3 PutObject 실패 (HTTP 403, AccessDenied)")
+			.hasNoCause();
+	}
+
+	@Test
+	@DisplayName("S3 응답이 아닌 오류(자격 증명·네트워크)는 예외 종류만 남긴다")
+	void clientFailureIsSummarized() {
+		given(this.client.deleteObject(any(DeleteObjectRequest.class)))
+			.willThrow(SdkClientException.create("Unable to load credentials for arn:aws:iam::123456789012:role/x"));
+
+		assertThatThrownBy(() -> this.storage.delete(KEY)).isInstanceOf(ClipStorageException.class)
+			.hasMessage("S3 DeleteObject 실패 (software.amazon.awssdk.core.exception.SdkClientException)")
+			.hasNoCause();
 	}
 
 	@Test

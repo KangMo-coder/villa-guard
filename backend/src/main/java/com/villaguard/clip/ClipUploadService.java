@@ -1,7 +1,6 @@
 package com.villaguard.clip;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.time.LocalDateTime;
 
 import com.villaguard.common.error.ApiException;
@@ -9,6 +8,9 @@ import com.villaguard.common.error.ErrorCode;
 import com.villaguard.common.time.KstTime;
 import com.villaguard.event.Event;
 import com.villaguard.event.EventRepository;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -31,6 +33,8 @@ import org.springframework.web.multipart.MultipartFile;
 @Service
 public class ClipUploadService {
 
+	private static final Logger log = LoggerFactory.getLogger(ClipUploadService.class);
+
 	private final EventRepository eventRepository;
 
 	private final ClipStorage storage;
@@ -47,8 +51,8 @@ public class ClipUploadService {
 	/**
 	 * 클립을 저장하고 이벤트에 기록한다. 입력 검증(빈 파일·MP4·크기·시각 순서)은 컨트롤러에서 끝난 상태로 온다.
 	 *
-	 * @param clipStartedAt started_at − 5초 (KST)
-	 * @param clipEndedAt ended_at + 5초 (KST)
+	 * @param clipStartedAt 보통 started_at − 5초 (KST). 워커는 영상 시작보다 앞을 자를 수 없어 그보다 늦을 수 있다(#75 clip.py)
+	 * @param clipEndedAt 보통 ended_at + 5초 (KST)
 	 */
 	public void upload(String eventId, MultipartFile file, LocalDateTime clipStartedAt, LocalDateTime clipEndedAt) {
 		if (!this.eventRepository.existsById(eventId)) {
@@ -59,8 +63,12 @@ public class ClipUploadService {
 		try {
 			this.storage.store(key, file, size);
 		}
-		catch (IOException e) {
-			throw new UncheckedIOException("클립 저장 실패: " + eventId, e);
+		catch (IOException | RuntimeException e) {
+			// 로그에는 이벤트 id와 요약(또는 예외 종류)만 남긴다. S3 오류 메시지에는 역할 ARN·버킷 이름이 들어갈 수 있음 (#77 리뷰).
+			// 500이면 워커가 재시도하고, 재시도가 끝나면 outbox에 남긴다 (contracts 1.4)
+			String summary = (e instanceof ClipStorageException) ? e.getMessage() : e.getClass().getName();
+			log.error("클립 저장 실패 event_id={} ({})", eventId, summary);
+			throw new ApiException(ErrorCode.INTERNAL_ERROR);
 		}
 		this.transactionTemplate.executeWithoutResult((status) -> {
 			Event event = this.eventRepository.findByIdForUpdate(eventId)

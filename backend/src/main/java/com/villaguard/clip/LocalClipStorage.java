@@ -48,7 +48,7 @@ public class LocalClipStorage implements ClipStorage {
 	/**
 	 * 같은 폴더의 임시 파일에 다 쓴 뒤 이름을 바꿔 덮어쓴다. 쓰는 도중에 재생 요청이 와도 이전 파일 전체를 받는다.
 	 * Windows에서는 재생 중(파일이 열려 있음)이면 이름 바꾸기가 실패할 수 있다. 그때는 예외가 나가 500이 되고,
-	 * 워커는 5xx를 재시도한다(contracts 1.5). 개발용 저장소라 이 정도로 둔다.
+	 * 워커는 5xx를 재시도한다(contracts 1.4). 개발용 저장소라 이 정도로 둔다.
 	 */
 	@Override
 	public void store(String key, InputStreamSource content, long size) throws IOException {
