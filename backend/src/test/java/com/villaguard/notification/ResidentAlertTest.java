@@ -26,7 +26,7 @@ import org.springframework.transaction.IllegalTransactionStateException;
  * POST /api/events를 실제 MySQL까지 통과시켜 알림 작업(notification) 행이 어떻게 생기는지 확인한다.
  * <p>
  * 시드: 201호(unit 2) = resident201(user 3) ← zone-201-door(cam-01), 202호(unit 3) = resident202(user 4) ←
- * zone-202-door·zone-202-back(cam-02), zone-common-entrance(cam-01)은 공용. 시드 사용자는 텔레그램 미연결이라
+ * zone-202-door·zone-202-back(cam-02), zone-common-entrance(cam-02, V1.3에서 cam-01에서 옮김)은 공용. 시드 사용자는 텔레그램 미연결이라
  * 테스트마다 연결하고, 정리는 WorkerApiDbTestSupport가 한다.
  */
 @Testcontainers(disabledWithoutDocker = true)
@@ -59,7 +59,7 @@ class ResidentAlertTest extends WorkerApiDbTestSupport {
 	}
 
 	private static String cameraOf(String zoneId) {
-		return zoneId.startsWith("zone-202") ? "cam-02" : "cam-01";
+		return zoneId.equals("zone-201-door") ? "cam-01" : "cam-02";
 	}
 
 	/** BASE에서 offsetSeconds만큼 떨어진 감지 시각으로 이벤트를 보내고 201인지 확인한다 */

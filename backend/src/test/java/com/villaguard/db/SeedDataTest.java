@@ -29,7 +29,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 시드 데이터 확인 (BE-7, db/seed-base/V1_1__seed_base.sql + db/seed-sample/V1_2__seed_sample.sql).
+ * 시드 데이터 확인 (BE-7, db/seed-base/V1_1__seed_base.sql + db/seed-sample/V1_2__seed_sample.sql
+ * + db/seed-base/V1_3__cam01_demo_zone.sql).
  * 작업 명세 출력: 건물 1, 세대 4, 주민 + 운영자 1, 카메라 2, 영역 4(세대 전용 3, 공용 1), 이벤트 10(CAUTION·SUSPECT, 응답·판정 일부)
  * 주민 수는 노션 결정 문서 D-09(세대당 대표 계정 1개)를 따라 4명이다.
  */
@@ -105,20 +106,22 @@ class SeedDataTest extends MySqlTestSupport {
 	}
 
 	@Test
-	@DisplayName("cam-01의 영역은 contracts 3.4 예시와 좌표가 같다 (워커 로컬 설정과 맞춤)")
-	void cam01MatchesContracts() {
+	@DisplayName("cam-01은 시연 영상(COM-5 P1) 기준 화면 전체 + 도어락 (0.34, 0.38), 공동현관은 cam-02 (V1.3)")
+	void cam01MatchesDemoVideo() {
 		Zone door = this.em.find(Zone.class, "zone-201-door");
 		assertThat(door.getCamera().getId()).isEqualTo("cam-01");
 		assertThat(door.getType()).isEqualTo(ZoneType.PRIVATE);
-		assertThat(door.getRect().getX()).isEqualByComparingTo("0.42");
-		assertThat(door.getRect().getY()).isEqualByComparingTo("0.18");
-		assertThat(door.getRect().getWidth()).isEqualByComparingTo("0.20");
-		assertThat(door.getRect().getHeight()).isEqualByComparingTo("0.55");
-		assertThat(door.getDoorLockPoint().getX()).isEqualByComparingTo("0.55");
-		assertThat(door.getDoorLockPoint().getY()).isEqualByComparingTo("0.47");
+		assertThat(door.getRect().getX()).isEqualByComparingTo("0");
+		assertThat(door.getRect().getY()).isEqualByComparingTo("0");
+		assertThat(door.getRect().getWidth()).isEqualByComparingTo("1");
+		assertThat(door.getRect().getHeight()).isEqualByComparingTo("1");
+		assertThat(door.getDoorLockPoint().getX()).isEqualByComparingTo("0.34");
+		assertThat(door.getDoorLockPoint().getY()).isEqualByComparingTo("0.38");
+		assertThat(count("SELECT COUNT(*) FROM zone WHERE camera_id = 'cam-01'")).isEqualTo(1);
 
+		// 좌표는 V1.1 그대로, 카메라만 옮김. 지난 샘플 이벤트(e...010)의 camera_id는 그 시점 기록이라 cam-01 그대로
 		Zone entrance = this.em.find(Zone.class, "zone-common-entrance");
-		assertThat(entrance.getCamera().getId()).isEqualTo("cam-01");
+		assertThat(entrance.getCamera().getId()).isEqualTo("cam-02");
 		assertThat(entrance.getType()).isEqualTo(ZoneType.COMMON);
 		assertThat(entrance.getRect().getX()).isEqualByComparingTo(new BigDecimal("0.05"));
 		assertThat(entrance.getDoorLockPoint().getX()).isEqualByComparingTo("0.21");

@@ -36,15 +36,16 @@ class SchemaMigrationTest extends MySqlTestSupport {
 	private JdbcTemplate jdbc;
 
 	@Test
-	@DisplayName("Flyway가 스키마 V1, 기본 시드 V1.1, 샘플 시드 V1.2를 순서대로 적용했다")
+	@DisplayName("Flyway가 스키마 V1, 기본 시드 V1.1, 샘플 시드 V1.2, 시연 영역 V1.3을 순서대로 적용했다")
 	void flywayHistory() {
 		List<Map<String, Object>> rows = this.jdbc
 			.queryForList("SELECT version, script, success FROM flyway_schema_history WHERE version IS NOT NULL "
 					+ "ORDER BY installed_rank");
 
-		assertThat(rows).extracting(r -> r.get("version")).containsExactly("1", "1.1", "1.2");
+		assertThat(rows).extracting(r -> r.get("version")).containsExactly("1", "1.1", "1.2", "1.3");
 		assertThat(rows).extracting(r -> r.get("script"))
-			.containsExactly("V1__schema.sql", "V1_1__seed_base.sql", "V1_2__seed_sample.sql");
+			.containsExactly("V1__schema.sql", "V1_1__seed_base.sql", "V1_2__seed_sample.sql",
+					"V1_3__cam01_demo_zone.sql");
 		assertThat(rows).allSatisfy(r -> assertThat(r.get("success")).isIn(true, 1));
 	}
 

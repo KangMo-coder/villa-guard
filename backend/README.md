@@ -14,7 +14,7 @@ SPRING_PROFILES_ACTIVE=local ./gradlew bootRun         # Windows PowerShell: $en
 
 - `local` 프로필은 DB 접속 정보·JWT 키·워커 키·클립 재생 URL 서명 키에 개발용 기본값이 있어서 환경 변수 없이 뜹니다. 기본값은 로컬 전용입니다.
 - 클립은 `backend/data/clips/<event_id>.mp4`에 저장됩니다(`.gitignore`). 아래 '클립 (BE-9)' 참고
-- 앱이 뜰 때 Flyway가 **스키마(V1)·기본 시드(V1.1)·샘플 시드(V1.2)**를 적용합니다. 이미 적용된 버전은 건너뜁니다.
+- 앱이 뜰 때 Flyway가 **스키마(V1)·기본 시드(V1.1)·샘플 시드(V1.2)·시연 영역(V1.3)**을 적용합니다. 이미 적용된 버전은 건너뜁니다.
   - DB가 꺼져 있으면 앱이 뜨지 않습니다. 먼저 `docker compose up -d`.
   - DB를 처음 상태로 되돌리려면 `docker compose down -v` → `docker compose up -d` → 앱 다시 기동.
   - 머지 전 시드 파일이 바뀐 버전을 받았다면 체크섬 오류(`Validate failed: Migrations have failed validation`)가 납니다. 위 방법으로 DB를 초기화하세요.
@@ -27,6 +27,12 @@ SPRING_PROFILES_ACTIVE=local ./gradlew bootRun         # Windows PowerShell: $en
 |---|---|---|---|
 | `db/seed-base` | V1.1 | 건물·세대·계정·카메라·감시영역 | local·테스트·배포 |
 | `db/seed-sample` | V1.2 | 샘플 이벤트 10개·열람·응답·신고·판정, cam-01 가짜 heartbeat | local·테스트만 |
+| `db/seed-base` | V1.3 | cam-01 영역을 시연 영상(COM-5 P1)에 맞춤, 공동현관 영역을 cam-02로 옮김 | local·테스트·배포 |
+
+- **시연 영역(V1.3, 1차 통합 준비)**: 워커는 영역·도어락 위치를 `GET /api/cameras/{camera_id}/config`로 받아 씁니다. 그래서 cam-01을 시연 영상 구도에 맞췄습니다(#75 `inference/config/com5-P1.json`과 같은 값).
+  - `zone-201-door`(201호): 영역 화면 전체 (0, 0, 1, 1), 도어락 (0.34, 0.38)
+  - `zone-common-entrance`(공용): 좌표는 그대로 두고 cam-02로 옮겼습니다. 워커는 발 위치가 여러 영역에 걸치면 작은 영역을 골라서(contracts 3.4), cam-01에 남아 있으면 문 앞 사람이 공용 영역으로 잡힙니다. 지난 샘플 이벤트 10번의 `camera_id`는 cam-01 그대로입니다.
+  - 시연 영상이 바뀌면 좌표는 A06 수정 API(`PUT /api/operator/zones/{zone_id}`, 운영자)로 바꾸거나 새 시드 마이그레이션을 추가합니다.
 
 계정 비밀번호는 모두 `villa1234!`입니다(레포에 공개된 값). 배포는 첫 적용 직후 서버에서 비밀번호를 바꾸고 `token_version`을 올립니다(BE-5).
 
@@ -74,7 +80,8 @@ SPRING_PROFILES_ACTIVE=local ./gradlew bootRun         # Windows PowerShell: $en
 - 적용되는 파일은 `src/main/resources/db/migration`(스키마)와 `db/seed-base`·`db/seed-sample`(시드)입니다. `docs/schema.sql`은 V1 시점 기준 문서라 고쳐도 DB에 반영되지 않습니다.
 - **한 번 적용된 파일은 고치지 않습니다** (주석 포함). 고치면 체크섬이 달라져 앱이 기동하지 않습니다. 배포 DB(RDS)도 같습니다.
 - 테이블을 바꿀 때는 `src/main/resources/db/migration/V2__설명.sql`처럼 **다음 번호로 새 파일**을 추가하고 `docs/tables.md`에 반영합니다.
-  - 파일 이름: `V<번호>__<설명>.sql` (밑줄 두 개). 번호는 정수로 이어서 씀(V2, V3 …). `V1_1`·`V1_2`는 시드가 쓰고 있음
+  - 파일 이름: `V<번호>__<설명>.sql` (밑줄 두 개). 번호는 정수로 이어서 씀(V2, V3 …). `V1_1`~`V1_3`은 시드가 쓰고 있음
+  - V1.3(시연 영역)은 V2(BE-4 후속)보다 먼저 배포돼야 합니다. V2가 먼저 적용된 DB에 V1.3이 오면 순서가 어긋나 검증이 실패합니다.
   - 같은 번호를 두 사람이 동시에 쓰면 충돌하니 PR 전에 main의 마지막 번호를 확인합니다.
   - V2가 생긴 뒤에 V1.2(샘플)를 배포 DB에 새로 넣으면 순서가 어긋나 검증이 실패합니다. 배포에 샘플을 넣고 싶으면 따로 정합니다.
 - JPA는 테이블을 만들지 않습니다(`ddl-auto: none`). `ddl-auto`로 만들면 CHECK 제약이 빠지기 때문입니다(tables.md 1.1 A5).

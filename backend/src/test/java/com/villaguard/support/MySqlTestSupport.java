@@ -11,7 +11,8 @@ import org.springframework.test.context.DynamicPropertySource;
 
 /**
  * DB 테스트 공통 설정 (BE-7).
- * 실제 MySQL 8.4 컨테이너를 띄우고 앱 전체를 올려 Flyway가 스키마(V1)·기본 시드(V1.1)·샘플 시드(V1.2)를 적용하게 한다.
+ * 실제 MySQL 8.4 컨테이너를 띄우고 앱 전체를 올려 Flyway가 스키마(V1)·기본 시드(V1.1)·샘플 시드(V1.2)·
+ * 시연 영역(V1.3, cam-01 영역을 시연 영상에 맞춤)을 적용하게 한다.
  * H2는 schema.sql의 REGEXP_LIKE·JSON·CHECK 때문에 쓰지 않는다 (tables.md 1.1 A6).
  *
  * <p>
