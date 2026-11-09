@@ -32,6 +32,7 @@ import argparse
 import csv
 import json
 import os
+import re
 from collections import Counter, defaultdict
 
 import numpy as np
@@ -55,9 +56,10 @@ def f(x, default=np.nan):
 
 
 def parse_name(v):
-    """COM5_P1_I1-A18_lit_01.mp4 → place P1, scene I1-A18, lighting lit. 규칙에 안 맞으면 None"""
+    """COM5_P1_I1-A18_lit_01.mp4 → place P1, scene I1-A18, lighting lit. 규칙에 안 맞으면 None
+    장소 칸은 P(COM-5 장소) 또는 D(COM-8 문, 예: COM8_D01_N6_lit_01.mp4)로 시작"""
     parts = os.path.splitext(os.path.basename(v))[0].split("_")
-    if len(parts) < 4 or not parts[1].upper().startswith("P"):
+    if len(parts) < 4 or not re.match(r"[PD]\d", parts[1].upper()):
         return None
     return {"video": v, "place": parts[1].upper(), "scene": parts[2], "lighting": parts[3], "clothing": ""}
 
