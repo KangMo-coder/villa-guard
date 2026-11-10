@@ -14,6 +14,8 @@ import com.villaguard.clip.ClipPlaybackService;
 import com.villaguard.clip.ClipUploadService;
 import com.villaguard.event.EventIngestService;
 import com.villaguard.operator.OperatorCatalogService;
+import com.villaguard.operator.ExportService;
+import com.villaguard.operator.ExportZipWriter;
 import com.villaguard.operator.OperatorEventService;
 import com.villaguard.operator.OperatorReportService;
 import com.villaguard.operator.VerdictService;
@@ -112,6 +114,12 @@ public abstract class WebSecurityTestSupport {
 
 	@MockitoBean
 	protected OperatorEventService operatorEventService;
+
+	@MockitoBean
+	protected ExportService exportService;
+
+	@MockitoBean
+	protected ExportZipWriter exportZipWriter;
 
 	// BE-9 클립 업로드·로컬 재생 서비스
 	@MockitoBean

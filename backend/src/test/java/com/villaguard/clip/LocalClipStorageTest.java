@@ -121,4 +121,16 @@ class LocalClipStorageTest {
 		assertThat(otherKey.verify(EVENT_ID, expires, signature, atExpiry)).isFalse();
 	}
 
+	@Test
+	@DisplayName("read: 저장한 파일 내용을 돌려주고, 없는 키는 빈 값 (BE-10 내보내기)")
+	void read() throws IOException {
+		byte[] bytes = "clip-bytes".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+		this.storage.store("clips/a.mp4", new ByteArrayResource(bytes), bytes.length);
+
+		try (java.io.InputStream in = this.storage.read("clips/a.mp4").orElseThrow()) {
+			assertThat(in.readAllBytes()).isEqualTo(bytes);
+		}
+		assertThat(this.storage.read("clips/missing.mp4")).isEmpty();
+	}
+
 }
