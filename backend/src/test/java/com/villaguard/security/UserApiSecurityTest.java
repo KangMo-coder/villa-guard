@@ -19,8 +19,8 @@ import org.springframework.http.MediaType;
 
 /**
  * 주민·운영자 API의 인증(401)과 역할 권한(403) (api-conventions 2·3장, D-09).
- * 아직 기능이 없는 경로(/api/events/{id} 등)는 보안을 통과하면 404가 나는 것으로 확인한다.
- * 기능이 생긴 경로(/api/operator/reports, BE-8)는 401·403이 아닌 것으로 확인한다.
+ * 기능이 있는 경로는 보안을 통과하면 401·403이 아닌 것으로 확인한다(서비스는 목).
+ * 이벤트 상세(/api/events/{id})는 BE-10부터 GET이 있어 405가 아니라 로그인만 확인한다. 세대 권한(403)은 서비스에서 확인한다.
  */
 class UserApiSecurityTest extends WebSecurityTestSupport {
 
@@ -170,7 +170,32 @@ class UserApiSecurityTest extends WebSecurityTestSupport {
 		void operatorCallsEventDetail() throws Exception {
 			UserApiSecurityTest.this.mockMvc
 				.perform(get("/api/events/" + EVENT_ID).header(HttpHeaders.AUTHORIZATION, bearer(operator)))
-				.andExpect((result) -> org.assertj.core.api.Assertions.assertThat(result.getResponse().getStatus()).isNotIn(401, 403));
+				.andExpect((result) -> assertThat(result.getResponse().getStatus()).isNotIn(401, 403, 405));
+		}
+
+		@Test
+		@DisplayName("주민 → 이벤트 상세(공용, BE-10 GET). 세대 권한은 서비스에서 확인")
+		void residentCallsEventDetail() throws Exception {
+			UserApiSecurityTest.this.mockMvc
+				.perform(get("/api/events/" + EVENT_ID).header(HttpHeaders.AUTHORIZATION, bearer(resident)))
+				.andExpect((result) -> assertThat(result.getResponse().getStatus()).isNotIn(401, 403, 405));
+		}
+
+		@Test
+		@DisplayName("주민 → 응답·오탐 신고 (BE-10)")
+		void residentCallsResponseAndReport() throws Exception {
+			UserApiSecurityTest.this.mockMvc
+				.perform(post("/api/events/" + EVENT_ID + "/response")
+					.header(HttpHeaders.AUTHORIZATION, bearer(resident))
+					.contentType(MediaType.APPLICATION_JSON)
+					.content("{\"response\": \"UNSURE\"}"))
+				.andExpect((result) -> assertThat(result.getResponse().getStatus()).isNotIn(401, 403, 405));
+			UserApiSecurityTest.this.mockMvc
+				.perform(post("/api/events/" + EVENT_ID + "/report")
+					.header(HttpHeaders.AUTHORIZATION, bearer(resident))
+					.contentType(MediaType.APPLICATION_JSON)
+					.content("{\"reason\": \"OTHER\", \"training_consent\": false}"))
+				.andExpect((result) -> assertThat(result.getResponse().getStatus()).isNotIn(401, 403, 405));
 		}
 
 	}

@@ -25,6 +25,13 @@ public enum ErrorCode {
 	// 업무 규칙 코드 (api-conventions 6.3)
 	/** 이미 판정한 이벤트에 다시 판정 (D-06, 재판정 없음) */
 	VERDICT_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 판정한 이벤트예요."),
+	/** 이미 오탐 신고가 있는 이벤트에 다시 신고 (D-07, 이벤트당 1건, BE-10). 문구는 api-conventions·openapi 예시 */
+	REPORT_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 오탐 신고한 이벤트예요."),
+	/**
+	 * 오탐 신고가 접수된 이벤트에 응답 저장 (D-06, 신고 후 응답 잠금, BE-10).
+	 * 잠금은 이벤트 단위라 영역에 세대가 여러 개면 다른 세대가 낸 신고로도 잠긴다 (tables.md 3.10)
+	 */
+	RESPONSE_LOCKED(HttpStatus.CONFLICT, "오탐 신고가 접수된 이벤트라 응답을 바꿀 수 없어요."),
 	/** A06 영역 생성: 같은 zone_id가 이미 있음 (zone_id는 운영자 입력) */
 	ZONE_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 있는 영역 ID예요."),
 	/** 이미 텔레그램이 연결된 사용자가 연결 시작 (api-conventions 6.3, BE-9). 문구는 openapi 예시 */

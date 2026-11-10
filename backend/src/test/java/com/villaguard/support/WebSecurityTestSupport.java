@@ -12,12 +12,14 @@ import com.villaguard.auth.AuthService;
 import com.villaguard.camera.CameraConfigService;
 import com.villaguard.clip.ClipPlaybackService;
 import com.villaguard.clip.ClipUploadService;
+import com.villaguard.event.EventDetailService;
 import com.villaguard.event.EventIngestService;
 import com.villaguard.operator.OperatorCatalogService;
 import com.villaguard.operator.OperatorEventService;
 import com.villaguard.operator.OperatorReportService;
 import com.villaguard.operator.VerdictService;
 import com.villaguard.operator.ZoneService;
+import com.villaguard.resident.EventResponseService;
 import com.villaguard.resident.MyEventService;
 import com.villaguard.security.JwtConfig;
 import com.villaguard.security.JwtTokenProvider;
@@ -127,6 +129,13 @@ public abstract class WebSecurityTestSupport {
 	/** 주민 이벤트 목록 컨트롤러(U03)의 서비스 */
 	@MockitoBean
 	protected MyEventService myEventService;
+
+	// BE-10 이벤트 상세(U04·A07·A08)와 주민 응답·오탐 신고(U04·U05) 서비스
+	@MockitoBean
+	protected EventDetailService eventDetailService;
+
+	@MockitoBean
+	protected EventResponseService eventResponseService;
 
 	protected User resident;
 

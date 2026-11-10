@@ -404,9 +404,9 @@ paths:
         - 열람은 확인 상태(`confirmed`)를 바꾸지 않습니다. 확인 완료는 응답을 저장할 때입니다
         - `my_view`에는 이번 호출로 갱신된 값이 들어갑니다
 
-        응답·신고 상태(U03과 같은 기준)
-        - `confirmed`: 이 이벤트에 응답이 있는지. 세대 단위
-        - `current_response`: 이벤트 기준 가장 최근 응답(`user_response`에서 id가 가장 큰 행). 없으면 `null`
+        응답·신고 상태(주민은 U03, 운영자는 A07과 같은 기준)
+        - `confirmed`·`current_response`: 주민은 **세대 기준**(우리 세대 사용자들의 응답 중 `user_response` id가 가장 큰 행), 운영자는 **이벤트 기준**(그 이벤트의 응답 중 id가 가장 큰 행). 없으면 `false`·`null`. 영역에 세대가 여러 개면 다른 세대의 응답은 주민의 확인 완료가 아닙니다
+        - `response_locked`·`report_status`·`report`: **이벤트 기준**. 신고는 이벤트당 1건이라(D-07) 다른 세대가 먼저 신고해도 응답이 잠기고 그 신고가 보입니다
         - `response_locked`: 오탐 신고가 접수돼 응답을 바꿀 수 없으면 `true`
         - `report_status`: 오탐 신고 상태. 신고가 없으면 `null`. 신고 내용은 `report`에 있습니다
 
@@ -585,7 +585,7 @@ paths:
         - 허용 역할: RESIDENT, 내 세대 이벤트만. 운영자나 공용 영역 이벤트는 `403 FORBIDDEN`
         - 응답은 이력으로 쌓이고 가장 최근 응답이 현재 응답입니다. 신고 전까지 바꿀 수 있습니다(D-06)
         - 응답이 생기면 확인 완료(`confirmed: true`)가 됩니다(D-08)
-        - 오탐 신고가 접수된 이벤트는 응답이 잠겨 `409 RESPONSE_LOCKED`입니다
+        - 오탐 신고가 접수된 이벤트는 응답이 잠겨 `409 RESPONSE_LOCKED`입니다. 잠금은 이벤트 단위라 영역에 세대가 여러 개면 다른 세대가 신고해도 잠깁니다
         - `SUSPICIOUS`로 저장되면 이벤트당 1회 운영자 텔레그램 알림이 나갑니다(D-10, Should, 서호진 알림 모듈 호출)
       operationId: createResponse
       security:
@@ -625,7 +625,7 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
-          description: 오탐 신고 후 응답 변경 시도 (`RESPONSE_LOCKED`)
+          description: 오탐 신고 후 응답 변경 시도 (`RESPONSE_LOCKED`, 다른 세대가 신고한 경우 포함)
 
   /api/events/{event_id}/report:
     post:
@@ -636,10 +636,11 @@ paths:
         제출하지 않으면(취소·실패) 아무것도 저장하지 않고 기존 응답이 유지됩니다.
 
         - 허용 역할: RESIDENT, 내 세대 이벤트만. 운영자나 공용 영역 이벤트는 `403 FORBIDDEN`
-        - 신고는 이벤트당 1회입니다(D-07). 여러 기기에서 동시에 보내도 한 건만 저장되고 나머지는 `409 REPORT_ALREADY_EXISTS`입니다. FE는 이미 반영된 것으로 보고 상세를 다시 조회합니다
+        - 신고는 이벤트당 1회입니다(D-07). 여러 기기에서 동시에 보내도 한 건만 저장되고 나머지는 `409 REPORT_ALREADY_EXISTS`입니다. FE는 이미 반영된 것으로 보고 상세를 다시 조회합니다. 영역에 세대가 여러 개면 다른 세대가 먼저 신고한 경우도 `409`입니다
+        - `detail`은 앞뒤 공백을 지워 저장하고, 비면 `null`로 저장합니다
         - 신고 후에는 응답이 잠깁니다(`response_locked: true`)
         - `training_consent`: 학습 활용 동의. 기본 `false`이며 동의하지 않은 신고는 운영자 검토에만 씁니다(D-11)
-        - 응답 본문은 U06(접수 결과)에 그대로 쓸 수 있습니다
+        - 응답 본문은 U06(접수 결과)에 그대로 쓸 수 있습니다. 주민 응답이라 `report.reporter_user_id`는 상세와 같이 `null`입니다(본인 id는 `current_response.user_id`)
       operationId: createReport
       security:
         - bearerAuth: []
@@ -677,7 +678,7 @@ paths:
                   detail: 택배 기사님이었어요
                   training_consent: true
                   status: PENDING
-                  reporter_user_id: 3
+                  reporter_user_id: null
                   created_at: '2026-11-02T22:20:11+09:00'
         '400':
           $ref: '#/components/responses/InvalidRequest'
@@ -965,6 +966,7 @@ paths:
         - `note`(판정 근거)는 필수이며 비었거나 공백만 있으면 `400 INVALID_REQUEST`(`errors[].field = note`)
         - 신고가 있는 이벤트면 판정 저장과 함께 신고 상태를 `REVIEWED`로 바꿉니다(한 트랜잭션)
         - 판정 근거(`note`)는 신고한 주민의 상세 화면(U04)에도 공개됩니다(화면 정의서 v0.6 A08 주민 공개 안내)
+          - 판정 근거를 쓸 때 신고한 세대의 추가 설명(`report.detail`)을 그대로 옮겨 쓰지 않습니다. 판정은 이벤트 단위로 보여서, 영역에 세대가 여러 개면 그 영역의 다른 세대에게도 보입니다
         - 저장 후 `GET /api/events/{event_id}`의 `verdict`와 U03 목록에 반영됩니다(주민에게는 신고한 이벤트의 판정만 보임)
       operationId: createVerdict
       security:
@@ -1836,7 +1838,7 @@ components:
 
     CurrentResponse:
       type: object
-      description: 현재 응답(이벤트 기준 가장 최근 응답, D-06)
+      description: 현재 응답(가장 최근 응답, D-06). 이벤트 상세에서는 주민은 우리 세대 기준, 운영자는 이벤트 기준
       required: [response, user_id, created_at]
       properties:
         response:
@@ -1987,15 +1989,15 @@ components:
               format: date-time
         confirmed:
           type: boolean
-          description: 이 이벤트에 응답이 있는지(미확인 false / 확인 완료 true). 세대 단위
+          description: 응답이 있는지(미확인 false / 확인 완료 true). 주민은 우리 세대 기준, 운영자는 이벤트 기준
         current_response:
-          description: 현재 응답. 응답이 없으면 `null`
+          description: 현재 응답. 주민은 우리 세대 기준, 운영자는 이벤트 기준. 응답이 없으면 `null`
           oneOf:
             - $ref: '#/components/schemas/CurrentResponse'
             - type: 'null'
         response_locked:
           type: boolean
-          description: 오탐 신고가 접수돼 응답을 바꿀 수 없으면 `true`
+          description: 오탐 신고가 접수돼 응답을 바꿀 수 없으면 `true`. 이벤트 기준이라 다른 세대가 신고해도 `true`
         report_status:
           description: 오탐 신고 상태. 신고가 없으면 `null`
           oneOf:

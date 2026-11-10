@@ -20,6 +20,9 @@ public interface FpReportRepository extends JpaRepository<FpReport, Long> {
 
 	Optional<FpReport> findByEvent_Id(String eventId);
 
+	/** 신고가 있는지 (U04 응답 잠금·U05 중복 신고 확인, BE-10) */
+	boolean existsByEvent_Id(String eventId);
+
 	/** 목록 응답의 신고 상태를 한 번에 */
 	List<FpReport> findByEvent_IdIn(Collection<String> eventIds);
 

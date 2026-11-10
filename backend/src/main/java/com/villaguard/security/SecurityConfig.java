@@ -100,7 +100,7 @@ public class SecurityConfig {
 				.requestMatchers(HttpMethod.POST, "/api/events/{eventId}/response", "/api/events/{eventId}/report")
 				.hasRole(resident)
 				.requestMatchers("/api/operator/**").hasRole(operator)
-				// 이벤트 상세 등 공용 API는 로그인만 확인하고, 세대 권한은 각 기능에서 확인 (BE-10)
+				// 이벤트 상세 등 공용 API는 로그인만 확인하고, 세대 권한은 각 기능에서 확인 (BE-10 ResidentEventAccess)
 				.anyRequest()
 				.authenticated();
 		})
