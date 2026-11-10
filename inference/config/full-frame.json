@@ -1,0 +1,15 @@
+{
+  "camera_id": "full-frame",
+  "width": 3840,
+  "height": 2160,
+  "zones": [
+    {
+      "zone_id": "full-frame-zone",
+      "type": "COMMON",
+      "rect": { "x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0 },
+      "door_lock_point": null
+    }
+  ],
+  "updated_at": "2026-11-05T10:30:00+09:00",
+  "note": "AIHub 영상 등 카메라 설정이 없는 영상 확인용. 화면 전체 1개 영역, 도어락 없음. --camera-config inference/config/full-frame.json"
+}

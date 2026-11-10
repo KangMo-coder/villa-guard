@@ -1,0 +1,74 @@
+.appHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+
+  gap: 12px;
+  min-height: 76px;
+  padding: 16px 20px;
+  border-bottom: 1px solid #dee2e6;
+  background: #f8f9fa;
+}
+
+.accountMenu {
+  position: relative;
+  font-size: 13px;
+  font-weight: 600;
+  color: #212529;
+}
+
+.accountMenu summary {
+  background-color: #e9ecef;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0px 13px;
+  cursor: pointer;
+}
+
+.accountMenu summary::-webkit-details-marker {
+  display: none;
+}
+
+.accountMenu[open] summary {
+  border-color: #6c757d;
+  background: #dee2e6;
+}
+
+.accountPanel {
+  position: absolute;
+  right: 0;
+  top: 48px;
+  z-index: 5;
+  width: min(270px, 80vw);
+  max-width: calc(100vw - 40px);
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: #f8f9fa;
+  box-shadow: 0 8px 32px rgb(33 37 41 / 10%);
+}
+.accountPanel p {
+  margin: 8px 0 16px;
+}
+.demoBanner {
+  background: #f8f9fa;
+  padding: 10px 20px 12px;
+  border-bottom: 1px solid #ced4da;
+  color: #495057;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.skipLink {
+  position: absolute;
+  top: -80px;
+  background: #f8f9fa;
+  padding: 12px;
+  z-index: 10;
+}
+.skipLink:focus {
+  top: 0;
+}

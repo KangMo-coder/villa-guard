@@ -177,6 +177,22 @@ public class Event extends AssignedIdEntity<String> {
 		return true;
 	}
 
+	/**
+	 * 워커가 올린 클립을 기록한다 (BE-9, contracts 3.3). 같은 이벤트에 다시 올리면 모든 값을 새 클립 값으로 덮어쓴다.
+	 * clip_key와 clip_uploaded_at은 함께 채운다 (CHECK ck_event_clip_pair).
+	 * 파일을 새로 저장했으므로 보관 만료 표시(clip_deleted_at)가 있었다면 지운다. 저장소에 파일이 다시 있기 때문이다.
+	 * 이벤트 상태(OPEN·ENDED)와 관계없이 받는다 (contracts 3.3).
+	 */
+	public void attachClip(String clipKey, LocalDateTime clipStartedAt, LocalDateTime clipEndedAt, int clipSizeBytes,
+			LocalDateTime uploadedAt) {
+		this.clipKey = clipKey;
+		this.clipStartedAt = clipStartedAt;
+		this.clipEndedAt = clipEndedAt;
+		this.clipSizeBytes = clipSizeBytes;
+		this.clipUploadedAt = uploadedAt;
+		this.clipDeletedAt = null;
+	}
+
 	/** 클립 상태 (openapi ClipStatus). 보관 만료가 업로드 여부보다 먼저다 */
 	public ClipStatus getClipStatus() {
 		if (this.clipDeletedAt != null) {

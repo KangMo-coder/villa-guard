@@ -30,7 +30,8 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * A06 감시영역 조회·생성·수정 (D-04, D-16, tables.md 1.2·3.7). 각 테스트는 롤백된다.
  * 같은 카메라에서 생성·수정이 동시에 도는 경우는 커밋이 필요해서 {@link ZoneConcurrencyDbTest}에서 본다.
- * 기본 시드: cam-01(zone-201-door → 201호, zone-common-entrance 공용), cam-02(zone-202-door·zone-202-back → 202호).
+ * 기본 시드: cam-01(zone-201-door → 201호), cam-02(zone-202-door·zone-202-back → 202호, zone-common-entrance 공용).
+ * 공동현관은 V1.3에서 cam-01 → cam-02로 옮김(시연 영상 구도).
  * 세대 id: 101호 1, 201호 2, 202호 3, 102호 4.
  */
 @Testcontainers(disabledWithoutDocker = true)
@@ -238,10 +239,10 @@ class ZoneServiceDbTest extends MySqlTestSupport {
 			ZoneUpdateRequest request = new ZoneUpdateRequest("공동현관", ZoneType.COMMON,
 					rect("0.05", "0.1", "0.3", "0.8"), point("0.21", "0.52"), List.of());
 			ZoneServiceDbTest.this.zoneService.update("zone-common-entrance", request);
-			LocalDateTime first = configUpdatedAt("cam-01");
+			LocalDateTime first = configUpdatedAt("cam-02");
 			ZoneServiceDbTest.this.zoneService.update("zone-common-entrance", request);
 
-			assertThat(configUpdatedAt("cam-01")).isAfter(first);
+			assertThat(configUpdatedAt("cam-02")).isAfter(first);
 		}
 
 		@Test
@@ -262,21 +263,21 @@ class ZoneServiceDbTest extends MySqlTestSupport {
 		@Test
 		@DisplayName("카메라별 목록: 대상 세대 포함, 공용은 빈 배열")
 		void listByCamera() {
-			PageResponse<ZoneResponse> page = ZoneServiceDbTest.this.zoneService.list("cam-01", 0, 20);
+			PageResponse<ZoneResponse> page = ZoneServiceDbTest.this.zoneService.list("cam-02", 0, 20);
 
-			assertThat(page.totalCount()).isEqualTo(2);
+			assertThat(page.totalCount()).isEqualTo(3);
 			assertThat(page.items()).extracting(ZoneResponse::zoneId)
-				.containsExactly("zone-201-door", "zone-common-entrance");
-			assertThat(page.items().get(0).units()).containsExactly(new UnitRef(2L, "201호"));
-			assertThat(page.items().get(1).units()).isEmpty();
-			assertThat(page.items().get(1).doorLockPoint().x()).isEqualByComparingTo("0.21");
+				.containsExactly("zone-202-back", "zone-202-door", "zone-common-entrance");
+			assertThat(page.items().get(0).units()).containsExactly(new UnitRef(3L, "202호"));
+			assertThat(page.items().get(2).units()).isEmpty();
+			assertThat(page.items().get(2).doorLockPoint().x()).isEqualByComparingTo("0.21");
 		}
 
 		@Test
 		@DisplayName("카메라를 고르지 않으면 전체 (카메라·id 순)")
 		void listAll() {
 			assertThat(ZoneServiceDbTest.this.zoneService.list(null, 0, 20).items()).extracting(ZoneResponse::zoneId)
-				.containsExactly("zone-201-door", "zone-common-entrance", "zone-202-back", "zone-202-door");
+				.containsExactly("zone-201-door", "zone-202-back", "zone-202-door", "zone-common-entrance");
 		}
 
 		@Test

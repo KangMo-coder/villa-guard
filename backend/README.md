@@ -12,8 +12,9 @@ docker compose up -d                                   # MySQL 8.4 (localhost:33
 SPRING_PROFILES_ACTIVE=local ./gradlew bootRun         # Windows PowerShell: $env:SPRING_PROFILES_ACTIVE="local"; ./gradlew bootRun
 ```
 
-- `local` 프로필은 DB 접속 정보·JWT 키·워커 키에 개발용 기본값이 있어서 환경 변수 없이 뜹니다. 기본값은 로컬 전용입니다.
-- 앱이 뜰 때 Flyway가 **스키마(V1)·기본 시드(V1.1)·샘플 시드(V1.2)**를 적용합니다. 이미 적용된 버전은 건너뜁니다.
+- `local` 프로필은 DB 접속 정보·JWT 키·워커 키·클립 재생 URL 서명 키에 개발용 기본값이 있어서 환경 변수 없이 뜹니다. 기본값은 로컬 전용입니다.
+- 클립은 `backend/data/clips/<event_id>.mp4`에 저장됩니다(`.gitignore`). 아래 '클립 (BE-9)' 참고
+- 앱이 뜰 때 Flyway가 **스키마(V1)·기본 시드(V1.1)·샘플 시드(V1.2)·시연 영역(V1.3)**을 적용합니다. 이미 적용된 버전은 건너뜁니다.
   - DB가 꺼져 있으면 앱이 뜨지 않습니다. 먼저 `docker compose up -d`.
   - DB를 처음 상태로 되돌리려면 `docker compose down -v` → `docker compose up -d` → 앱 다시 기동.
   - 머지 전 시드 파일이 바뀐 버전을 받았다면 체크섬 오류(`Validate failed: Migrations have failed validation`)가 납니다. 위 방법으로 DB를 초기화하세요.
@@ -26,6 +27,12 @@ SPRING_PROFILES_ACTIVE=local ./gradlew bootRun         # Windows PowerShell: $en
 |---|---|---|---|
 | `db/seed-base` | V1.1 | 건물·세대·계정·카메라·감시영역 | local·테스트·배포 |
 | `db/seed-sample` | V1.2 | 샘플 이벤트 10개·열람·응답·신고·판정, cam-01 가짜 heartbeat | local·테스트만 |
+| `db/seed-base` | V1.3 | cam-01 영역을 시연 영상(COM-5 P1)에 맞춤, 공동현관 영역을 cam-02로 옮김 | local·테스트·배포 |
+
+- **시연 영역(V1.3, 1차 통합 준비)**: 워커는 영역·도어락 위치를 `GET /api/cameras/{camera_id}/config`로 받아 씁니다. 그래서 cam-01을 시연 영상 구도에 맞췄습니다(#75 `inference/config/com5-P1.json`과 같은 값).
+  - `zone-201-door`(201호): 영역 화면 전체 (0, 0, 1, 1), 도어락 (0.34, 0.38)
+  - `zone-common-entrance`(공용): 좌표는 그대로 두고 cam-02로 옮겼습니다. 워커는 발 위치가 여러 영역에 걸치면 작은 영역을 골라서(contracts 3.4), cam-01에 남아 있으면 문 앞 사람이 공용 영역으로 잡힙니다. 지난 샘플 이벤트 10번의 `camera_id`는 cam-01 그대로입니다.
+  - 시연 영상이 바뀌면 좌표는 A06 수정 API(`PUT /api/operator/zones/{zone_id}`, 운영자)로 바꾸거나 새 시드 마이그레이션을 추가합니다.
 
 계정 비밀번호는 모두 `villa1234!`입니다(레포에 공개된 값). 배포는 첫 적용 직후 서버에서 비밀번호를 바꾸고 `token_version`을 올립니다(BE-5).
 
@@ -40,7 +47,7 @@ SPRING_PROFILES_ACTIVE=local ./gradlew bootRun         # Windows PowerShell: $en
 - 이벤트 id는 `e0000000-0000-4000-8000-0000000000NN` (NN = 01~10). 알림 링크 `/events/{event_id}` 진입 확인에 씁니다.
   내용은 `src/main/resources/db/seed-sample/V1_2__seed_sample.sql`의 이벤트 표를 보세요.
 - 시각은 적용한 시점 기준 상대값(10분 전, 1일 전 …)입니다. 날짜를 새로 맞추려면 DB를 초기화하고 다시 기동합니다.
-- 클립은 `clip_key`만 있고 실제 파일은 없습니다(저장·재생 URL은 BE-9).
+- 클립은 `clip_key`만 있고 실제 파일은 없습니다. 키 형식은 BE-9와 같은 `clips/<event_id>.mp4`라서, 재생을 확인하려면 아무 MP4를 `backend/data/clips/<event_id>.mp4`로 복사하거나 워커 클립 업로드(`POST /api/events/{event_id}/clip`)로 올리면 됩니다. 파일이 없으면 재생 API가 404를 줍니다.
 
 ### 테스트
 
@@ -73,7 +80,8 @@ SPRING_PROFILES_ACTIVE=local ./gradlew bootRun         # Windows PowerShell: $en
 - 적용되는 파일은 `src/main/resources/db/migration`(스키마)와 `db/seed-base`·`db/seed-sample`(시드)입니다. `docs/schema.sql`은 V1 시점 기준 문서라 고쳐도 DB에 반영되지 않습니다.
 - **한 번 적용된 파일은 고치지 않습니다** (주석 포함). 고치면 체크섬이 달라져 앱이 기동하지 않습니다. 배포 DB(RDS)도 같습니다.
 - 테이블을 바꿀 때는 `src/main/resources/db/migration/V2__설명.sql`처럼 **다음 번호로 새 파일**을 추가하고 `docs/tables.md`에 반영합니다.
-  - 파일 이름: `V<번호>__<설명>.sql` (밑줄 두 개). 번호는 정수로 이어서 씀(V2, V3 …). `V1_1`·`V1_2`는 시드가 쓰고 있음
+  - 파일 이름: `V<번호>__<설명>.sql` (밑줄 두 개). 번호는 정수로 이어서 씀(V2, V3 …). `V1_1`~`V1_3`은 시드가 쓰고 있음
+  - V1.3(시연 영역)은 V2(BE-4 후속)보다 먼저 배포돼야 합니다. V2가 먼저 적용된 DB에 V1.3이 오면 순서가 어긋나 검증이 실패합니다.
   - 같은 번호를 두 사람이 동시에 쓰면 충돌하니 PR 전에 main의 마지막 번호를 확인합니다.
   - V2가 생긴 뒤에 V1.2(샘플)를 배포 DB에 새로 넣으면 순서가 어긋나 검증이 실패합니다. 배포에 샘플을 넣고 싶으면 따로 정합니다.
 - JPA는 테이블을 만들지 않습니다(`ddl-auto: none`). `ddl-auto`로 만들면 CHECK 제약이 빠지기 때문입니다(tables.md 1.1 A5).
@@ -88,6 +96,8 @@ SPRING_PROFILES_ACTIVE=local ./gradlew bootRun         # Windows PowerShell: $en
 | `DB_USER`, `DB_PASSWORD` | DB 계정 |
 | `JWT_SECRET` | JWT 서명 키(HS256), 32바이트 이상 임의 문자열 |
 | `WORKER_API_KEY` | AI 워커 키(`X-Worker-Key`), 32자 이상 임의 문자열 (contracts 1.1) |
+| `CLIP_S3_BUCKET` | 클립 저장 S3 버킷 이름 (BE-9, D-14). 액세스 키는 넣지 않습니다. EC2 인스턴스 프로파일로 접근 |
+| `AWS_REGION` | **선택.** S3 리전. 없으면 AWS SDK가 EC2 인스턴스 메타데이터에서 찾습니다 |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME` | **선택.** 시연용 봇의 토큰과 사용자 이름. 둘 중 하나라도 없으면 텔레그램 꺼짐(앱은 기동, 연결 시작은 503). 아래 "텔레그램 (BE-9)" |
 | `FRONT_URL` | **선택.** 주민 웹 주소(알림 링크). 텔레그램을 켜면 필수(없으면 기동 실패) |
 | `TELEGRAM_OPERATOR_CHAT_ID` | **선택.** 운영자 알림 수신처. 비우면 운영자 알림을 만들지 않음 |
@@ -138,6 +148,23 @@ SPRING_PROFILES_ACTIVE=local ./gradlew bootRun         # Windows PowerShell: $en
 - **MVP 한계: 운영 중에는 영역의 대상 세대나 위치를 바꾸지 않습니다.** 이벤트의 대상 세대를 따로 저장하지 않고 영역의 현재 매핑(`zone_unit`)으로 판단해서, 기존 영역을 고치면 지난 이벤트도 바뀐 기준으로 보입니다(주민 이벤트 목록·상세 권한, A07 `unit_id` 필터). 반대로 새 영역을 만들면 삭제·사용 중지가 없어 옛 영역이 워커 설정 조회에 남아 계속 감시됩니다. 사용 중지 컬럼(예: `disabled_at`, 설정 조회에서 제외)은 결정 문서에 Could로 남겨 둡니다(#70 리뷰).
 - 판정 동시 요청 테스트(`VerdictConcurrencyDbTest`)는 실제로 커밋하고, 끝나면 시드 이벤트 01의 판정을 지웁니다.
 
+## 클립 (BE-9)
+
+워커가 `POST /api/events/{event_id}/clip`(contracts 3.3)으로 올린 MP4를 저장하고, 주민·운영자에게는 만료되는 재생 URL로만 줍니다.
+
+| | 개발 (`local` 프로필) | 배포 (프로필 없음) |
+|---|---|---|
+| 저장소 (`app.clip.storage`) | 로컬 폴더 `app.clip.local.dir`(기본 `./data`) | S3 `CLIP_S3_BUCKET` (퍼블릭 차단, EC2 인스턴스 프로파일) |
+| 키 (`event.clip_key`) | `clips/<event_id>.mp4` | 같음 |
+| 재생 URL (`clip_url`) | `http://localhost:8080/api/clips/{event_id}?expires=&signature=` (HMAC-SHA256 서명, `CLIP_URL_SECRET`) | S3 서명 URL |
+| 재생 | `GET /api/clips/{event_id}`가 서명·만료 확인 후 파일 전송, Range 요청은 206 | 브라우저가 S3에서 직접 받음 (이 API는 404) |
+
+- **크기**: multipart 파일 50MB·요청 55MB, 메모리에 올리지 않고 임시 파일로 받음(`file-size-threshold: 0B`). 50MB 초과는 `413 PAYLOAD_TOO_LARGE`. Nginx 상한은 60MB이고 Tomcat `max-swallow-size`도 60MB로 맞춰 413 응답 전에 연결이 끊기지 않게 함(architecture 143줄)
+- **입력 확인**: 빈 파일, MP4가 아닌 파일(앞부분 `ftyp` 상자만 확인), `clip_ended_at`이 `clip_started_at`보다 앞섬 → `400 INVALID_REQUEST` + `errors`. 코덱·해상도·fps는 워커 책임이라 보지 않음
+- **저장 순서**: 이벤트 확인(없으면 404, 파일 저장 안 함) → 파일 저장(트랜잭션 밖) → 짧은 트랜잭션에서 이벤트 행 `SELECT ... FOR UPDATE` 후 클립 칸 갱신. 이벤트 상태(OPEN·ENDED)와 관계없이 받고, 다시 올리면 같은 키에 덮어씀
+- **재생 URL 발급**: 이벤트 상세 API(BE-10)가 `ClipUrlIssuer.issue(event)`로 받음. `READY`일 때만 값이 있고 유효시간은 10분(`app.clip.url-ttl`). 만료되면 FE가 상세를 다시 불러 새 URL을 받음
+- 저장소의 삭제 메서드(`ClipStorage.delete`)는 [Should] 30일 삭제(D-11)에서 씀
+
 ## 패키지
 
 ```
@@ -148,6 +175,7 @@ com.villaguard
 ├─ event         이벤트·열람·응답·신고·판정 엔티티, 워커 이벤트 API(POST·PATCH /api/events)와 수신 서비스
 ├─ notification  알림 작업(Outbox) 엔티티, 주민 알림 대상·5분 재발송 제한 판단
 ├─ operator      운영자 API: 신고 목록(A08), 판정, 감시영역(A06), 카메라·세대 조회, 이벤트 조회·확인(A07)
+├─ clip          클립 저장소(로컬·S3), 워커 클립 업로드 API, 재생 URL 발급, 로컬 재생 API(BE-9)
 ├─ telegram      텔레그램 연결 코드 엔티티
 ├─ security      보안 체인, JWT 발급·검증, token_version 확인, 워커 키 필터, 401·403 응답
 ├─ config        설정값(app.jwt, app.worker)

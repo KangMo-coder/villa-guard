@@ -1,0 +1,39 @@
+# AI-6 실시간 추론 파이프라인 설정
+# 값만 바꿔서 시험할 수 있게 코드와 분리했어요. (12월 야간 사람 검출 개선 때 detector 값을 여기서 바꿈)
+
+video:
+  target_fps: 15          # 학습 데이터와 같은 15fps로 맞춤 (원본 30fps에서 2프레임마다 1장)
+
+detector:                 # 사람 검출·포즈 (ai/tools/extract_pose.py의 PoseExtractor와 같은 기본값)
+  det_model: yolo11m.pt
+  pose_model: yolo11m-pose.pt
+  det_imgsz: 1280
+  pose_imgsz: 384
+  det_conf: 0.3           # 야간 개선 후보: 0.15~0.2
+  kp_thr: 0.3             # 이보다 낮은 관절 신뢰도는 결측
+  pad: 0.15
+  track_memory: 8
+  track_gate: 1.0
+  device: "0"             # GPU 번호, CPU면 "cpu"
+  dark_enhance: false     # 야간 개선 후보: 어두운 프레임 밝기 보정 (아직 구현 전)
+
+window:                   # 학습과 같은 구간 설정 (prepare_door_dataset·extract_pose)
+  size: 48                # 15fps에서 3.2초
+  stride: 8               # 8프레임(0.53초)마다 판정
+  max_gap: 8              # 구간 안에서 이 길이 이하 결측만 보간
+
+light:
+  bin_sec: 1              # light.csv: 이 간격마다 평균 밝기 1행
+
+model:                    # 통합 4클래스 GRU (AI-14 #65). 클래스 순서: 정상, 전조, 침입 시도, 월담
+  checkpoint: models/final_unified_seed0.pt   # 레포 기준 경로 (모델 파일은 커밋하지 않음). AI-14 최종 모델 (train_climb_final.py, 11/4)
+  version: unified-gru-0.1                   # windows.csv·이벤트의 model_version
+  n_cls: 4
+  hidden: 128
+
+alarm:                    # AI-5 경보 규칙 초깃값 (contracts 2장, D-05). AI-5에서 COM-5 P1·P3로 재조정
+  th: 0.7                 # 구간 확률이 이 값 이상이면 '감지'
+  k: 5                    # 같은 클래스가 k구간 연속 감지되면 SUSPECT 이벤트 (약 2.7초)
+  merge_gap_sec: 30       # 마지막 감지 후 이 시간 안의 재감지는 같은 이벤트, 지나면 종료
+  max_event_sec: 180      # 이벤트 최대 길이. 넘으면 끊고 새 이벤트
+  gap_tol_sec: 0.8        # 이웃 구간 시작 간격이 이보다 크면 연속이 끊긴 것으로 봄 (stride 0.53초)
