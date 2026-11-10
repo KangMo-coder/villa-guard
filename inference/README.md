@@ -1,0 +1,78 @@
+# inference — 실시간 추론 파이프라인(AI-6)과 AI 워커(AI-7)
+
+| 파일 | 하는 일 |
+|---|---|
+| `pipeline.py` | AI-6 배치: 영상 폴더 → `events.csv`·`windows.csv`·`light.csv`·`poses/` (COM-5 평가 입력) |
+| `worker.py` | AI-7 워커: 영상을 CCTV처럼 재생하며 이벤트를 백엔드로 보냄. `windows.csv` 재생 모드도 있음 |
+| `video_io.py` · `perception.py` · `classifier.py` · `alarm.py` | 15fps 읽기 · 검출·추적·포즈 · 3.2초 구간 분류 · 경보 규칙과 병합 |
+| `backend_client.py` · `clip.py` | 백엔드 전송(재시도·outbox) · 클립 자르기(ffmpeg) |
+| `settings.yaml` · `config/` | 검출·구간·모델·경보 설정 · 카메라 설정(contracts 3.4 형식, 백엔드를 못 읽을 때) |
+| `tools/mock_backend.py` · `tests/test_worker.py` | 계약 검사용 목업 백엔드 · 워커 테스트 |
+
+## AI 워커 (AI-7)
+
+워커는 [contracts](../docs/contracts.md) 2·3장대로 보냅니다.
+
+| 시점 | 요청 |
+|---|---|
+| 시작할 때, 5분마다 | `GET /api/cameras/{camera_id}/config` (실패하면 `--camera-config` 파일) |
+| 침입 확률 0.7 이상이 5구간 연속 | `POST /api/events` (SUSPECT, `started_at` = 첫 구간 시작) |
+| 마지막 감지 후 30초 동안 재감지 없음 | `PATCH /api/events/{event_id}` 한 번 (`ended_at` = 마지막 감지, 최종 `confidence`) |
+| 그다음 | `POST /api/events/{event_id}/clip` (시작 5초 전 ~ 끝 5초 후, H.264 1280px 15fps) |
+| 60초마다 | `POST /api/cameras/{camera_id}/heartbeat` (Should, 없으면 첫 실패만 로그) |
+
+- 시각은 "재생 시작 시각 + 영상 안 초"를 한국 시간 초 단위로 보냅니다 (`2026-11-07T10:00:10+09:00`).
+- 요청은 한 줄로 순서대로 보내서 같은 이벤트의 POST → PATCH → 클립이 뒤바뀌지 않습니다.
+- 시작할 때 카메라 설정 GET이 401·403이면 "WORKER_API_KEY 확인"을 띄우고 멈춥니다(로컬 설정으로 넘어가면 이벤트가 전부 401로 빠지므로). 404·네트워크 오류일 때만 `--camera-config`로 넘어갑니다.
+- 클립 파일이 없는 등 보낼 파일을 못 열면 그 요청만 버리고 로그를 남깁니다. 뒤 요청은 계속 나갑니다.
+- 종료 PATCH의 `confidence`는 POST 때와 달라졌을 때만 넣습니다(contracts 3.2).
+- 네트워크 오류·5xx는 1·5·30초 뒤 다시 보내고, 그래도 안 되면 `inference/outbox/outbox.jsonl`에 쌓았다가 30초마다 앞에서부터 다시 보냅니다. 워커를 다시 켜도 남은 것부터 보냅니다. 4xx는 다시 보내지 않고 로그만 남깁니다.
+- 경보 규칙은 `alarm.AlarmTracker` 하나를 배치(AI-6)와 워커가 같이 씁니다. 워커는 사람이 사라져 구간이 안 들어와도 30초가 지나면 이벤트를 닫습니다(닫는 시점만 다르고 결과는 배치와 같음).
+
+### 실행 (PowerShell, 레포 루트)
+
+```powershell
+$env:WORKER_API_KEY = "<백엔드 .env의 WORKER_API_KEY와 같은 값>"   # 레포·채팅에 넣지 않기
+
+# 실시간: GPU로 영상을 실제 속도로 재생하며 추론
+python inference/worker.py --backend http://localhost:8080 --camera-id cam-01 `
+  --camera-config inference/config/com5-P1.json --video C:\p_project\COM_5\P1\COM5_P1_I1-A18_lit_01.mp4
+
+# 재생: AI-6 windows.csv로 같은 이벤트를 원래 간격대로 (GPU 없이 시연 가능, --video는 클립용)
+python inference/worker.py --backend http://localhost:8080 --camera-id cam-01 `
+  --replay-windows C:\p_project\ai6_com5\windows.csv --video C:\p_project\COM_5\P1\COM5_P1_I1-A18_lit_01.mp4
+
+# 백엔드 없이 보낼 요청만 확인
+python inference/worker.py --dry-run --camera-id cam-01 --camera-config inference/config/com5-P1.json `
+  --replay-windows C:\p_project\ai6_com5\windows.csv --replay-video COM5_P1_I1-A18_lit_01.mp4 --fast
+```
+
+| 옵션 | 뜻 |
+|---|---|
+| `--speed 4` | 4배 빨리 재생(보내는 시각은 영상 시간 기준) |
+| `--fast` | 기다리지 않고 최대한 빨리(테스트용) |
+| `--start-at 2026-11-16T20:00:00+09:00` | 영상 0초의 실제 시각 (기본 지금) |
+| `--no-clip` · `--no-heartbeat` | 클립·heartbeat 끄기 |
+| `--out` | 클립·`worker.log`·`sent.jsonl`(보낸 이벤트 기록) 폴더, 기본 `inference/runs_worker/` |
+
+`--camera-id`는 백엔드 DB의 카메라 id입니다. 이벤트의 `zone_id`는 카메라 설정의 영역 id라서, 시연 영상의 구도와 맞는 영역·도어락 위치가 백엔드 시드(또는 A06)에 있어야 합니다.
+
+### 테스트
+
+```powershell
+python -m unittest inference/tests/test_worker.py -v
+```
+
+GPU·모델 없이 목업 백엔드로 확인합니다: 경보 실시간/배치 결과 일치, 같은 POST 두 번이면 알림 한 번, 장애 때 outbox에 쌓였다가 순서대로 보냄, 재시작 후 outbox, 4xx는 재시도 안 함, 클립 파일이 없어도 전송이 멈추지 않음, 워커 키가 틀리면 시작할 때 멈춤, 재생 모드 전체 흐름(POST·PATCH 한 번·시각 형식), 클립(ffmpeg 있으면 H.264·yuv420p·1280×720·15fps), 카메라 설정 백엔드→로컬 대체.
+
+목업 백엔드를 따로 띄워 워커를 붙여 볼 수도 있습니다.
+
+```powershell
+python inference/tools/mock_backend.py --port 8099 --key <키> --config inference/config/com5-P1.json --camera-id cam-01
+```
+
+### 한계 (Must)
+
+- 카메라 하나에 한 명만 추적합니다(AI-6과 같음). 여러 명이 동시에 있으면 한 명만 판단합니다.
+- 클립은 녹화 파일에서 자릅니다. 실제 카메라 스트림이면 녹화 버퍼가 필요합니다.
+- CAUTION 이벤트와 등급 상향 PATCH는 Should라 아직 보내지 않습니다.

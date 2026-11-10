@@ -2,6 +2,8 @@
 data_door/
 data/
 runs/
+inference/outbox/
+inference/runs_worker/
 *.npz
 *.npy
 *.pt
