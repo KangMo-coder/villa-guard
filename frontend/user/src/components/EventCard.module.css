@@ -10,11 +10,6 @@
   box-shadow: none;
 }
 
-.eventUnread {
-  border-color: #6c757d;
-  box-shadow: inset 3px 0 0 #343a40;
-}
-
 .cardHeader {
   display: flex;
   align-items: center;
@@ -24,33 +19,48 @@
   margin-bottom: 16px;
 }
 
-.levelBadge {
+.viewStatus {
   display: inline-flex;
   align-items: center;
-  min-height: 28px;
-  padding: 5px 10px;
-  border-radius: 999px;
+  min-height: 26px;
+  padding: 4px 9px;
+  border-radius: 8px;
+  background: #e9ecef;
+  color: #6c757d;
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1.4;
 }
 
-.suspect {
-  border: 1px solid #212529;
-  background: #212529;
-  color: #f8f9fa;
+.viewedStatus {
+  background: var(--primary);
+  color: var(--primary-foreground);
 }
 
-.caution {
-  border: 1px solid #ced4da;
-  background: #dee2e6;
+.unreadStatus {
   color: #212529;
+  font-weight: 700;
 }
 
 .eventAction {
-  color: #495057;
-  font-size: 12px;
-  text-align: right;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--secondary);
+  color: var(--foreground);
+}
+
+.actionIcon { display: grid; flex: 0 0 34px; place-items: center; height: 34px; border-radius: 10px; background: var(--card); color: var(--foreground); }
+.actionInfo { display: grid; min-width: 0; gap: 2px; }
+.actionInfo strong { font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.actionLabel {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
 }
 
 .eventLocation {
@@ -68,7 +78,7 @@
 
 .eventStates {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   margin: 18px 0 0;
   padding: 14px 0;
@@ -93,17 +103,6 @@
   margin: 0;
   color: #212529;
   font-weight: 600;
-}
-
-.unreadState::before {
-  content: "";
-  display: inline-block;
-  width: 5px;
-  height: 5px;
-  margin-right: 5px;
-  border-radius: 50%;
-  background: #212529;
-  vertical-align: middle;
 }
 
 .responseSummary,

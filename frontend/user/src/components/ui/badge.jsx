@@ -10,8 +10,9 @@ const variants = {
 export const Badge = ({ className, variant = 'default', ...props }) => (
   <span
     data-slot="badge"
+    data-variant={variant}
     className={cn(
-      'inline-flex items-center rounded-md border border-solid px-2 py-0.5 text-xs font-semibold leading-5 transition-colors',
+      'inline-flex w-fit shrink-0 items-center justify-center gap-1 overflow-hidden whitespace-nowrap rounded-full border border-solid px-2 py-0.5 text-xs font-medium transition-colors',
       variants[variant] ?? variants.default,
       className,
     )}

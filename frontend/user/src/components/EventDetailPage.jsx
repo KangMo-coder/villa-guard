@@ -1,12 +1,11 @@
 import { useCallback, useRef, useState } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useLocation, useParams } from "react-router";
 import { getEvent, saveResponse } from "../api/events.js";
 import { useResource } from "../hooks/useResource.js";
 import {
   actions,
   formatTime,
   label,
-  levels,
   reportStatuses,
   responses,
   verdicts,
@@ -17,7 +16,7 @@ import { Button } from "./Button.jsx";
 import { Icon } from "./Icon.jsx";
 import { ClipPlayer } from "./ClipPlayer.jsx";
 import { StatusPanel } from "./StatusPanel.jsx";
-import { Badge } from "./ui/badge.jsx";
+import { LevelBadge } from "./LevelBadge.jsx";
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card.jsx";
 import { ReportDescription } from "./ReportDescription.jsx";
 
@@ -52,7 +51,8 @@ const DetailContent = ({ initialEvent, reload }) => {
 
   const response = event.current_response?.response;
   const responseLocked = Boolean(event.response_locked || event.report_status);
-  const levelVariant = event.level === "SUSPECT" ? "default" : "secondary";
+  const hasPhoneActions = response === "SUSPICIOUS";
+  const hasDirectResponse = response === "SUSPICIOUS" || response === "UNSURE";
 
   return (
     <>
@@ -62,7 +62,7 @@ const DetailContent = ({ initialEvent, reload }) => {
         <CardHeader className={styles.cardHeader}>
           <div className={styles.sectionHeading}>
             <CardTitle className={styles.sectionTitle}>감지 정보</CardTitle>
-            <Badge variant={levelVariant}>{label(levels, event.level)}</Badge>
+            <LevelBadge level={event.level} />
           </div>
           <p className={styles.zoneName}>{event.zone_name}</p>
           <time className={styles.eventTime} dateTime={event.started_at}>
@@ -80,15 +80,11 @@ const DetailContent = ({ initialEvent, reload }) => {
               <dd>{event.zone_type === "COMMON" ? "공용" : "세대 전용"}</dd>
             </div>
             <div>
-              <dt>카메라</dt>
-              <dd>{event.camera_id || "확인 중"}</dd>
+              <dt>내 열람</dt>
+              <dd>완료</dd>
             </div>
             <div>
-              <dt>열람</dt>
-              <dd>열람 완료</dd>
-            </div>
-            <div>
-              <dt>응답 확인</dt>
+              <dt>세대 응답</dt>
               <dd>{event.confirmed ? "확인 완료" : "미확인"}</dd>
             </div>
             <div>
@@ -96,7 +92,7 @@ const DetailContent = ({ initialEvent, reload }) => {
               <dd>
                 {event.report_status
                   ? label(reportStatuses, event.report_status)
-                  : "신고 없음"}
+                  : "없음"}
               </dd>
             </div>
           </dl>
@@ -108,13 +104,9 @@ const DetailContent = ({ initialEvent, reload }) => {
           <CardTitle className={styles.sectionTitle}>
             어떤 상황인가요?
           </CardTitle>
-          <p className={styles.helpText}>
-            영상을 확인하고 상황을 알려 주세요. 상세 열람과 응답 저장은
-            별개예요.
-          </p>
         </CardHeader>
         <CardContent className={styles.cardContent}>
-          {response && (
+          {response && !hasDirectResponse && (
             <p className={styles.currentResponse}>
               현재 응답 · {label(responses, response)}
             </p>
@@ -122,19 +114,33 @@ const DetailContent = ({ initialEvent, reload }) => {
           <div className={styles.responseButtons}>
             <Button
               variant={response === "SUSPICIOUS" ? "selected" : "secondary"}
+              className={styles.responseOption}
               aria-pressed={response === "SUSPICIOUS"}
               disabled={busy || responseLocked}
               onClick={() => respond("SUSPICIOUS")}
             >
-              실제 의심 상황이에요
+              <span className={styles.responseOptionIndicator} aria-hidden="true" />
+              <span className={styles.responseOptionContent}>
+                <span className={styles.responseOptionLabel}>실제 의심 상황이에요</span>
+                <span className={styles.responseOptionDescription}>
+                  위험하거나 수상한 행동이 보였어요.
+                </span>
+              </span>
             </Button>
             <Button
               variant={response === "UNSURE" ? "selected" : "secondary"}
+              className={styles.responseOption}
               aria-pressed={response === "UNSURE"}
               disabled={busy || responseLocked}
               onClick={() => respond("UNSURE")}
             >
-              잘 모르겠어요
+              <span className={styles.responseOptionIndicator} aria-hidden="true" />
+              <span className={styles.responseOptionContent}>
+                <span className={styles.responseOptionLabel}>잘 모르겠어요</span>
+                <span className={styles.responseOptionDescription}>
+                  지금은 상황을 판단하기 어려워요.
+                </span>
+              </span>
             </Button>
           </div>
           {busy && (
@@ -152,73 +158,66 @@ const DetailContent = ({ initialEvent, reload }) => {
               {error.message}
             </p>
           )}
-          {responseLocked ? (
+          {responseLocked && (
             <p className={styles.lockNote}>
-              오탐 신고가 접수되어 응답 변경과 추가 신고를 할 수 없어요.
-            </p>
-          ) : (
-            <p className={styles.helpText}>
-              정상 응답은 오탐 신고를 제출했을 때 저장돼요. 신고 전에는 응답을
-              바꿀 수 있어요.
+              신고가 접수돼 응답 변경과 추가 신고가 불가능해요.
             </p>
           )}
         </CardContent>
       </Card>
 
-      <Card className={styles.contactCard}>
-        <CardHeader className={styles.cardHeader}>
-          <CardTitle className={styles.sectionTitle}>
-            연락 및 오탐 신고
-          </CardTitle>
-          <p className={styles.helpText}>
-            정상 상황이었다면 신고를 제출해 알려 주세요.
-          </p>
-        </CardHeader>
-        <CardContent className={styles.cardContent}>
-          {busy ? (
-            <Button variant="secondary" disabled>
-              응답 저장 중…
-            </Button>
-          ) : responseLocked ? (
-            <p className={styles.lockNote}>
-              오탐 신고가 접수되어 추가 신고와 응답 변경을 할 수 없어요.
+      {hasPhoneActions && (
+        <Card className={styles.contactCard}>
+          <CardHeader className={styles.cardHeader}>
+            <CardTitle className={styles.sectionTitle}>긴급 연락</CardTitle>
+            <p className={styles.contactNotice}>
+              안전한 곳으로 이동한 뒤 연락해 주세요.
             </p>
-          ) : (
-            <Button asChild variant="secondary">
-              <Link to={`/events/${event.event_id}/report`}>
-                정상이에요(오탐 신고)
-                <Icon name="chevron" size={18} />
-              </Link>
-            </Button>
-          )}
-          {event.report && <ReportDescription detail={event.report.detail} />}
-          {response === "SUSPICIOUS" && (
-            <div className={styles.phoneActions}>
-              <p className={styles.helpText}>
-                긴급한 상황이라면 안전한 곳으로 이동한 뒤 경찰에 연락해 주세요.
-              </p>
+          </CardHeader>
+          <CardContent className={styles.cardContent}>
+            <div className={styles.contactActions}>
               <Button asChild variant="danger">
                 <a href="tel:112">112에 전화하기</a>
               </Button>
               {import.meta.env.VITE_OPERATOR_PHONE ? (
-                <Button
-                  asChild
-                  variant="secondary"
-                  className={styles.operatorButton}
-                >
+                <Button asChild variant="secondary">
                   <a href={`tel:${import.meta.env.VITE_OPERATOR_PHONE}`}>
-                    서비스 운영자에게 전화하기
+                    운영자에게 전화하기
                   </a>
                 </Button>
               ) : (
-                <p className={styles.helpText}>
-                  서비스 운영자 연락처는 계정 등록 안내를 확인해 주세요.
-                </p>
+                <div className={styles.contactInfo}>
+                  <span>운영자 연락처</span>
+                  <span>계정 등록 안내에서 확인</span>
+                </div>
               )}
             </div>
-          )}
-        </CardContent>
-      </Card>
+          </CardContent>
+        </Card>
+      )}
+
+      {(!responseLocked || event.report) && (
+        <Card className={styles.reportCard}>
+          <CardHeader className={styles.cardHeader}>
+            <CardTitle className={styles.sectionTitle}>오탐 신고</CardTitle>
+          </CardHeader>
+          <CardContent className={styles.cardContent}>
+            {busy ? (
+              <Button variant="secondary" disabled>
+                응답 저장 중…
+              </Button>
+            ) : !responseLocked ? (
+              <Button asChild variant="secondary">
+                <Link to={`/events/${event.event_id}/report`}>
+                  오탐 신고하기
+                  <Icon name="chevron" size={18} />
+                </Link>
+              </Button>
+            ) : null}
+            {event.report && <ReportDescription detail={event.report.detail} />}
+          </CardContent>
+        </Card>
+      )}
 
       {event.verdict && (
         <Card className={styles.verdictCard}>
@@ -246,18 +245,20 @@ const DetailContent = ({ initialEvent, reload }) => {
 
 export const EventDetailPage = () => {
   const { eventId } = useParams();
+  const location = useLocation();
   const load = useCallback((signal) => getEvent(eventId, signal), [eventId]);
   const { data, error, loading, reload } = useResource(load);
 
   return (
     <main id="main" className={`${common.page} ${styles.detailPage}`}>
-      <Link to="/events" className={styles.backLink}>
+      <Link to="/events" className={common.backLink}>
         <Icon name="arrow" size={18} />
         알림 내역
       </Link>
-      <h1 id="page-title" className={styles.pageTitle} tabIndex={-1}>
+      <h1 id="page-title" className={`${common.pageTitle} ${styles.pageTitle}`} tabIndex={-1}>
         이벤트 상세
       </h1>
+      {location.state?.notice && <p role="status">{location.state.notice}</p>}
       <StatusPanel loading={loading} error={error} onRetry={reload}>
         {data && <DetailContent initialEvent={data} reload={reload} />}
       </StatusPanel>

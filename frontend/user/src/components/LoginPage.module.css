@@ -4,19 +4,24 @@
 
 .loginBrand {
   min-height: 76px;
-  padding: 28px 24px 0;
+  padding: 24px 24px 0;
   color: var(--foreground);
   font-size: 14px;
   font-weight: 750;
   letter-spacing: 1.4px;
   display: flex;
-  justify-content: center;
+  justify-content: flex-start;
+  margin-bottom: 15px;
 }
 
 .loginPage {
   width: 100%;
   flex: 1;
-  padding: 28px 24px 32px;
+  padding: 20px 30px;
+}
+
+.pageTitle {
+  font-size: 500px;
 }
 
 .loginCard {
@@ -34,14 +39,14 @@
 .formHeading h1 {
   color: var(--foreground);
   font-size: 30px;
-  font-weight: 700;
+  font-weight: bold;
   line-height: 1.4;
   letter-spacing: -1.2px;
   text-wrap: balance;
+  margin-bottom: 12px;
 }
 
 .formHeading p {
-  margin-top: 16px;
   color: var(--muted);
   font-size: 14px;
   line-height: 1.8;
@@ -51,6 +56,19 @@
 
 .field + .field {
   margin-top: 20px;
+}
+
+.eventNotice {
+  margin-bottom: 20px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--background);
+  color: var(--foreground);
+  font-size: 14px;
+  line-height: 1.7;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
 .field label {

@@ -10,6 +10,7 @@ import {
   useLocation,
 } from "react-router";
 import { useSession } from "./hooks/useSession.js";
+import { eventDetailPath, legacyEventPath } from "./lib/eventLinks.js";
 import { LoginPage } from "./components/LoginPage.jsx";
 import { EventListPage } from "./components/EventListPage.jsx";
 import { EventDetailPage } from "./components/EventDetailPage.jsx";
@@ -17,7 +18,8 @@ import { ReportPage } from "./components/ReportPage.jsx";
 import { ReportCompletePage } from "./components/ReportCompletePage.jsx";
 import { StatusPanel } from "./components/StatusPanel.jsx";
 import { Button } from "./components/Button.jsx";
-import { Icon } from "./components/Icon.jsx";
+import { AccountMenu } from "./components/AccountMenu.jsx";
+import { TelegramSettingsPage } from "./components/TelegramSettingsPage.jsx";
 
 const ResidentLayout = () => {
   const { user, loading, error, signOut, retry } = useSession();
@@ -34,12 +36,12 @@ const ResidentLayout = () => {
       </main>
     );
   if (!user) {
-    const eventPath = location.pathname.match(/^\/events\/[a-f\d-]{36}/i)?.[0];
+    const eventPath = eventDetailPath(location.pathname);
     return (
       <Navigate
         to="/login"
         replace
-        state={{ returnTo: eventPath || "/events" }}
+        state={{ returnTo: eventPath || (location.pathname === "/settings/telegram" ? location.pathname : "/events") }}
       />
     );
   }
@@ -60,26 +62,17 @@ const ResidentLayout = () => {
       </a>
       <header className={styles.appHeader}>
         <Link to="/events" className={common.brand}>
+          <img
+            className={common.brandLogo}
+            src={`${import.meta.env.BASE_URL}favicon.svg`}
+            width={32}
+            height={32}
+            alt=""
+          />
           VILLA-GUARD
         </Link>
 
-        <details className={styles.accountMenu}>
-          <summary aria-label="내 계정">
-            <Icon name="user" size={16} />내 정보
-          </summary>
-
-          <div className={styles.accountPanel}>
-            <strong>{user.login_id}</strong>
-            <p>
-              {user.unit
-                ? `${user.unit.building_name} · ${user.unit.name}`
-                : "연결된 세대가 없어요"}
-            </p>
-            <Button variant="secondary" onClick={signOut}>
-              로그아웃
-            </Button>
-          </div>
-        </details>
+        <AccountMenu user={user} onSignOut={signOut} />
       </header>
       <Outlet />
       <footer className={common.appFooter}>
@@ -99,6 +92,7 @@ export const App = () => {
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route element={<ResidentLayout />}>
+        <Route path="/settings/telegram" element={<TelegramSettingsPage />} />
         <Route
           path="/events"
           element={<EventListPage key={location.search} />}
@@ -120,11 +114,7 @@ export const App = () => {
         path="/"
         element={
           <Navigate
-            to={
-              /^#event=[a-f\d-]{36}$/i.test(location.hash)
-                ? `/events/${location.hash.slice(7)}`
-                : "/events"
-            }
+            to={legacyEventPath(location.hash) || "/events"}
             replace
           />
         }

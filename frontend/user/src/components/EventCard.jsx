@@ -4,12 +4,11 @@ import {
   actions,
   formatTime,
   label,
-  levels,
   reportStatuses,
   responses,
   verdicts,
 } from "../labels.js";
-import { Badge } from "./ui/badge.jsx";
+import { LevelBadge } from "./LevelBadge.jsx";
 import { Card } from "./ui/card.jsx";
 import { Button } from "./Button.jsx";
 import { Icon } from "./Icon.jsx";
@@ -20,21 +19,15 @@ export const EventCard = ({ event }) => {
 
   return (
     <Card
-      className={`${styles.eventCard} ${!event.viewed ? styles.eventUnread : ""}`}
+      className={styles.eventCard}
       role="article"
       aria-labelledby={titleId}
     >
       <div className={styles.cardHeader}>
-        <Badge
-          className={`${styles.levelBadge} ${suspect ? styles.suspect : styles.caution}`}
-        >
-          {label(levels, event.level)}
-        </Badge>
-        {event.action !== "INTRUSION_ATTEMPT" && (
-          <span className={styles.eventAction}>
-            {label(actions, event.action)}
-          </span>
-        )}
+        <span className={`${styles.viewStatus} ${event.viewed ? styles.viewedStatus : styles.unreadStatus}`}>
+          {event.viewed ? "열람 완료" : "미열람"}
+        </span>
+        <LevelBadge level={event.level} />
       </div>
 
       <h2 id={titleId} className={styles.eventLocation}>{event.zone_name}</h2>
@@ -42,13 +35,17 @@ export const EventCard = ({ event }) => {
         {formatTime(event.started_at)}
       </time>
 
-      <dl className={styles.eventStates} aria-label="이벤트 처리 상태">
-        <div>
-          <dt>내 열람</dt>
-          <dd className={!event.viewed ? styles.unreadState : undefined}>
-            {event.viewed ? "열람 완료" : "미열람"}
-          </dd>
+      {!(suspect && event.action === "INTRUSION_ATTEMPT") && (
+        <div className={styles.eventAction}>
+          <span className={styles.actionIcon}><Icon name="activity" size={18} /></span>
+          <span className={styles.actionInfo}>
+            <span className={styles.actionLabel}>감지 행동</span>
+            <strong>{label(actions, event.action)}</strong>
+          </span>
         </div>
+      )}
+
+      <dl className={styles.eventStates} aria-label="이벤트 처리 상태">
         <div>
           <dt>세대 응답</dt>
           <dd>{event.confirmed ? "확인 완료" : "미확인"}</dd>

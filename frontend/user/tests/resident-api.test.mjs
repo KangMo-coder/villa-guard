@@ -1,18 +1,103 @@
 import { afterEach, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ApiError, getToken, request, setToken } from '../src/api/client.js';
+import { ApiError, getToken, request, setToken, tokenKey } from '../src/api/client.js';
 import { login } from '../src/api/auth.js';
 import { getEvents, getEvent, saveResponse, submitReport } from '../src/api/events.js';
+import { kstDayStart } from '../src/lib/dateFilters.js';
 
 const eventId = '8f1c2a7e-3b9d-4f4e-9a51-2c6d0e7b1a10';
 const originalFetch = globalThis.fetch;
 
-beforeEach(() => {
+const createStorage = () => {
   const storage = new Map();
-  globalThis.sessionStorage = { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)), removeItem: (key) => storage.delete(key) };
+  return { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)), removeItem: (key) => storage.delete(key) };
+};
+
+beforeEach(() => {
+  globalThis.sessionStorage = createStorage();
+  globalThis.localStorage = createStorage();
   globalThis.window = new EventTarget();
 });
-afterEach(() => { globalThis.fetch = originalFetch; delete globalThis.sessionStorage; delete globalThis.window; });
+afterEach(() => { globalThis.fetch = originalFetch; delete globalThis.sessionStorage; delete globalThis.localStorage; delete globalThis.window; });
+
+test('a real login survives a reload of the same tab and logout removes its token', async () => {
+  setToken('real-token');
+  assert.equal(localStorage.getItem(tokenKey), null);
+  assert.equal(sessionStorage.getItem(tokenKey), 'real-token');
+  const reloadedClient = await import('../src/api/client.js?reload');
+  assert.equal(reloadedClient.getToken(), 'real-token');
+  reloadedClient.setToken(null);
+  assert.equal(getToken(), null);
+  assert.equal(sessionStorage.getItem(tokenKey), null);
+});
+
+test('independent tabs do not share login or logout state', () => {
+  setToken('first-tab-token');
+  const firstTab = sessionStorage;
+  globalThis.sessionStorage = createStorage();
+  assert.equal(getToken(), null);
+  setToken('second-tab-token');
+  assert.equal(firstTab.getItem(tokenKey), 'first-tab-token');
+  setToken(null);
+  assert.equal(getToken(), null);
+  globalThis.sessionStorage = firstTab;
+  assert.equal(getToken(), 'first-tab-token');
+});
+
+test('legacy persistent tokens are removed without restoring a login or replacing the current tab', () => {
+  localStorage.setItem(tokenKey, 'legacy-token');
+  localStorage.setItem('unrelated-setting', 'keep');
+  assert.equal(getToken(), null);
+  assert.equal(sessionStorage.getItem(tokenKey), null);
+  assert.equal(localStorage.getItem(tokenKey), null);
+  sessionStorage.setItem(tokenKey, 'current-tab-token');
+  localStorage.setItem(tokenKey, 'another-legacy-token');
+  assert.equal(getToken(), 'current-tab-token');
+  assert.equal(localStorage.getItem(tokenKey), null);
+  assert.equal(localStorage.getItem('unrelated-setting'), 'keep');
+});
+
+test('a blocked localStorage does not prevent session login or logout', () => {
+  globalThis.localStorage = {
+    removeItem: () => { throw new DOMException('Access denied', 'SecurityError'); },
+  };
+  setToken('real-token');
+  assert.equal(getToken(), 'real-token');
+  setToken(null);
+  assert.equal(getToken(), null);
+});
+
+test('a demo session stays in its tab and does not persist as real authentication', () => {
+  setToken('real-token');
+  setToken('demo-resident');
+  assert.equal(localStorage.getItem(tokenKey), null);
+  assert.equal(sessionStorage.getItem(tokenKey), 'demo-resident');
+  globalThis.sessionStorage = createStorage();
+  assert.equal(getToken(), null);
+});
+
+test('date filters use whole-second KST boundaries across month, year and leap-day changes', async () => {
+  for (const [day, next] of [
+    ['2026-11-07', '2026-11-08'],
+    ['2026-11-30', '2026-12-01'],
+    ['2026-12-31', '2027-01-01'],
+    ['2028-02-28', '2028-02-29'],
+    ['2028-02-29', '2028-03-01'],
+  ]) {
+    const from = kstDayStart(day);
+    const to = kstDayStart(day, 1);
+    assert.equal(from, `${day}T00:00:00+09:00`);
+    assert.equal(to, `${next}T00:00:00+09:00`);
+    assert.equal(Date.parse(to) - Date.parse(from), 86400000);
+    globalThis.fetch = async (path) => {
+      const query = new URL(path, 'http://local').searchParams;
+      assert.equal(query.get('from'), from);
+      assert.equal(query.get('to'), to);
+      return Response.json({ items: [], page: 0, size: 20, total_count: 0 });
+    };
+    await getEvents({ from, to });
+  }
+});
 
 test('login sends the contract fields without a previous Bearer token', async () => {
   setToken('old-token');
@@ -90,6 +175,23 @@ test('NORMAL is submitted only through the report contract', async () => {
     return Response.json({ response_locked: true }, { status: 201 });
   };
   await submitReport(eventId, { reason: 'RESIDENT_ENTRY', detail: null, training_consent: false });
+});
+
+test('real U03 data keeps personal viewing separate from household responses and preserves zone_id', async () => {
+  setToken('real-resident-token');
+  const items = [
+    { event_id: eventId, zone_id: 'zone-201-door', zone_name: '201호 현관', viewed: false, confirmed: true, response: 'UNSURE', report_status: null, verdict: null },
+    { event_id: '3a7d1c4b-9e2f-4a8b-b1c6-5d0e7f2a9b34', zone_id: 'zone-201-door', zone_name: '201호 현관', viewed: true, confirmed: false, response: null, report_status: null, verdict: null },
+  ];
+  globalThis.fetch = async (path, options) => {
+    assert.equal(new URL(path, 'http://local').pathname, '/api/me/events');
+    assert.equal(options.headers.Authorization, 'Bearer real-resident-token');
+    assert.equal(options.method, 'GET');
+    return Response.json({ items, page: 0, size: 20, total_count: 2 });
+  };
+  const data = await getEvents({ page: 0, size: 20 });
+  assert.deepEqual(data.items, items);
+  assert.equal(sessionStorage.getItem('villa-guard-demo-events'), null);
 });
 
 test('demo detail records viewing without confirming or changing a response', async () => {
