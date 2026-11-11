@@ -221,7 +221,7 @@ ErrorResponse:
 | Must | U07 | `POST /api/me/telegram` | 연결 코드·딥링크 발급 | BE-9 |
 | Must | U07 | `GET /api/me/telegram` | 연결 상태(미연결·대기·만료·연결됨) (추가) | BE-9 |
 | Must | U07 | `DELETE /api/me/telegram` | 연결 해제 (추가) | BE-9 |
-| Must | U03 | `GET /api/me/events` | 내 세대 이벤트 목록·필터. 열람·응답·신고·검토 상태 포함 | 작업 명세 미배정 · 서호진 |
+| Must | U03 | `GET /api/me/events` | 내 세대 이벤트 목록·필터. 열람·응답·신고·검토 상태 포함 | BE-12 (#78) · 서호진 |
 | Should | 워커 | `POST /api/cameras/{camera_id}/heartbeat` | contracts 3.5 그대로. 카메라 끊김 알림의 입력 | BE-9 |
 | Should | U07 | `GET /api/me/settings`, `PATCH /api/me/settings` | 주의 알림 설정 (추가) | BE-4 알림 정책 |
 | Should | U02 | `GET /api/me/home` | 내 세대 현황(카메라 수신 상태, 미확인 수, 최근 이벤트) (추가) | 작업 명세 미배정 · 서호진 |
@@ -309,6 +309,6 @@ ErrorResponse:
 - [x] 오탐 신고 경로(남주연): `/report`로 분리. `NORMAL` 응답과 신고를 한 트랜잭션으로 저장하고 `/response`는 `SUSPICIOUS`·`UNSURE`만 받음. #55
 - [x] 내보내기 응답 형식(남주연): ZIP 하나(`events.json` 또는 `events.csv` + 학습 동의한 클립 `clips/<event_id>.mp4`). 필드 이름은 화면 정의서 8.1 기준. #55
 - [x] U02·A02 현황 API 담당(작업 명세 미배정): 카메라 수신 상태를 함께 보여 주므로 서호진 담당(10/23 BE 합의)
-- [x] U03 목록 담당(작업 명세 미배정): 이벤트 수신(BE-4)의 영역–세대 매핑 조회를 그대로 쓸 수 있어 서호진 담당(10/23 BE 합의). A07(Should)은 BE-8에 두고 Must 완료 후 필요하면 담당을 다시 조정합니다. 작업 명세는 강원모가 반영
+- [x] U03 목록 담당(BE-12, #78): 이벤트 수신(BE-4)의 영역–세대 매핑 조회를 그대로 쓸 수 있어 서호진 담당(10/23 BE 합의). A07(Should)은 BE-8에 두고 Must 완료 후 필요하면 담당을 다시 조정합니다. 작업 명세는 강원모가 반영
 - [ ] `repeat_analysis` 필드 모양과 결과 저장 위치(서호진, BE-11): #45에서 "반복 분석 결과 저장 위치는 BE-11에서 정함"으로 남겨 둠. Should라 Must 명세가 끝난 뒤 정하며 그 전까지 상세 응답에는 `null`로 둠
-- [x] 현재 응답·신고·검토 상태 계산(서호진·남주연): U03 목록과 상세가 같은 기준으로 `confirmed`·`report_status`(신고 없으면 `null`)를 줌. 현재 응답은 `user_response`에서 id가 가장 큰 행. 주민에게는 신고한 이벤트의 판정만 보임(D-06). #55
+- [x] 현재 응답·신고·검토 상태 계산(서호진·남주연): U03 목록과 상세가 같은 기준으로 `confirmed`·`report_status`(신고 없으면 `null`)를 줌. 현재 응답은 `user_response`에서 id가 가장 큰 행. U03·U04의 주민 응답은 그 세대 사용자들의 응답 중 가장 최근 행(세대 기준, tables.md 3.10). 주민에게는 신고한 이벤트의 판정만 보임(D-06). #55

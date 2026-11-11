@@ -73,7 +73,7 @@
 | 카메라 – 감시영역 | 1 : N | contracts 3.4 |
 | **감시영역 – 세대** | **N : M** (`zone_unit`). 공용 영역은 매핑 없음 | D-04 |
 | 감시영역 – 이벤트 | 1 : N. 대상 세대는 이벤트에 저장하지 않고 매핑으로 정함 | D-05 |
-| 이벤트 – 응답 | 1 : N (이력. 가장 최근 행이 현재 응답) | D-06 |
+| 이벤트 – 응답 | 1 : N (이력. 세대별 가장 최근 행이 그 세대의 현재 응답, 3.10) | D-06 |
 | NORMAL 응답 – 오탐 신고 | 1 : 0..1. 이벤트 – 신고도 1 : 0..1 | D-06, D-07 |
 | 이벤트 – 운영자 판정 | 1 : 0..1. 신고 건은 `event_id`로 신고와 연결 | D-06 |
 | 이벤트 – 열람 | 1 : N (사용자별 1행) | D-08 |
@@ -228,13 +228,19 @@
 
 | 컬럼 | 타입 | 키·제약 | 설명 |
 |---|---|---|---|
-| id | BIGINT | PK, AUTO_INCREMENT | 같은 이벤트에서 **id가 가장 큰 행이 현재 응답**. 같은 초에 두 번 바꿔도 순서가 정해짐 |
+| id | BIGINT | PK, AUTO_INCREMENT | 같은 이벤트에서 **그 세대 사용자들의 응답 중 id가 가장 큰 행이 그 세대의 현재 응답**(D-06 세대 단위). 같은 초에 두 번 바꿔도 순서가 정해짐 |
 | event_id | CHAR(36) | FK → event, NN | |
 | user_id | BIGINT | FK → users, NN | 응답은 사용자 단위로 저장 |
 | response | VARCHAR(10) | NN, CHECK | `NORMAL` \| `SUSPICIOUS` \| `UNSURE` |
 | created_at | DATETIME | NN | |
 
-- 인덱스 `(event_id, id)`: 현재 응답 조회 `WHERE event_id = ? ORDER BY id DESC LIMIT 1`
+- 인덱스 `(event_id, id)`: 현재 응답 조회. 세대 기준이라 `users`와 join해 `u.unit_id = ?` 조건을 더함
+  ```sql
+  SELECT r.* FROM user_response r JOIN users u ON u.id = r.user_id
+  WHERE r.event_id = ? AND u.unit_id = ? ORDER BY r.id DESC LIMIT 1
+  ```
+  - 영역 하나에 세대가 여러 개일 수 있어(#70) 이벤트 전체에서 가장 큰 행을 쓰면 다른 세대 응답이 섞임. U03·U04는 세대 기준(`UnitEventStatusReader`), A07은 이벤트 기준(현재 구현)
+  - 신고(3.11)는 이벤트당 1건이라 이벤트 단위. 다른 세대가 먼저 신고하면 우리 세대는 응답할 수 없어 확인 완료가 되지 않음(한계)
 - *앱* 규칙
   - `NORMAL`은 U05 신고 제출 시 신고와 **같은 트랜잭션**에서만 저장합니다. 제출하지 않으면 아무것도 저장하지 않습니다.
   - 신고가 생긴 뒤에는 응답을 추가하지 않습니다(잠금). 동시 요청을 막으려고 이벤트 행을 `SELECT ... FOR UPDATE`로 잠근 뒤 신고 여부를 확인합니다.
@@ -325,7 +331,7 @@
 | **신고 대기 목록** | `fp_report idx_fp_report_status_created (status, created_at)` | A08, BE-8 |
 | **내보내기** (판정 완료 기준) | `operator_verdict idx_operator_verdict_created (created_at)` + 각 테이블 `event_id` UK | D-12, BE-10 |
 | 5분 재발송 제한 | `event idx_event_zone_level_started (zone_id, level, started_at)` → `notification idx_notification_event (event_id)` | BE-4 |
-| 현재 응답 | `user_response idx_user_response_event (event_id, id)` | U04, BE-10 |
+| 현재 응답 (세대 기준, 3.10) | `user_response idx_user_response_event (event_id, id)` + `users` PK | U03·U04, BE-10 |
 | 알림 발송 작업자 | `notification idx_notification_pending (status, next_attempt_at)` | BE-9 |
 | 운영자 이벤트 목록 (기간) | `event idx_event_started (started_at)` | A07, BE-8 |
 | [Should] 클립 30일 삭제 대상 | `event idx_event_clip_retention (clip_deleted_at, clip_uploaded_at)` | BE-10 |
@@ -398,6 +404,7 @@ ORDER BY v.created_at;
 
 | 버전 | 일자 | 내용 | 작성 |
 |---|---|---|---|
+| v0.7 | 2026-11-08 | BE-12 U03 반영: 3.10 현재 응답은 세대 기준(D-06, 영역 하나에 세대 여러 개 #70)·다른 세대가 먼저 신고한 경우의 한계, 4장 현재 응답 행, 2장 이벤트–응답 관계 | 서호진 |
 | v0.6 | 2026-11-06 | BE-9 반영: 3.4 `used_at`(무효화 포함)·`expires_at` 10분, 3.8 `received_at` 용도(D-10 v2.13), 3.13 재시도(일시적 실패는 작업자 전체가 쉼, 횟수로 `FAILED` 안 됨)·24시간 정리(감지 시각 기준, D-10 v2.14)·403 `last_error` "봇 차단: "·발송 작업자 예약·`last_error`·`attempt_count`(`sendMessage` 호출 횟수) | 서호진 |
 | v0.5 | 2026-11-03 | BE-4 반영: 3.13 5분 재발송 제한의 경계(정확히 5분이면 발송)·알림 상태 무관, 동시 요청 처리 방식(영역 행 잠금 + READ COMMITTED, PATCH는 이벤트 행 잠금). 1.2 동시 요청 처리 행 추가 | 서호진 |
 | v0.4 | 2026-10-31 | BE-7 반영: 스키마는 Flyway V1(`V1__schema.sql`)으로 적용하고 `schema.sql`은 V1 시점 기준 문서(A5, 파일 표), 테스트 DB는 Testcontainers MySQL(A6), 시드 위치(기본·샘플, 6장). 3.13 5분 재발송 제한 기준 확정 표시(결정 문서 v2.9) | 남주연 |

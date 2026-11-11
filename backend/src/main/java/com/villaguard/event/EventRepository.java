@@ -59,4 +59,38 @@ public interface EventRepository extends JpaRepository<Event, String> {
 			@Param("levels") Collection<EventLevel> levels, @Param("actions") Collection<EventAction> actions,
 			@Param("viewed") Boolean viewed, @Param("viewerId") Long viewerId, Pageable pageable);
 
+	/**
+	 * U03 조건 (search와 count가 같이 씀). 그 세대에 매핑된 세대 전용 영역만 본다.
+	 * 공용 영역은 매핑을 만들지 않지만(tables.md 1.2) 잘못 들어가도 보이지 않게 영역 유형도 확인한다 (D-04).
+	 * zone_unit PK가 (zone_id, unit_id)라 join해도 이벤트가 겹치지 않는다.
+	 */
+	String UNIT_FILTER = """
+			join ZoneUnit zu on zu.id.zoneId = z.id and zu.id.unitId = :unitId
+			where z.type = com.villaguard.camera.ZoneType.PRIVATE
+			  and (:from is null or e.startedAt >= :from)
+			  and (:to is null or e.startedAt < :to)
+			  and e.level in :levels
+			  and e.action in :actions
+			  and (:viewed is null
+			       or (:viewed = true and exists (
+			            select 1 from EventView v where v.id.eventId = e.id and v.id.userId = :viewerId))
+			       or (:viewed = false and not exists (
+			            select 1 from EventView v2 where v2.id.eventId = e.id and v2.id.userId = :viewerId)))
+			""";
+
+	/**
+	 * U03 내 세대 이벤트 목록. 영역을 함께 불러온다. 정렬은 Pageable로(started_at 최신순, 같으면 id).
+	 * fetch join이 있어 count 쿼리는 따로 적는다.
+	 *
+	 * @param levels 등급. 필터가 없으면 전체 값을 넘긴다 (빈 IN을 피하려고)
+	 * @param actions 행동. 위와 같음
+	 * @param viewed 로그인한 사용자 본인(viewerId)의 열람 여부. null이면 전체
+	 */
+	@Query(value = "select e from Event e join fetch e.zone z " + UNIT_FILTER,
+			countQuery = "select count(e) from Event e join e.zone z " + UNIT_FILTER)
+	Page<Event> searchForUnit(@Param("unitId") Long unitId, @Param("from") LocalDateTime from,
+			@Param("to") LocalDateTime to, @Param("levels") Collection<EventLevel> levels,
+			@Param("actions") Collection<EventAction> actions, @Param("viewed") Boolean viewed,
+			@Param("viewerId") Long viewerId, Pageable pageable);
+
 }
