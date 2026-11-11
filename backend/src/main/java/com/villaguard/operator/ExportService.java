@@ -77,6 +77,7 @@ public class ExportService {
 			Event event = verdict.getEvent();
 			FpReport report = reports.get(event.getId());
 			UserResponse response = responses.get(event.getId());
+			// 학습 활용 동의는 클립과 신고 내용(사유·설명) 모두에 적용 (D-11, U05 안내 "영상과 신고 내용")
 			boolean consent = (report != null) && report.isTrainingConsent();
 			// 클립은 학습 동의했고 재생 가능한(업로드됨, 30일 삭제 전) 것만 (D-11)
 			boolean includeClip = consent && event.getClipStatus() == ClipStatus.READY;
@@ -99,7 +100,7 @@ public class ExportService {
 				includeClip ? KstTime.toApi(event.getClipEndedAt()) : null, zone.getType(),
 				RectDto.from(zone.getRect()), PointDto.from(zone.getDoorLockPoint()), camera.getWidth(),
 				camera.getHeight(), (response != null) ? response.getResponse() : null,
-				(report != null) ? report.getReason() : null, (report != null) ? report.getDetail() : null, consent,
+				consent ? report.getReason() : null, consent ? report.getDetail() : null, consent,
 				verdict.getVerdict(), verdict.getNote(), KstTime.toApi(verdict.getCreatedAt()));
 	}
 

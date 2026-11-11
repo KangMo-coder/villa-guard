@@ -2221,13 +2221,13 @@ components:
             - $ref: '#/components/schemas/UserResponse'
             - type: 'null'
         report_reason:
-          description: 신고 사유. 신고가 없으면 `null`
+          description: 신고 사유. 신고가 없거나 학습 활용에 동의하지 않은 신고(`training_consent = false`)면 `null`(D-11)
           oneOf:
             - $ref: '#/components/schemas/ReportReason'
             - type: 'null'
         report_memo:
           type: [string, 'null']
-          description: 신고 추가 설명
+          description: 신고 추가 설명. 신고가 없거나 학습 활용에 동의하지 않은 신고면 `null`(D-11)
         training_consent:
           type: boolean
           description: 신고가 없으면 `false`

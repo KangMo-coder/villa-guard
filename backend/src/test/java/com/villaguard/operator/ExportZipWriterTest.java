@@ -63,6 +63,7 @@ class ExportZipWriterTest extends WebSecurityTestSupport {
 		this.writer = new ExportZipWriter(this.storage, this.jsonMapper);
 	}
 
+	/** clip이 false면 학습 미동의 행 (ExportService처럼 클립·신고 사유·설명을 비움) */
 	private static ExportRecord record(String eventId, boolean clip, String memo) {
 		OffsetDateTime started = OffsetDateTime.parse("2026-11-02T22:14:05+09:00");
 		return new ExportRecord(eventId, "cam-01", "zone-201-door", EventLevel.SUSPECT, EventAction.INTRUSION_ATTEMPT,
@@ -72,7 +73,7 @@ class ExportZipWriterTest extends WebSecurityTestSupport {
 				new RectDto(new BigDecimal("0.42"), new BigDecimal("0.1"), new BigDecimal("0.3"),
 						new BigDecimal("0.8")),
 				new PointDto(new BigDecimal("0.55"), new BigDecimal("0.5")), 1920, 1080, ResponseType.NORMAL,
-				ReportReason.RESIDENT_ENTRY, memo, clip, VerdictType.FALSE_POSITIVE, "가족 귀가",
+				clip ? ReportReason.RESIDENT_ENTRY : null, clip ? memo : null, clip, VerdictType.FALSE_POSITIVE, "가족 귀가",
 				OffsetDateTime.parse("2026-11-03T09:05:00+09:00"));
 	}
 
@@ -175,9 +176,9 @@ class ExportZipWriterTest extends WebSecurityTestSupport {
 				+ "\"{\"\"x\"\":0.42,\"\"y\"\":0.1,\"\"width\"\":0.3,\"\"height\"\":0.8}\","
 				+ "\"{\"\"x\"\":0.55,\"\"y\"\":0.5}\",1920,1080,NORMAL,RESIDENT_ENTRY,"
 				+ "\"가족이 \"\"귀가\"\", 확인\n완료\",true,FALSE_POSITIVE,가족 귀가,2026-11-03T09:05:00+09:00\r\n");
-		// 클립 없는 행: clip_file·clip_started_at·clip_ended_at·report_memo가 빈 칸
+		// 미동의 행: clip_file·clip_started_at·clip_ended_at, report_reason·report_memo가 빈 칸
 		assertThat(csv).contains("0.912,0.1.0,,,,PRIVATE,");
-		assertThat(csv).contains(",RESIDENT_ENTRY,,false,");
+		assertThat(csv).contains(",1920,1080,NORMAL,,,false,");
 	}
 
 	@Test

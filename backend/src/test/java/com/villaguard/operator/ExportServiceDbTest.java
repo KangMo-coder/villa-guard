@@ -28,7 +28,7 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * 내보내기 대상 조회 (BE-10, D-11, D-12). 샘플 시드(V1.2)를 쓰고 각 테스트는 롤백된다.
  * <ul>
- * <li>05: 판정 FALSE_POSITIVE(약 26시간 전), 신고 VISITOR_DELIVERY·학습 동의 안 함 → 클립 없음</li>
+ * <li>05: 판정 FALSE_POSITIVE(약 26시간 전), 신고 VISITOR_DELIVERY·학습 동의 안 함 → 클립·신고 사유·설명 없음</li>
  * <li>07: 판정 TRUE_POSITIVE(약 4.5시간 전), 신고 없음 → 동의 false, 클립 없음</li>
  * <li>04: 신고 RESIDENT_ENTRY·학습 동의, 판정 없음 → 테스트에서 1시간 전 판정을 넣어 클립 포함을 확인</li>
  * <li>01 등 판정 없는 이벤트는 넣지 않는다</li>
@@ -106,13 +106,13 @@ class ExportServiceDbTest extends MySqlTestSupport {
 		assertThat(consented.decisionBasis()).isEqualTo("가족이 귀가하는 장면. 열쇠로 문을 엶");
 		assertThat(consented.reviewedAt().getOffset().getTotalSeconds()).isEqualTo(9 * 3600);
 
-		// 동의하지 않은 신고: 클립 칸은 비고, 현재 응답은 바꾼 뒤의 값(UNSURE → NORMAL)
+		// 동의하지 않은 신고: 클립과 신고 내용(사유·설명)은 비고, 현재 응답은 바꾼 뒤의 값(UNSURE → NORMAL)
 		ExportRecord noConsent = row(data, NO_CONSENT);
 		assertThat(noConsent.clipFile()).isNull();
 		assertThat(noConsent.clipStartedAt()).isNull();
 		assertThat(noConsent.clipEndedAt()).isNull();
 		assertThat(noConsent.trainingConsent()).isFalse();
-		assertThat(noConsent.reportReason()).isEqualTo(ReportReason.VISITOR_DELIVERY);
+		assertThat(noConsent.reportReason()).isNull();
 		assertThat(noConsent.reportMemo()).isNull();
 		assertThat(noConsent.userResponse()).isEqualTo(ResponseType.NORMAL);
 		assertThat(noConsent.decisionBasis()).isEqualTo("택배를 문 앞에 두고 바로 떠남");

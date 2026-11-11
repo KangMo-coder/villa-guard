@@ -22,6 +22,8 @@ import com.villaguard.event.VerdictType;
  * @param rect 내보내는 시점의 영역 값
  * @param doorLockPoint 내보내는 시점의 값. 공용 영역은 없으면 null
  * @param userResponse 현재 응답(이벤트별 가장 최근). 없으면 null
+ * @param reportReason 신고가 없거나 학습 활용 미동의면 null (D-11)
+ * @param reportMemo 신고가 없거나 학습 활용 미동의면 null (D-11)
  * @param trainingConsent 신고가 없으면 false
  * @param operatorDecision DB operator_verdict.verdict
  * @param decisionBasis DB operator_verdict.note
