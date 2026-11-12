@@ -1,7 +1,7 @@
 # 배포 가이드 (BE-5)
 
-> 상태: 선배포 1차 완료 (2026-10-30). 최종 배포(로그인까지 동작)는 BE-3 이후에 이 문서를 갱신합니다.
-> 이 문서에는 IP, RDS 엔드포인트, 버킷 이름, 계정 ID, IAM 사용자 이름, 비밀번호를 적지 않습니다. `<서버 IP>`처럼 자리만 표시합니다.
+> 상태: 실제 백엔드 1차 배포 완료 (2026-11-11, main 기준).
+> 이 문서에는 IP, RDS 엔드포인트, 버킷 이름, 계정 ID, IAM 사용자 이름, 비밀번호, 비밀번호 해시, VPC 대역을 적지 않습니다. `<서버 IP>`처럼 자리만 표시합니다.
 
 ## 1. 목적과 범위
 
@@ -13,13 +13,14 @@
     4. 서버에서 바깥 HTTPS 연결(텔레그램 API)
     5. 메모리 사용량
 - BE-3 코드가 아직 없어서 `infra/smoke/`의 최소 Spring 앱(스모크 앱)으로 확인했습니다. BE-3 코드가 main에 들어오면 jar만 바꿔 같은 배포 설정을 씁니다.
+- 11/11부터 실제 백엔드로 교체했습니다(8장).
 
 ## 2. 구성
 
 ```
 브라우저 ──HTTP 80──▶ [EC2]
                       ├─ nginx 컨테이너 (80)
-                      │    ├─ /api/*  ──▶ app 컨테이너 (8080, 외부 비공개)
+                      │    ├─ /api/*, /health ──▶ app 컨테이너 (8080, 외부 비공개)
                       │    └─ 그 외   ──▶ 정적 파일 (web/index.html, 이후 FE 빌드 결과)
                       └─ app 컨테이너 (Spring Boot, Java 21)
                            ├─ JDBC 3306 ──▶ RDS MySQL 8.4 (EC2 보안 그룹에서만 허용)
@@ -46,8 +47,8 @@
 - RDS 퍼블릭 액세스가 켜져 있어도 3306은 EC2 보안 그룹에서만 받으므로 외부에서 접속할 수 없습니다.
 - 액세스 키는 발급할 수 없습니다. S3는 EC2 역할로만 접근합니다.
 - RDS 생성 시 스토리지를 gp3로 하면 권한 오류가 났고 gp2로 생성됐습니다.
-- EC2가 매일 새벽 2시(KST)쯤 자동으로 중지되는 것으로 보였습니다(상태 전환 사유 `User initiated`, 02:00:20 KST). 학과 확인해보겠습니다.
-- EIP는 학과가 인스턴스 ID를 받아 연결합니다. 연결 전에는 인스턴스를 다시 켤 때마다 퍼블릭 IP가 바뀝니다.
+- EC2는 매일 새벽 2시(KST)에 자동으로 중지됩니다(학과 설정). 자동으로 다시 켜지지 않으므로 쓰는 날 직접 켭니다(7장).
+- EIP가 연결되어 있어 인스턴스를 다시 켜도 퍼블릭 IP가 바뀌지 않습니다.
 
 ## 4. 레포 파일
 
@@ -74,22 +75,25 @@ infra/
 |---|---|
 | `HealthController.java` | `GET /api/health`. DB에 `SELECT 1`과 `SELECT VERSION()`을 보내 `{"status","time","db","db_version"}`을 돌려줍니다. DB 오류면 503과 `db: DOWN`, 오류 종류(`db_error`)를 돌려줍니다 |
 | `application.yml` | DB 접속 정보를 환경 변수 `DB_URL`·`DB_USER`·`DB_PASSWORD`로 받습니다. 연결 풀 5개. `initialization-fail-timeout: -1`로 DB가 안 붙어도 앱은 떠서 `/api/health`로 원인을 볼 수 있습니다 |
-| `Dockerfile` | `eclipse-temurin:21-jre`에 `app.jar`를 넣어 실행합니다. `TZ=Asia/Seoul`, `JAVA_OPTS="-Xms128m -Xmx512m"` |
+| `Dockerfile` | `eclipse-temurin:21-jre`에 `app.jar`를 넣어 실행합니다. `TZ=Asia/Seoul`, `JAVA_OPTS="-Xms128m -Xmx512m -Duser.timezone=Asia/Seoul"` |
 | `docker-compose.yml` | `app`(내부 8080만 노출, `.env` 읽음, 메모리 상한 768MiB)과 `nginx`(80 공개). 둘 다 `restart: unless-stopped`라 인스턴스를 다시 켜면 자동으로 뜹니다 |
 | `nginx.conf` | `/api/`와 `/health`는 `app:8080`으로 프록시, 나머지는 `web/` 정적 파일. 업로드 상한 60MB(클립 50MB보다 크게 두어 초과 요청을 Spring이 계약대로 413으로 응답) |
-| `web/index.html` | 접속하면 `/api/health`를 불러 "서버와 DB 모두 정상이에요." 또는 실패 원인을 보여 줍니다 |
-| `.env.example` | `DB_URL=jdbc:mysql://<RDS 엔드포인트>:3306/villa_guard?connectionTimeZone=Asia/Seoul&forceConnectionTimeZoneToSession=true&characterEncoding=UTF-8`, `DB_USER`, `DB_PASSWORD` 자리 |
+| `web/index.html` | 선배포용 페이지. 접속하면 `/api/health`를 불러 "서버와 DB 모두 정상이에요." 또는 실패 원인을 보여 줍니다. 실제 백엔드에는 `/api/health`가 없어 401이 나고 "DB 연결에 문제"로 보입니다. 프론트 빌드(FE-5)를 `web/`에 올리면 바뀝니다 |
+| `.env.example` | 키 이름과 자리만 있음: `DB_URL`(`jdbc:mysql://<RDS 엔드포인트>:3306/villa_guard?connectionTimeZone=Asia/Seoul&forceConnectionTimeZoneToSession=true&characterEncoding=UTF-8`), `DB_USER`, `DB_PASSWORD`, `JWT_SECRET`, `WORKER_API_KEY`, `SPRING_FLYWAY_ENABLED`, `CLIP_S3_BUCKET`, `AWS_REGION`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_OPERATOR_CHAT_ID`, `FRONT_URL` |
 
 `.gitignore`(레포 루트)에 `infra/deploy/.env`, `infra/deploy/app.jar`, `*.pem`을 추가했습니다. 루트 `.gitignore`의 `.env`·`!.env.example` 규칙과 `infra/smoke/.gitignore`의 `build/` 규칙도 함께 적용됩니다.
+
+11/11부터 `app.jar`는 스모크 앱이 아니라 실제 백엔드(`backend/`)에서 빌드합니다(5.1). 실제 앱의 헬스 경로는 `GET /health` 하나이고 `{"status":"UP"}`만 돌려줍니다(DB는 확인하지 않음).
 
 ## 5. 처음 배포하는 절차
 
 ### 5.1 로컬 (Windows PowerShell)
 
 ```powershell
-# jar 빌드 (infra/smoke에서)
+# jar 빌드 (backend에서, main 최신 기준). -plain jar는 만들지 않음
+./gradlew test       # skipped 0인지 확인 (Docker Desktop 켜고)
 ./gradlew bootJar
-copy build\libs\smoke-0.0.1-SNAPSHOT.jar ..\deploy\app.jar   # -plain이 안 붙은 jar
+copy build\libs\villa-guard-0.0.1-SNAPSHOT.jar ..\infra\deploy\app.jar
 
 # 키 파일 권한 정리 (처음 한 번)
 icacls $env:USERPROFILE\.ssh\villa-guard-key.pem /inheritance:r
@@ -135,6 +139,24 @@ docker run --rm --network host amazon/aws-cli s3 rm s3://<버킷 이름>/smoke/s
 curl -s -o /dev/null -w "%{http_code}\n" https://api.telegram.org
 ```
 
+앱 전용 DB 계정 `villa_app` (admin은 앱에 쓰지 않음)
+
+```bash
+# admin으로 접속해서 만듦. 호스트는 EC2가 있는 VPC 대역만
+docker run --rm -it mysql:8.4 mysql -h <RDS 엔드포인트> -u admin -p
+#   CREATE USER 'villa_app'@'<VPC 대역>.%' IDENTIFIED BY '<앱 DB 비밀번호>';
+#   GRANT ALL PRIVILEGES ON villa_guard.* TO 'villa_app'@'<VPC 대역>.%';
+
+# 접속 확인 (EC2에서)
+docker run --rm -it mysql:8.4 mysql -h <RDS 엔드포인트> -u villa_app -p villa_guard
+#   SELECT CURRENT_USER();
+#   SHOW TABLES;   -- 첫 기동 전에는 비어 있어야 함
+```
+
+- Flyway(스키마·시드 적용)도 이 계정으로 돌아서 `villa_guard.*` 전체 권한을 줍니다.
+- 첫 기동 전에 `villa_guard`가 비어 있는지 확인합니다. `flyway_schema_history` 없이 테이블만 있으면 Flyway가 기동을 멈춥니다.
+- mysql 컨테이너는 `--rm`이라 접속 기록이 서버에 남지 않습니다.
+
 ### 5.4 앱 올리기
 
 로컬 PowerShell에서 (서버에 `~/villa-guard`를 미리 만들지 않습니다)
@@ -148,29 +170,91 @@ scp -i ~/.ssh/villa-guard-key.pem -r D:\dev\villa-guard\infra\deploy ubuntu@<서
 ```bash
 cd ~/villa-guard
 cp .env.example .env
-nano .env            # <RDS 엔드포인트>, <마스터 비밀번호>를 실제 값으로 (꺾쇠까지 지움)
+sed -i 's/\r$//' .env    # Windows에서 올린 파일은 줄 끝에 \r이 붙을 수 있음
+# 비밀 키는 서버에서 만들어 바로 넣음 (값이 화면과 명령 기록에 남지 않음, 64자)
+sed -i "s|^JWT_SECRET=.*|JWT_SECRET=$(openssl rand -hex 32)|" .env
+sed -i "s|^WORKER_API_KEY=.*|WORKER_API_KEY=$(openssl rand -hex 32)|" .env
+nano .env            # DB_URL의 <RDS 엔드포인트>, DB_USER=villa_app, DB_PASSWORD, CLIP_S3_BUCKET, AWS_REGION (꺾쇠까지 지움)
 chmod 600 .env
-docker compose up -d --build
-docker compose ps    # app, nginx 모두 Up
 ```
 
-### 5.5 확인
+- `SPRING_PROFILES_ACTIVE`는 넣지 않습니다. 기본 프로필로 뜨고 스키마(V1)와 기본 시드(V1.1, V1.3)만 적용됩니다. 샘플 시드(`db/seed-sample`)는 local 프로필에서만 들어갑니다.
+- 워커 키는 워커 담당에게 채팅이 아닌 방법으로 따로 전달합니다.
+
+기동에 꼭 필요한 값 (없거나 조건에 안 맞으면 앱이 뜨지 않음)
+
+| 키 | 조건 |
+|---|---|
+| `DB_URL`, `DB_USER`, `DB_PASSWORD` | 기본값 없음. 기동 때 Flyway가 DB에 붙어야 함 |
+| `JWT_SECRET` | 32바이트 이상 |
+| `WORKER_API_KEY` | 32자 이상 |
+| `CLIP_S3_BUCKET` | 클립 저장소 기본값이 S3라 필수 |
+| `FRONT_URL` | `TELEGRAM_BOT_TOKEN`과 `TELEGRAM_BOT_USERNAME`이 둘 다 있으면 필수. `http://<서버 IP>` (끝에 `/` 없이) |
+
+`AWS_REGION`과 텔레그램 값은 비어 있어도 뜹니다. 텔레그램 토큰이나 봇 이름이 비면 텔레그램만 꺼집니다.
+
+시드 비밀번호를 바꾸기 전에는 밖에서 로그인할 수 없게 nginx를 끈 채 앱만 띄웁니다.
 
 ```bash
-curl -s localhost/api/health     # "db":"UP", "db_version":"8.4.x", "db_time_zone":"Asia/Seoul", db_time이 한국 시간
+docker compose stop nginx          # 이미 떠 있으면
+docker compose up -d --build app
+docker compose logs -f app         # Flyway가 1, 1.1, 1.3을 적용하고 Started 로그가 나오면 Ctrl+C
+```
+
+### 5.5 시드 계정 비밀번호 변경 (첫 기동 직후)
+
+시드 계정(`operator01`, `resident101`·`201`·`202`·`102`)의 비밀번호는 레포에 공개된 값이라 첫 기동 직후 바꿉니다. 해시는 BCrypt(cost 10, 60자)입니다.
+
+```bash
+# 해시 만들기. 비밀번호는 프롬프트에만 두 번 입력. 출력 "x:" 뒤 60자가 해시 ($2y$도 Spring BCrypt가 받음)
+docker run --rm -it httpd:2.4-alpine htpasswd -nBC 10 x
+
+docker run --rm -it mysql:8.4 mysql -h <RDS 엔드포인트> -u villa_app -p villa_guard
+#   UPDATE users
+#      SET password_hash = '<새 BCrypt 해시>',
+#          token_version = token_version + 1
+#    WHERE login_id = '<로그인 아이디>';      -- 계정마다 반복
+#   SELECT login_id, LEFT(password_hash, 7), token_version FROM users;
+```
+
+```bash
+docker compose up -d                # nginx 켜기
+docker compose ps                   # app, nginx 모두 Up
+```
+
+- 새 비밀번호와 해시는 레포·채팅에 두지 않습니다. 비밀번호를 바꾸기 전에는 서버 주소를 공유하지 않습니다.
+- `token_version`을 올리면 그 계정의 기존 토큰은 모두 거부됩니다(D-09).
+
+### 5.6 확인
+
+```bash
+curl -s localhost/health     # {"status":"UP"} (앱이 떠 있는지만 봄, DB는 확인하지 않음)
 free -h
 docker stats --no-stream
 ```
-앱 연결의 DB 시간대는 `/api/health`의 `db_time`·`db_time_zone`으로 확인합니다(앱 연결에서 `SELECT NOW(), @@session.time_zone`을 실행한 값). `DB_URL`의 `connectionTimeZone=Asia/Seoul&forceConnectionTimeZoneToSession=true`가 세션 시간대를 맞추며 이 옵션이 없으면 RDS 기본값(UTC)이라 `DEFAULT CURRENT_TIMESTAMP` 컬럼이 9시간 어긋납니다(tables.md 1장). mysql 클라이언트로 직접 접속하면 UTC가 나오는 것이 정상입니다.
 
-브라우저와 휴대폰(LTE)에서 `http://<서버 IP>` 접속 → "서버와 DB 모두 정상이에요."
+```bash
+docker run --rm -it mysql:8.4 mysql -h <RDS 엔드포인트> -u villa_app -p villa_guard
+#   SELECT version, success FROM flyway_schema_history;   -- 1, 1.1, 1.3 모두 1
+#   SELECT login_id, created_at FROM users;               -- 첫 기동 시각과 같은 한국 시간
+```
 
-## 6. 다시 배포 (jar만 바꿀 때)
+앱 연결의 DB 시각은 시드 행의 `created_at`이 한국 시간인지로 확인합니다(시드는 앱 연결에서 Flyway가 넣어 `DEFAULT CURRENT_TIMESTAMP`가 앱 세션 시간대로 채워짐). `DB_URL`의 `connectionTimeZone=Asia/Seoul&forceConnectionTimeZoneToSession=true`가 세션 시간대를 맞추며 이 옵션이 없으면 RDS 기본값(UTC)이라 `DEFAULT CURRENT_TIMESTAMP` 컬럼이 9시간 어긋납니다(tables.md 1장). mysql 클라이언트로 직접 접속하면 세션이 UTC인 것이 정상입니다.
+
+브라우저와 휴대폰(LTE)에서 `http://<서버 IP>/health` 접속 → `{"status":"UP"}`. 운영자·주민 계정으로 로그인(`POST /api/auth/login`)되는지 확인합니다. 첫 화면(`http://<서버 IP>`)은 프론트 빌드 전까지 선배포용 페이지라 "DB 연결에 문제"로 보입니다(4장 `web/index.html`).
+
+## 6. 다시 배포
+
+서버에 이미 `~/villa-guard`가 있으므로 `scp -r`로 폴더를 다시 올리지 않고 바뀐 파일만 올립니다.
 
 ```powershell
+# backend에서 (main 최신 기준). -plain jar는 만들지 않음
+./gradlew test
 ./gradlew bootJar
-copy build\libs\<jar 이름>.jar ..\deploy\app.jar
+copy build\libs\villa-guard-0.0.1-SNAPSHOT.jar ..\infra\deploy\app.jar
 scp -i ~/.ssh/villa-guard-key.pem D:\dev\villa-guard\infra\deploy\app.jar ubuntu@<서버 IP>:~/villa-guard/
+# .env.example이 바뀐 경우만
+scp -i ~/.ssh/villa-guard-key.pem D:\dev\villa-guard\infra\deploy\.env.example ubuntu@<서버 IP>:~/villa-guard/
 ```
 
 ```bash
@@ -179,12 +263,27 @@ docker compose up -d --build app
 docker compose logs -f app       # 오류 없는지 보고 Ctrl+C
 ```
 
+- `.env.example`에 새 키가 생겼으면 `.env`에 옮겨 적고 `sed -i 's/\r$//' .env`를 한 번 더 실행합니다.
+- 환경 변수(`.env`)만 바꿨으면 `docker compose up -d --force-recreate app`으로 컨테이너를 다시 만듭니다.
+
+### 6.1 텔레그램 붙이기
+
+1. `.env`에 시연용 봇의 `TELEGRAM_BOT_TOKEN`·`TELEGRAM_BOT_USERNAME`(@ 없이)과 `FRONT_URL`(`http://<서버 IP>`, 끝에 `/` 없이)을 넣습니다. 운영자 알림을 받으려면 `TELEGRAM_OPERATOR_CHAT_ID`도 넣습니다.
+2. `docker compose up -d --force-recreate app`
+3. `docker compose logs app`에서 "텔레그램 polling 시작"을 확인합니다.
+4. 주민 계정으로 로그인해 받은 토큰으로 `POST /api/me/telegram`을 부르고, 응답의 `deep_link`를 휴대폰에서 열어 봇에서 시작을 누릅니다.
+5. `GET /api/me/telegram`의 `status`가 `LINKED`이면 연결된 것입니다.
+
+- 개발용 봇과 시연용 봇은 토큰을 따로 씁니다. 같은 토큰을 두 서버(로컬과 EC2 등)에서 동시에 켜지 않습니다(polling이 서로 충돌).
+- 토큰은 `.env`에만 넣고 레포·채팅·로그에 남기지 않습니다.
+
 ## 7. 운영 메모
 
 | 상황 | 방법 |
 |---|---|
 | 인스턴스 켜기·끄기 | EC2 → 인스턴스 ID → 오른쪽 위 **인스턴스 상태** → 시작·중지. 주황색 "인스턴스 시작" 버튼은 새 인스턴스 생성이라 누르지 않음. "인스턴스 종료"는 삭제 |
-| 다시 켠 뒤 | 컨테이너는 자동으로 뜸. IP가 바뀌므로 새 IP로 접속(EIP 연결 전까지) |
+| 쓰는 날 아침 | 새벽 2시에 자동 중지되고 다시 켜지지 않으므로 인스턴스를 시작한 뒤 `http://<서버 IP>/health`가 `{"status":"UP"}`인지 확인 |
+| 다시 켠 뒤 | 컨테이너는 자동으로 뜸(`restart: unless-stopped`). EIP라 IP는 그대로 |
 | 로그 | `docker compose logs -f app`, `docker compose logs nginx` |
 | 다른 장소에서 SSH | 22번은 배포 담당자 IP만 허용. 필요하면 SSH 전용 보안 그룹을 새로 만들어 EC2에 추가 |
 | RDS 직접 접속 | 노트북에서는 안 됨(EC2에서만 허용). 필요하면 EC2를 거치는 SSH 터널 사용 |
@@ -195,12 +294,41 @@ docker compose logs -f app       # 오류 없는지 보고 Ctrl+C
 |---|---|
 | SSH `Connection timed out` | 현재 IP가 보안 그룹 22번 규칙과 같은지 |
 | SSH `UNPROTECTED PRIVATE KEY FILE` | 5.1의 `icacls` 두 줄 다시 실행 |
-| `"db":"DOWN"` | `docker compose logs app`, `.env`의 엔드포인트·비밀번호·DB 이름, RDS 보안 그룹 |
+| app이 재시작을 반복하거나 `/health`가 502 | `docker compose logs app`에서 DB 연결(`.env`의 엔드포인트·계정·비밀번호·DB 이름, RDS 보안 그룹), Flyway 오류, 필수 환경 변수 오류(5.4 표) 확인 |
 | 502 Bad Gateway | 앱 기동 중일 수 있음. 30초 뒤 다시, 계속되면 `docker compose logs app` |
 | 브라우저 접속 안 됨 | 서버에서 `curl localhost`가 되는지, 주소가 `http://`인지 |
 | S3 `AccessDenied` | 인스턴스 프로파일 연결 여부, 버킷 이름 |
 
-## 8. 선배포 확인 기록 (2026-10-30)
+## 8. 배포 확인 기록
+
+### 8.1 실제 백엔드 1차 배포 (2026-11-11, main 기준)
+
+| 항목 | 결과 |
+|---|---|
+| `/health` | `{"status":"UP"}` |
+| 로그인 | 운영자·주민 계정 모두 성공 (시드 비밀번호 변경 뒤) |
+| Flyway | V1·V1.1·V1.3 적용, 샘플 시드 없음 (프로필 없이 실행) |
+| DB 시각 | 시드 행 `created_at`이 한국 시간 |
+| 재부팅 | 인스턴스를 다시 켠 뒤 app·nginx 자동 기동 |
+| 텔레그램 polling | 시연용 봇으로 "텔레그램 polling 시작" 로그 확인 |
+| 텔레그램 연결 | `resident201`로 `POST /api/me/telegram` → 휴대폰에서 시작 → `GET`의 `status` `LINKED` |
+| 알림 발송 | 워커 키로 수동 이벤트 1건(`zone-201-door`, `model_version` `manual-test`) → 휴대폰에 "침입 의심 감지", "N분 전"이 발송 시각 기준으로 맞게 표시 |
+| 알림 링크 | 프론트 빌드 전이라 선배포용 페이지가 열리고 401로 "DB 연결에 문제"가 보임 (4장 `web/index.html`과 같은 이유) |
+
+- 위 테스트 이벤트는 배포 DB에 남아 있어 `resident201`의 이벤트 목록(U03)에 보입니다.
+
+메모리 (실제 백엔드, 요청 없는 상태, 텔레그램 꺼짐)
+
+| 항목 | 값 |
+|---|---|
+| 서버 사용 / 사용 가능 | 890MiB / 1.0GiB |
+| 스왑 | 4KiB 사용 |
+| app 컨테이너 | 417MiB (상한 768MiB, 54%) |
+| nginx 컨테이너 | 8MiB |
+
+- app이 650MiB를 넘으면 `docker-compose.yml`의 메모리 상한을 1GiB로 올리는 것을 검토합니다.
+
+### 8.2 선배포 확인 기록 (2026-10-30)
 
 | 항목 | 결과 |
 |---|---|
@@ -232,15 +360,17 @@ docker compose logs -f app       # 오류 없는지 보고 Ctrl+C
 
 ## 9. 남은 일
 
-- [ ] EIP 연결 (학과)
+- [x] EIP 연결 (학과)
 - [ ] 443 개방 여부 확인 → 열리면 무료 도메인 + Let's Encrypt로 HTTPS (D-14)
-- [ ] EC2 자동 중지 규칙과 시연일 운영 방법 확인 (학과)
-- [ ] BE-3 jar로 교체 후 메모리 재측정, 로그인까지 동작 확인 (최종 완료 기준)
+- [x] EC2 자동 중지 규칙과 시연일 운영 방법 확인 (학과)
+- [x] BE-3 jar로 교체 후 메모리 재측정, 로그인까지 동작 확인 (최종 완료 기준)
 - [ ] 자동 배포 (GitHub Actions + SSH 또는 self-hosted runner, 이미지는 GHCR)
 - [ ] 컨테이너를 root가 아닌 사용자로 실행
-- [ ] BE 기능 배포 전에 `villa_guard`에만 권한이 있는 앱 전용 DB 계정을 만들어 `DB_USER`를 교체 (권한 범위는 스키마 생성 방식에 맞춰 BE-3·BE-7과 정함)
-- [ ] BE-3 jar 배포 때 `.env`에 `JWT_SECRET`, `WORKER_API_KEY` 추가 (`.env.example`은 BE-3 PR에서 추가)
+- [x] BE 기능 배포 전에 `villa_guard`에만 권한이 있는 앱 전용 DB 계정을 만들어 `DB_USER`를 교체 (권한 범위는 스키마 생성 방식에 맞춰 BE-3·BE-7과 정함)
+- [x] BE-3 jar 배포 때 `.env`에 `JWT_SECRET`, `WORKER_API_KEY` 추가 (`.env.example`은 BE-3 PR에서 추가)
 - [ ] 새 PC에서 로컬 실행 한 번에 성공하는 절차 (완료 기준)
-- [ ] 첫 배포 때 스키마(V1)와 기본 시드(V1.1)를 함께 적용 (V2 이후에 1.1을 넣으면 Flyway 검증 실패)
-- [ ] 첫 배포 직후 시드 계정 비밀번호를 UPDATE로 바꾸고 token_version 올리기 (새 해시는 레포에 두지 않음, 바꾸기 전에는 서버 주소 공유하지 않기)
-- [ ] RDS에 villa_app 계정 생성(villa_guard.* 전체 권한)하고 DB_USER 교체
+- [x] 첫 배포 때 스키마(V1)와 기본 시드(V1.1)를 함께 적용 (V2 이후에 1.1을 넣으면 Flyway 검증 실패)
+- [x] 첫 배포 직후 시드 계정 비밀번호를 UPDATE로 바꾸고 token_version 올리기 (새 해시는 레포에 두지 않음, 바꾸기 전에는 서버 주소 공유하지 않기)
+- [x] RDS에 villa_app 계정 생성(villa_guard.* 전체 권한)하고 DB_USER 교체
+- [ ] 프론트 빌드(FE-5)를 `web/`에 올려 선배포용 index.html 교체
+- [ ] BE-10(U04·응답·신고)·FE-5 머지 뒤 다시 배포, 텔레그램 켠 상태로 메모리 재측정
