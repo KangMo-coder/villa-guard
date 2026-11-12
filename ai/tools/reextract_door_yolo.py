@@ -48,6 +48,8 @@
   (data_door가 30fps 라벨을 [::2]로 줄인 것과 같은 프레임)
   - 프레임은 처음부터 순서대로 읽는다 (mp4의 seek는 키프레임 단위라 몇 장 어긋날 수 있고, 어긋나면 라벨과 관절이 통째로 밀림).
     --seek를 주면 f0로 바로 이동하되, 실제 위치가 f0가 아니면 처음부터 다시 읽는다
+  - 캐시 버전 v2. v1 캐시라도 f0 == 0(라벨 구간이 영상 처음부터라 seek를 안 씀)이면 프레임이 같으므로
+    extract는 건너뛰고 build는 그대로 쓴다 (검출 설정은 같아야 함). build meta.json의 v1_f0_zero_clips에 남김
   - 영상 프레임 수·fps가 라벨과 다르면 <out>/warnings.csv에 남긴다 (차이가 크면 그 클립은 확인 후 쓰기)
 """
 import argparse
@@ -321,12 +323,34 @@ def cache_tag(args):
             f"{args.fps_step}|{args.win}")
 
 
+LEGACY_F0_OK = "v1"  # v1 캐시라도 f0 == 0이면 seek를 안 썼으므로 v2와 같은 프레임 → 그대로 씀 (VS 96클립 재추출 생략)
+
+
+def tag_usable(cached_tag, f0, tag=None):
+    """캐시를 지금 버전으로 쓸 수 있는지 → (쓸 수 있음, v1을 f0 == 0이라 통과시킴).
+    tag를 주면 검출 설정까지 같아야 하고(extract), 안 주면 버전만 본다(build)"""
+    ver, _, rest = str(cached_tag).partition("|")
+    cur_ver, _, cur_rest = (tag or f"{VERSION}|").partition("|")
+    if tag is not None and rest != cur_rest:
+        return False, False
+    if ver == cur_ver:
+        return True, False
+    if ver == LEGACY_F0_OK and f0 == 0:
+        return True, True
+    return False, False
+
+
+def cache_f0(c):
+    """캐시의 f0 (없으면 -1 → v1 통과 대상 아님)"""
+    return int(c["f0"]) if "f0" in c.files else -1
+
+
 def cache_ok(path, tag):
     if not os.path.exists(path):
         return False
     try:
         with np.load(path) as c:
-            return str(c["tag"]) == tag
+            return tag_usable(c["tag"], cache_f0(c), tag)[0]
     except Exception:  # 쓰다가 멈춘 파일 등
         return False
 
@@ -542,20 +566,26 @@ def cmd_build(args):
     labels, skipped = load_labels(args.labels, args.code)
     meta_ref, ref_counts = read_ref(args.ref)
     assign = meta_ref["group_split"]
-    tag_prefix = f"{VERSION}|"
     fine_classes = list(FINE_NAMES.keys())
     st = args.fps_step
     clips, no_cache, bad_tag, match_tot, tags = [], [], [], Counter(), Counter()
+    legacy, len_mismatch = [], []
     for name, d in labels.items():  # prepare_door_dataset과 같은 순서 (zip 읽는 순서)
         cache = cache_path(args.out, name)
         if not os.path.exists(cache):
             no_cache.append(name)
             continue
         c = np.load(cache)
-        if not str(c["tag"]).startswith(tag_prefix):
+        ok, is_legacy = tag_usable(c["tag"], cache_f0(c))
+        if not ok:
             bad_tag.append(name)
             continue
-        tags[str(c["tag"])] += 1
+        tags[VERSION + "|" + str(c["tag"]).partition("|")[2]] += 1  # 버전만 다른 v1은 같은 설정으로 셈
+        if is_legacy:
+            legacy.append(name)
+            # v1 캐시는 extract 때 길이 경고가 없었으므로 여기서 프레임 수만 확인 (fps는 v1에 없음)
+            if "n_video" in c.files and abs(int(c["n_video"]) - len(d["coarse"])) > LEN_WARN_FRAMES:
+                len_mismatch.append(f"{name} (영상 {int(c['n_video'])} / 라벨 {len(d['coarse'])})")
         place, group = clip_group(name, d["md"])
         if group not in assign:
             sys.exit(f"{name}의 건물 {group}이 --ref meta.json group_split에 없어요")
@@ -614,6 +644,10 @@ def cmd_build(args):
         print(f"캐시가 없어 뺀 클립 {len(no_cache)}개 (extract를 아직 안 돌린 zip)")
     if bad_tag:
         print(f"다른 버전 캐시라 뺀 클립 {len(bad_tag)}개 → extract를 다시 돌리세요")
+    if legacy:
+        print(f"v1 캐시 중 f0 = 0(seek 안 씀)이라 그대로 쓴 클립 {len(legacy)}개")
+    if len_mismatch:
+        print(f"주의: 그중 영상·라벨 프레임 수가 다른 클립 {len(len_mismatch)}개: {len_mismatch[:5]}")
     if len(tags) > 1:  # 같은 데이터에 검출 설정이 섞이면 학습 데이터가 고르지 않음
         print(f"주의: 캐시의 추출 설정이 {len(tags)}가지 섞여 있어요 → meta.json extract_settings 확인")
     extract_settings = [dict(zip(TAG_FIELDS, t.split("|")), clips=n) for t, n in tags.most_common()]
@@ -622,6 +656,7 @@ def cmd_build(args):
             "summary": summary, "group_split": assign, "skipped": dict(skipped),
             "match": {MATCH_NAMES[k]: int(v) for k, v in sorted(match_tot.items())},
             "no_cache_clips": no_cache, "old_cache_clips": bad_tag, "extract_settings": extract_settings,
+            "v1_f0_zero_clips": legacy, "v1_length_mismatch": len_mismatch,
             "ref": {"path": os.path.abspath(args.ref), "summary": ref_sum}}
     with open(os.path.join(args.out, "meta.json"), "w", encoding="utf-8") as fp:
         json.dump(meta, fp, ensure_ascii=False, indent=2)
