@@ -2172,7 +2172,8 @@ components:
       type: object
       description: |
         내보내기 ZIP의 `events.json`(배열) 또는 `events.csv`(행) 한 건. 화면 정의서 8.1 출력 항목입니다.
-        CSV에서 `null`은 빈 칸입니다.
+        CSV에서 `null`은 빈 칸입니다. CSV는 UTF-8(BOM 없음)·RFC 4180이고, 열 이름과 순서는 아래 필드와 같으며
+        `rect`·`door_lock_point`는 JSON 문자열 한 칸(예 `{"x":0.42,"y":0.1,"width":0.3,"height":0.8}`)입니다.
       required: [event_id, camera_id, zone_id, level, action, started_at, ended_at, confidence, model_version, clip_file, clip_started_at, clip_ended_at, zone_type, rect, door_lock_point, camera_width, camera_height, user_response, report_reason, report_memo, training_consent, operator_decision, decision_basis, reviewed_at]
       properties:
         event_id:
@@ -2238,13 +2239,13 @@ components:
             - $ref: '#/components/schemas/UserResponse'
             - type: 'null'
         report_reason:
-          description: 신고 사유. 신고가 없으면 `null`
+          description: 신고 사유. 신고가 없거나 학습 활용에 동의하지 않은 신고(`training_consent = false`)면 `null`(D-11)
           oneOf:
             - $ref: '#/components/schemas/ReportReason'
             - type: 'null'
         report_memo:
           type: [string, 'null']
-          description: 신고 추가 설명
+          description: 신고 추가 설명. 신고가 없거나 학습 활용에 동의하지 않은 신고면 `null`(D-11)
         training_consent:
           type: boolean
           description: 신고가 없으면 `false`

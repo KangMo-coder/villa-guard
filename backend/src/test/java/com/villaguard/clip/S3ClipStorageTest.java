@@ -23,11 +23,16 @@ import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.awscore.exception.AwsErrorDetails;
 import software.amazon.awssdk.awscore.exception.AwsServiceException;
+import software.amazon.awssdk.core.ResponseInputStream;
 import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.core.sync.RequestBody;
+import software.amazon.awssdk.http.AbortableInputStream;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectResponse;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
@@ -162,6 +167,46 @@ class S3ClipStorageTest {
 		verify(mockPresigner).close();
 		verify(this.client).close();
 		verify(this.client, org.mockito.Mockito.never()).putObject(any(PutObjectRequest.class), any(RequestBody.class));
+	}
+
+	@Test
+	@DisplayName("read: 버킷·키로 GetObject, 없는 키(NoSuchKey)는 빈 값, 그 밖의 실패는 요약 예외 (BE-10 내보내기)")
+	void read() throws IOException {
+		byte[] bytes = "clip-bytes".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+		ResponseInputStream<GetObjectResponse> body = new ResponseInputStream<>(GetObjectResponse.builder().build(),
+				AbortableInputStream.create(new java.io.ByteArrayInputStream(bytes)));
+		given(this.client.getObject(any(GetObjectRequest.class))).willReturn(body);
+
+		try (InputStream in = this.storage.read(KEY).orElseThrow()) {
+			assertThat(in.readAllBytes()).isEqualTo(bytes);
+		}
+		ArgumentCaptor<GetObjectRequest> request = ArgumentCaptor.forClass(GetObjectRequest.class);
+		verify(this.client).getObject(request.capture());
+		assertThat(request.getValue().bucket()).isEqualTo(BUCKET);
+		assertThat(request.getValue().key()).isEqualTo(KEY);
+	}
+
+	@Test
+	@DisplayName("read: NoSuchKey면 빈 값")
+	void readMissing() {
+		given(this.client.getObject(any(GetObjectRequest.class)))
+			.willThrow(NoSuchKeyException.builder().statusCode(404).message("missing").build());
+
+		assertThat(this.storage.read(KEY)).isEmpty();
+	}
+
+	@Test
+	@DisplayName("read: 권한 오류 등은 ClipStorageException(요약만, 메시지 본문 제외)")
+	void readDenied() {
+		given(this.client.getObject(any(GetObjectRequest.class))).willThrow(S3Exception.builder()
+			.statusCode(403)
+			.awsErrorDetails(AwsErrorDetails.builder().errorCode("AccessDenied").errorMessage("arn:aws:iam::123456789012:role/x").build())
+			.build());
+
+		assertThatThrownBy(() -> this.storage.read(KEY)).isInstanceOf(ClipStorageException.class)
+			.hasMessageContaining("GetObject")
+			.hasMessageContaining("AccessDenied")
+			.hasMessageNotContaining("arn:aws");
 	}
 
 }

@@ -1,10 +1,12 @@
 package com.villaguard.clip;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Optional;
 
 import org.springframework.core.io.InputStreamSource;
 import software.amazon.awssdk.awscore.exception.AwsServiceException;
@@ -15,6 +17,7 @@ import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3ClientBuilder;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
@@ -86,6 +89,20 @@ public class S3ClipStorage implements ClipStorage, AutoCloseable {
 		}
 		catch (SdkException e) {
 			throw new ClipStorageException(summarize("PutObject", e));
+		}
+	}
+
+	/** 버킷에서 직접 받는다 (EC2를 거쳐 ZIP에 넣음). 키가 없으면(NoSuchKey) 빈 값 */
+	@Override
+	public Optional<InputStream> read(String key) {
+		try {
+			return Optional.of(this.client.getObject(GetObjectRequest.builder().bucket(this.bucket).key(key).build()));
+		}
+		catch (NoSuchKeyException e) {
+			return Optional.empty();
+		}
+		catch (SdkException e) {
+			throw new ClipStorageException(summarize("GetObject", e));
 		}
 	}
 

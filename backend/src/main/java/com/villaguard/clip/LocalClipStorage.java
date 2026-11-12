@@ -6,6 +6,7 @@ import java.io.UncheckedIOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.GeneralSecurityException;
@@ -88,6 +89,21 @@ public class LocalClipStorage implements ClipStorage {
 		byte[] expected = sign(eventId, expires).getBytes(StandardCharsets.US_ASCII);
 		// 비교 시간으로 서명을 추측할 수 없게 상수 시간 비교
 		return MessageDigest.isEqual(expected, signature.getBytes(StandardCharsets.UTF_8));
+	}
+
+	@Override
+	public Optional<InputStream> read(String key) throws IOException {
+		Path path = resolve(key);
+		if (!Files.isRegularFile(path)) {
+			return Optional.empty();
+		}
+		try {
+			return Optional.of(Files.newInputStream(path));
+		}
+		catch (NoSuchFileException e) {
+			// 확인한 직후 지워진 경우 (30일 삭제와 겹침)
+			return Optional.empty();
+		}
 	}
 
 	/** 저장된 파일. 없으면 빈 값 */

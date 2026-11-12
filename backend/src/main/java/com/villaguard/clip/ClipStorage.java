@@ -1,7 +1,9 @@
 package com.villaguard.clip;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.time.Instant;
+import java.util.Optional;
 
 import org.springframework.core.io.InputStreamSource;
 
@@ -27,6 +29,13 @@ public interface ClipStorage {
 	 * @param size 바이트 수
 	 */
 	void store(String key, InputStreamSource content, long size) throws IOException;
+
+	/**
+	 * 저장된 파일을 읽는다 (BE-10 내보내기 ZIP에 클립을 넣을 때 씀). 받은 스트림은 호출한 쪽이 닫는다.
+	 *
+	 * @return 파일 내용. 키에 파일이 없으면 빈 값
+	 */
+	Optional<InputStream> read(String key) throws IOException;
 
 	/** 파일을 지운다. 없으면 아무것도 하지 않는다 ([Should] 30일 삭제에서 씀, D-11) */
 	void delete(String key) throws IOException;
