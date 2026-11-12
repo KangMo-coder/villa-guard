@@ -1,7 +1,25 @@
-const tokenKey = 'villa-guard-resident-token';
+export const tokenKey = 'villa-guard-resident-token';
 
-export const getToken = () => sessionStorage.getItem(tokenKey);
-export const setToken = (token) => token ? sessionStorage.setItem(tokenKey, token) : sessionStorage.removeItem(tokenKey);
+const clearLegacyToken = () => {
+  try {
+    localStorage.removeItem(tokenKey);
+  } catch {
+    // Legacy storage restrictions must not prevent a tab-scoped session.
+  }
+};
+
+export const getToken = () => {
+  clearLegacyToken();
+  return sessionStorage.getItem(tokenKey);
+};
+export const setToken = (token) => {
+  clearLegacyToken();
+  if (token) {
+    sessionStorage.setItem(tokenKey, token);
+  } else {
+    sessionStorage.removeItem(tokenKey);
+  }
+};
 export const isDemo = () => getToken() === 'demo-resident';
 
 export class ApiError extends Error {

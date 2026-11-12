@@ -1,23 +1,34 @@
-# 문앞지킴 주민용 모바일 웹 · FE-3
+# 문앞지킴 주민용 모바일 웹
 
-이창현 담당인 로그인(U01), 이벤트 목록(U03)·상세(U04), 상황 응답, 오탐 신고(U05)·접수 완료(U06)를 구현합니다. React·JavaScript·Vite와 React Router를 사용하며 화면 기준 폭은 **360~430px**, 최대 폭은 430px입니다.
+React·Vite로 만든 주민용 웹입니다. 로그인 후 알림 목록과 이벤트 상세를 확인하고, 상황 응답·오탐 신고와 텔레그램 알림 연결을 이용할 수 있습니다.
 
-화면과 앱 전용 스타일은 CSS Modules를 사용합니다. 해당 JSX 옆의 `*.module.css`, 재사용 스타일은 `common.module.css`와 `Button.module.css`, 앱 레이아웃은 `App.module.css`에서 관리합니다. `components/ui/`에는 shadcn/ui의 구성 방식을 바탕으로 조정한 JavaScript Button·Input·Textarea·Card·Badge를 두고, 부품 내부에서만 Tailwind 클래스를 사용합니다.
+## 실행
 
-회색 팔레트와 테마 변수는 `shadcn.css`, 글꼴·기본 초기화·접근성 기본값은 `global.css`에서 관리합니다. Tailwind CSS 3.4와 PostCSS를 Vite에서 연결하고 `corePlugins.preflight: false`로 전체 화면에 대한 Preflight 초기화를 비활성화했습니다. 네트워크 제한으로 로컬 캐시에 있는 버전을 설치했으며, 클래스 조합·버튼 변형·`asChild` 처리는 `lib/`와 UI 부품의 로컬 구현을 사용합니다. shadcn CLI로 생성한 원본과는 차이가 있습니다.
-
-작업 기준과 UI/UX 반영·검증 기록은 작업 루트의 `docs/villa-guard-front-UIUX-작업-기준.md`에서 확인할 수 있습니다. 주민용 5개 화면의 카드·간격·처리 상태 표시를 정리한 1차안이 반영되어 있습니다. Dribbble 원본 대조와 실제 브라우저 확인은 아직 완료하지 않았으며, 자세한 변경·검증 범위는 해당 문서 10절에 기록했습니다.
+Node.js 22 이상에서 실행합니다.
 
 ```bash
-npm install
+cd frontend/user
+npm ci
 npm run dev
 ```
 
-개발 서버 주소에서 `예시 데이터로 둘러보기`를 누르면 서버 없이 흐름을 확인할 수 있습니다. 데모는 화면에 항상 표시되며 데이터는 현재 브라우저 탭의 `sessionStorage`에만 저장됩니다. 실제 신고·알림은 전송하지 않습니다. 실제 로그인 실패나 API 오류가 데모 모드로 자동 전환되지 않습니다.
+개발 서버는 기본적으로 `/api` 요청을 `http://localhost:8080`의 Spring Boot 서버로 전달합니다. 주소를 바꾸려면 `.env.example`을 `.env.local`로 복사해 `API_PROXY_TARGET`을 설정하세요. 로그인 화면의 예시 데이터 모드는 백엔드 없이 사용할 수 있으며 실제 신고나 알림을 전송하지 않습니다.
 
-실제 서버를 사용할 때는 `.env.example`을 `.env.local`로 복사하고 `API_PROXY_TARGET`을 설정합니다. 기본값은 `http://localhost:8080`입니다. 개발 서버가 `/api` 요청을 전달합니다. API 준비 상태는 저장소 코드와 확인해야 하며, 명세를 따른 호출 코드를 작성한 것이 서버 연동 검증 완료를 뜻하지 않습니다.
+## 주민 API와 알림 링크
 
-배포 시 `/api`를 백엔드로 전달하고 나머지 화면 경로를 `index.html`로 연결해야 합니다. 별도 API origin을 쓰려면 `VITE_API_BASE_URL`과 서버 CORS 설정이 필요합니다. 텔레그램 알림 경로 `/events/{event_id}`의 직접 접근·새로고침도 SPA fallback이 필요합니다. 운영자 연락처가 확정되면 `VITE_OPERATOR_PHONE`을 지정합니다.
+- 목록의 `viewed`는 개인 열람, `confirmed`와 `response`는 세대 응답 상태를 표시합니다.
+- 목록에서 감지 행동은 `SUSPECT`와 `INTRUSION_ATTEMPT` 조합일 때만 생략합니다. 날짜 필터는 한국 시간으로 시작일부터 종료일까지 포함해 조회합니다.
+- 신고가 이미 접수됐거나 응답이 잠긴 경우 상세를 다시 조회합니다. 정상 응답은 신고 제출 시 저장됩니다.
+- 텔레그램 알림의 `/events/{event_id}` 링크는 미로그인 또는 세션 만료 상태에서 로그인 후 해당 이벤트로 돌아갑니다. 이전 `/#event={event_id}` 형식도 지원합니다.
+- 실제 인증과 예시 데이터는 현재 탭의 `sessionStorage`에 보관합니다. 텔레그램과 일반 브라우저의 저장소가 다르면 다시 로그인해야 합니다.
+
+## 텔레그램 연결
+
+로그인 후 내 정보 메뉴의 텔레그램 알림 설정에서 연결·상태 확인·취소·해제를 할 수 있습니다. 연결 대기 중에는 5초마다 상태를 확인하며 새 링크를 발급하면 이전 링크는 무효가 됩니다. 예시 데이터 모드에서는 실제 봇을 연결하지 않습니다.
+
+실제 연결에는 백엔드의 `TELEGRAM_BOT_TOKEN`과 `TELEGRAM_BOT_USERNAME`이 필요합니다. 알림 링크의 `FRONT_URL`은 사용자가 접속할 수 있는 프론트엔드 주소여야 합니다.
+
+## 검사
 
 ```bash
 npm run lint
@@ -25,20 +36,15 @@ npm test
 npm run build
 ```
 
-자동 검사는 인증 헤더·401 처리·API 오류, KST 쿼리 인코딩, 열람/응답 구분, 신고와 NORMAL 응답 동시 저장, 중복 신고·응답 잠금 등을 확인합니다. 브라우저에서 360·390·430px의 줄바꿈·터치·키보드 포커스와 실제 서버 연동은 별도로 확인해야 합니다.
+실제 API 확인은 `.env.local`에 `VILLA_API_TOKEN` 또는 `VILLA_LOGIN_ID`와 `VILLA_LOGIN_PASSWORD`를 설정한 뒤 실행합니다. 상세 검사는 이벤트 열람 기록을 남깁니다.
 
-화면 주소는 `/login`, `/events`, `/events/{event_id}`, `/events/{event_id}/report`, `/events/{event_id}/report/complete`입니다. 인증이 필요한 이벤트로 접근하면 로그인 뒤 해당 이벤트를 다시 조회합니다. 토큰은 탭 단위 `sessionStorage`에 저장하고 로그아웃·보호된 API의 401에서 삭제합니다.
-
-기준 문서는 작업 루트의 `docs/화면 목록 및 사용자 흐름 정의 v0.7.md`, `docs/villa-guard-front-UIUX-작업-기준.md`와 `villa-guard/docs/openapi.yaml`입니다. U07 텔레그램 설정과 운영자 화면은 이번 FE-3 범위에 포함하지 않습니다.
-
-
-## 데모 데이터 초기화
-
-현재 앱을 연 탭의 개발자 도구 Console에서 아래 코드를 실행하면 데모의 열람·응답·신고 변경 기록을 초기 예시 데이터로 되돌립니다. 로그인은 유지하며 실제 서버 데이터는 변경하지 않습니다.
-
-```js
-sessionStorage.removeItem('villa-guard-demo-events');
-window.location.assign('/events');
+```bash
+npm run check:api
+npm run check:api -- --detail
 ```
 
-초기 예시에는 검토 완료 신고가 있는 이벤트도 포함되어 있습니다. 신고 흐름은 목록의 첫 번째 미신고 이벤트로 다시 확인합니다. 새로고침이나 로그아웃만으로는 데모 이벤트 기록을 초기화하지 않습니다.
+`VILLA_EVENT_ID`를 지정하면 해당 이벤트의 상세를 검사합니다. 검사 스크립트는 응답이나 신고를 제출하지 않습니다.
+
+## 배포
+
+`/api`는 백엔드에 전달하고 나머지 경로는 `index.html`로 연결해야 이벤트 링크 직접 진입과 새로고침이 동작합니다. 통합 배포 구성은 저장소의 `docs/deploy.md`를 참고하세요. 운영자 전화번호는 `VITE_OPERATOR_PHONE`으로 설정합니다.

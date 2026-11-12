@@ -35,15 +35,11 @@ export const ClipPlayer = ({ event, onRefresh }) => {
                   ? "영상 준비 중"
                   : "영상을 확인할 수 없어요"}
           </h2>
-          <p>
-            {failed
-              ? "재생 주소를 새로 받아 다시 시도해 주세요."
-              : expired
-                ? "영상은 30일 후 삭제돼요. 감지 정보와 응답은 계속 확인할 수 있어요."
-                : event.clip_status === "PREPARING"
-                  ? "영상이 준비되는 동안 감지 정보와 상황 응답을 확인할 수 있어요."
-                  : "감지 정보와 상황 응답은 지금 확인할 수 있어요."}
-          </p>
+          {(failed || expired) && (
+            <p>
+              {failed ? "다시 불러와 주세요." : "영상은 30일 후 삭제돼요."}
+            </p>
+          )}
           {!expired && (
             <Button
               variant="video"
@@ -52,7 +48,7 @@ export const ClipPlayer = ({ event, onRefresh }) => {
                 onRefresh();
               }}
             >
-              영상 다시 확인
+              다시 확인
             </Button>
           )}
         </div>

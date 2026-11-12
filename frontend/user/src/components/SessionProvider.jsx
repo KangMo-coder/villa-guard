@@ -11,13 +11,17 @@ export const SessionProvider = ({ children }) => {
 
   useEffect(() => {
     const controller = new AbortController();
-    if (getToken()) getMe(controller.signal).then(
-      (data) => { if (!controller.signal.aborted) { setUser(data); setLoading(false); } },
-      (err) => { if (!controller.signal.aborted) { setError(err); setLoading(false); } },
+    const token = getToken();
+    if (token) getMe(controller.signal).then(
+      (data) => { if (!controller.signal.aborted && getToken() === token) { setUser(data); setLoading(false); } },
+      (err) => { if (!controller.signal.aborted && getToken() === token) { setError(err); setLoading(false); } },
     );
     const expire = () => { setUser(null); setError(null); setLoading(false); };
     window.addEventListener('villa-guard:expired', expire);
-    return () => { controller.abort(); window.removeEventListener('villa-guard:expired', expire); };
+    return () => {
+      controller.abort();
+      window.removeEventListener('villa-guard:expired', expire);
+    };
   }, [revision]);
 
   const signIn = async (loginId, password) => {
@@ -26,9 +30,10 @@ export const SessionProvider = ({ children }) => {
     setToken(result.access_token);
     try {
       const me = await getMe();
+      if (getToken() !== result.access_token) throw new Error('로그인 상태가 변경됐어요. 다시 로그인해 주세요.');
       setUser(me);
       setError(null);
-    } catch (err) { setToken(null); throw err; }
+    } catch (err) { if (getToken() === result.access_token) setToken(null); throw err; }
   };
   const signOut = () => { setToken(null); setUser(null); setError(null); setLoading(false); };
   const startDemo = async () => {

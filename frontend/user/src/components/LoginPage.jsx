@@ -3,6 +3,7 @@ import styles from "./LoginPage.module.css";
 import { useRef, useState } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router";
 import { useSession } from "../hooks/useSession.js";
+import { eventDetailPath } from "../lib/eventLinks.js";
 import { Button } from "./Button.jsx";
 import { Input } from "./ui/input.jsx";
 import { Card } from "./ui/card.jsx";
@@ -27,11 +28,11 @@ export const LoginPage = () => {
   const [busy, setBusy] = useState(false);
   const [busyAction, setBusyAction] = useState(null);
   const locked = useRef(false);
-  const returnTo = /^\/events\/[a-f\d-]{36}$/i.test(
-    location.state?.returnTo || "",
-  )
-    ? location.state.returnTo
-    : "/events";
+  const returnTo =
+    eventDetailPath(location.state?.returnTo) ||
+    (location.state?.returnTo === "/settings/telegram"
+      ? "/settings/telegram"
+      : "/events");
 
   if (user) return <Navigate to={returnTo} replace />;
 
@@ -63,8 +64,16 @@ export const LoginPage = () => {
   return (
     <div className={`${common.appShell} ${styles.loginShell}`}>
       <header className={`${common.brand} ${styles.loginBrand}`}>
+        <img
+          className={common.brandLogo}
+          src={`${import.meta.env.BASE_URL}favicon.svg`}
+          width={32}
+          height={32}
+          alt=""
+        />
         VILLA-GUARD
       </header>
+      <div className={styles.borderline}></div>
       <main id="main" className={styles.loginPage}>
         {loading || sessionError ? (
           <div className={styles.sessionStatus}>
@@ -84,19 +93,30 @@ export const LoginPage = () => {
             <Card className={styles.loginCard}>
               <div className={styles.formHeading}>
                 <h1 className={styles.pageTitle} id="page-title" tabIndex={-1}>
-                  H E L L O !
+                  로그인
                 </h1>
-                <p>
-                  우리 집 앞의 소식을 확인해 보세요.
-                  <br />
-                  관리자가 발급한 계정으로 로그인해 주세요.
-                </p>
+                <div className={styles.pageComment}>
+                  <p>
+                    우리 집 앞의 소식을 확인해 보세요.
+                    <br />
+                    관리자가 발급한 계정으로 로그인해 주세요.
+                  </p>
+                </div>
               </div>
+              {returnTo.startsWith("/events/") && (
+                <p id="event-login-help" className={styles.eventNotice}>
+                  로그인하면 알림으로 받은 이벤트 상세로 이동합니다.
+                </p>
+              )}
               <form
                 onSubmit={submit}
                 className={styles.loginForm}
                 aria-labelledby="page-title"
-                aria-describedby="login-help"
+                aria-describedby={
+                  returnTo.startsWith("/events/")
+                    ? "login-help event-login-help"
+                    : "login-help"
+                }
                 aria-busy={busy}
               >
                 <fieldset disabled={busy}>
@@ -178,7 +198,6 @@ export const LoginPage = () => {
                   ? "예시 데이터를 여는 중…"
                   : "예시 데이터로 둘러보기"}
               </Button>
-              <p style={{ color: "red" }}>↑↑↑목업 로그인↑↑↑</p>
             </div>
             <p id="login-help" className={styles.loginHelp}>
               <span>계정이 없으신가요?</span>

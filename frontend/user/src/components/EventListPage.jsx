@@ -1,22 +1,31 @@
 import common from "../common.module.css";
 import styles from "./EventListPage.module.css";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import { getEvents } from "../api/events.js";
+import { getTelegramLink } from "../api/telegram.js";
 import { useResource } from "../hooks/useResource.js";
 import { useSession } from "../hooks/useSession.js";
+import { kstDayStart } from "../lib/dateFilters.js";
 import { actions, levels } from "../labels.js";
 import { EventCard } from "./EventCard.jsx";
 import { Button } from "./Button.jsx";
 import { Icon } from "./Icon.jsx";
 import { Input } from "./ui/input.jsx";
 import { Card } from "./ui/card.jsx";
+import { Badge } from "./ui/badge.jsx";
 import { StatusPanel } from "./StatusPanel.jsx";
 
 const filterKeys = ["from", "to", "level", "action", "viewed"];
+const telegramLabels = {
+  LINKED: "연결",
+  NOT_LINKED: "미연결",
+  PENDING: "미연결",
+  EXPIRED: "미연결",
+};
 
 export const EventListPage = () => {
-  const { user } = useSession();
+  const { user, demo } = useSession();
   const [params, setParams] = useSearchParams();
   const [filterError, setFilterError] = useState("");
   const filterString = params.toString();
@@ -32,6 +41,18 @@ export const EventListPage = () => {
     [filterString],
   );
   const { data, error, loading, reload } = useResource(load);
+  const loadTelegram = useCallback(
+    (signal) => demo ? Promise.resolve(null) : getTelegramLink(signal),
+    [demo],
+  );
+  const { data: telegram, error: telegramError, reload: reloadTelegram } = useResource(loadTelegram);
+
+  useEffect(() => {
+    if (demo) return undefined;
+    const refreshStatus = () => reloadTelegram();
+    window.addEventListener("focus", refreshStatus);
+    return () => window.removeEventListener("focus", refreshStatus);
+  }, [demo, reloadTelegram]);
 
   const updateFilters = (event) => {
     event.preventDefault();
@@ -49,12 +70,8 @@ export const EventListPage = () => {
       const value = fields.get(key);
       if (value) next.set(key, value);
     }
-    if (from) next.set("from", `${from}T00:00:00+09:00`);
-    if (to) {
-      const exclusiveEnd = new Date(`${to}T00:00:00+09:00`);
-      exclusiveEnd.setUTCDate(exclusiveEnd.getUTCDate() + 1);
-      next.set("to", exclusiveEnd.toISOString());
-    }
+    if (from) next.set("from", kstDayStart(from));
+    if (to) next.set("to", kstDayStart(to, 1));
     setParams(next);
   };
 
@@ -82,7 +99,7 @@ export const EventListPage = () => {
   return (
     <main id="main" className={common.page}>
       <div className={styles.pageHeading}>
-        <h1 id="page-title" tabIndex={-1}>
+        <h1 id="page-title" className={common.pageTitle} tabIndex={-1}>
           알림 내역
         </h1>
 
@@ -91,22 +108,32 @@ export const EventListPage = () => {
           className={styles.refreshButton}
           aria-label="알림 내역 새로고침"
           title="새로고침"
-          onClick={reload}
+          onClick={() => { reload(); reloadTelegram(); }}
           disabled={loading}
         >
           <Icon name="refresh" size={20} />
         </Button>
       </div>
-      <div className={styles.unitLabel}>
-        <span>연결 세대</span>
-        <strong>
-          {user.unit
-            ? `${user.unit.building_name} · ${user.unit.name}`
-            : "연결된 세대가 없어요"}
-        </strong>
-      </div>
-
       <Card className={styles.filterCard}>
+        <div className={styles.unitLabel}>
+          <span className={styles.unitIcon}><Icon name="home" size={19} /></span>
+          <div className={styles.unitInfo}>
+            <span>연결 세대</span>
+            <strong>
+              {user.unit
+                ? `${user.unit.building_name} · ${user.unit.name}`
+                : "연결된 세대가 없어요"}
+            </strong>
+          </div>
+          <Badge
+            variant="outline"
+            className={`${styles.telegramStatus} ${telegram?.status === "LINKED" ? styles.telegramLinked : ""}`}
+            role="status"
+            aria-label="텔레그램 연결 상태"
+          >
+            {demo ? "예시 모드" : telegramError ? "확인 불가" : telegram ? telegramLabels[telegram.status] || "확인 필요" : "확인 중"}
+          </Badge>
+        </div>
         <details className={styles.filters}>
           <summary>
             <span className={styles.filterLabel}>
