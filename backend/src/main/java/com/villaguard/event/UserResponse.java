@@ -20,7 +20,8 @@ import org.hibernate.annotations.Generated;
  * 주민 응답 이력 (docs/schema.sql user_response, D-06, D-08).
  * <ul>
  * <li>바꿀 때마다 행을 추가하고 같은 이벤트에서 id가 가장 큰 행이 현재 응답이다 (수정·삭제하지 않음)</li>
- * <li>신고가 생긴 뒤에는 추가 금지, NORMAL은 신고와 같은 트랜잭션에서만 저장 → BE-10에서 검증 (tables.md 1.2)</li>
+ * <li>신고가 생긴 뒤에는 추가 금지, NORMAL은 신고와 같은 트랜잭션에서만 저장 (tables.md 1.2).
+ * 둘 다 EventResponseService(BE-10)가 이벤트 행을 잠근 뒤 확인한다</li>
  * </ul>
  */
 @Entity

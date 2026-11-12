@@ -17,7 +17,8 @@ import org.hibernate.annotations.Generated;
 /**
  * 열람 기록 (docs/schema.sql event_view, D-08). 사용자별로 처음·마지막 열람 시각을 남긴다.
  * U04 진입은 열람만 기록하고 확인 상태는 바꾸지 않는다(D-08). 운영자 열람 = A07 진입.
- * 처음 열람은 DB 기본값으로 채우고, 다시 열람할 때 last_viewed_at을 바꾸는 처리는 BE-10에서 추가한다.
+ * 기록은 상세 API(GET /api/events/{event_id})가 {@link EventViewRepository#recordView}로 남긴다(BE-10).
+ * 이 엔티티는 읽기용이며 시각 칸은 앱에서 바꾸지 않는다.
  */
 @Entity
 @Table(name = "event_view")
