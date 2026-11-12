@@ -586,7 +586,7 @@ paths:
         - 응답은 이력으로 쌓이고 가장 최근 응답이 현재 응답입니다. 신고 전까지 바꿀 수 있습니다(D-06)
         - 응답이 생기면 확인 완료(`confirmed: true`)가 됩니다(D-08)
         - 오탐 신고가 접수된 이벤트는 응답이 잠겨 `409 RESPONSE_LOCKED`입니다. 잠금은 이벤트 단위라 영역에 세대가 여러 개면 다른 세대가 신고해도 잠깁니다
-        - `SUSPICIOUS`로 저장되면 이벤트당 1회 운영자 텔레그램 알림이 나갑니다(D-10, Should, 서호진 알림 모듈 호출)
+        - `SUSPICIOUS`로 저장되면 이벤트당 1회 운영자 텔레그램 알림이 나갑니다(D-10, Should, 서호진 알림 모듈 호출). **후속 작업이며 아직 발송하지 않습니다**
       operationId: createResponse
       security:
         - bearerAuth: []
@@ -639,7 +639,7 @@ paths:
         - 신고는 이벤트당 1회입니다(D-07). 여러 기기에서 동시에 보내도 한 건만 저장되고 나머지는 `409 REPORT_ALREADY_EXISTS`입니다. FE는 이미 반영된 것으로 보고 상세를 다시 조회합니다. 영역에 세대가 여러 개면 다른 세대가 먼저 신고한 경우도 `409`입니다
         - `detail`은 앞뒤 공백을 지워 저장하고, 비면 `null`로 저장합니다
         - 신고 후에는 응답이 잠깁니다(`response_locked: true`)
-        - `training_consent`: 학습 활용 동의. 기본 `false`이며 동의하지 않은 신고는 운영자 검토에만 씁니다(D-11)
+        - `training_consent`: 학습 활용 동의. 필수이며 `true`·`false` 중 하나를 보냅니다. 동의하지 않은 신고는 운영자 검토에만 씁니다(D-11)
         - 응답 본문은 U06(접수 결과)에 그대로 쓸 수 있습니다. 주민 응답이라 `report.reporter_user_id`는 상세와 같이 `null`입니다(본인 id는 `current_response.user_id`)
       operationId: createReport
       security:
@@ -2058,8 +2058,7 @@ components:
           description: 추가 설명(선택)
         training_consent:
           type: boolean
-          default: false
-          description: 학습 활용 동의(D-11)
+          description: 학습 활용 동의(D-11). 필수(빠지면 400)
 
     ReportResult:
       type: object

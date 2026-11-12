@@ -19,19 +19,24 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 
 import com.villaguard.camera.ZoneType;
 import com.villaguard.common.error.ApiException;
 import com.villaguard.common.error.ErrorCode;
 import com.villaguard.event.dto.EventDetail;
 import com.villaguard.security.AuthUser;
+import com.villaguard.support.MutableClock;
 import com.villaguard.support.MySqlTestSupport;
 import com.villaguard.support.ResidentEventFixture;
 import com.villaguard.user.Role;
 import com.villaguard.user.UnitRef;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -39,6 +44,10 @@ import org.junit.jupiter.api.Test;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -49,9 +58,12 @@ import org.springframework.transaction.annotation.Transactional;
  * 01: zone-t-a(301호)   02: zone-t-ab(301·302호)   03: zone-t-c(303호)
  * 04: zone-t-common(공용)   05: zone-t-common-bad(공용인데 301호 매핑이 잘못 들어감)
  * </pre>
+ * 시계는 고정({@link MutableClock})이라 열람 시각을 정확한 값으로 확인한다.
  */
 @Testcontainers(disabledWithoutDocker = true)
 @Transactional
+// 테스트가 모두 @Nested 클래스라 중첩 @TestConfiguration이 자동으로 잡히지 않아 명시적으로 가져온다
+@Import(EventDetailServiceDbTest.FixedClock.class)
 class EventDetailServiceDbTest extends MySqlTestSupport {
 
 	private static final AuthUser A1 = new AuthUser(USER_A1, Role.RESIDENT, UNIT_A);
@@ -64,8 +76,30 @@ class EventDetailServiceDbTest extends MySqlTestSupport {
 
 	private static final AuthUser OP = new AuthUser(OPERATOR, Role.OPERATOR, null);
 
+	/** 소수점 아래가 있는 시각: 열람 시각은 초 단위로 잘라 저장하는지 확인한다 (DATETIME에 넣으면 반올림됨) */
+	private static final LocalDateTime NOW = LocalDateTime.of(2026, 11, 12, 15, 40, 30, 789_000_000);
+
+	private static final LocalDateTime NOW_SECONDS = NOW.truncatedTo(ChronoUnit.SECONDS);
+
+	@TestConfiguration
+	static class FixedClock {
+
+		@Bean
+		@Primary
+		MutableClock testClock() {
+			return new MutableClock(NOW);
+		}
+
+	}
+
 	@Autowired
 	private EventDetailService service;
+
+	@Autowired
+	private MutableClock clock;
+
+	@PersistenceContext
+	private EntityManager entityManager;
 
 	@Autowired
 	private JdbcTemplate jdbc;
@@ -74,6 +108,7 @@ class EventDetailServiceDbTest extends MySqlTestSupport {
 
 	@BeforeEach
 	void setUp() {
+		this.clock.set(NOW);
 		this.fx = new ResidentEventFixture(this.jdbc).base();
 		this.fx.event(id("01"), ZONE_A, BASE);
 		this.fx.event(id("02"), ZONE_AB, BASE.minusMinutes(10));
@@ -281,13 +316,15 @@ class EventDetailServiceDbTest extends MySqlTestSupport {
 	class View {
 
 		@Test
-		@DisplayName("처음 열면 처음·마지막 열람 시각이 같고, 응답(확인 상태)은 바뀌지 않는다")
+		@DisplayName("처음 열면 처음·마지막 열람 시각이 지금(초 단위로 자름)이고, 응답(확인 상태)은 바뀌지 않는다")
 		void firstView() {
-			LocalDateTime before = LocalDateTime.now().withNano(0);
 			EventDetail d = service.get(id("01"), A1);
 
-			assertThat(d.myView().firstViewedAt()).isEqualTo(d.myView().lastViewedAt());
-			assertThat(d.myView().firstViewedAt()).isAfterOrEqualTo(kst(before));
+			assertThat(d.myView().firstViewedAt()).isEqualTo(kst(NOW_SECONDS));
+			assertThat(d.myView().lastViewedAt()).isEqualTo(kst(NOW_SECONDS));
+			assertThat(jdbc.queryForObject("SELECT first_viewed_at FROM event_view WHERE event_id = ? AND user_id = ?",
+					LocalDateTime.class, id("01"), USER_A1))
+				.isEqualTo(NOW_SECONDS);
 			assertThat(d.confirmed()).isFalse();
 			assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM user_response WHERE event_id = ?", Integer.class,
 					id("01")))
@@ -302,18 +339,22 @@ class EventDetailServiceDbTest extends MySqlTestSupport {
 
 			EventDetail d = service.get(id("01"), A1);
 			assertThat(d.myView().firstViewedAt()).isEqualTo(kst(BASE));
-			assertThat(d.myView().lastViewedAt()).isAfter(kst(BASE));
+			assertThat(d.myView().lastViewedAt()).isEqualTo(kst(NOW_SECONDS));
 			assertThat(viewCount(id("01"))).isEqualTo(1);
 
+			clock.advance(Duration.ofMinutes(3));
+			// 실제로는 요청마다 트랜잭션이 따로라 JPA 1차 캐시가 남지 않는다. 이 테스트는 한 트랜잭션이라 비워서 다음 요청처럼 만든다
+			entityManager.clear();
 			EventDetail again = service.get(id("01"), A1);
 			assertThat(again.myView().firstViewedAt()).isEqualTo(kst(BASE));
-			assertThat(again.myView().lastViewedAt()).isAfterOrEqualTo(d.myView().lastViewedAt());
+			assertThat(again.myView().lastViewedAt()).isEqualTo(kst(NOW_SECONDS.plusMinutes(3)));
+			assertThat(viewCount(id("01"))).isEqualTo(1);
 		}
 
 		@Test
 		@DisplayName("마지막 열람 시각이 앞으로 가 있어도 뒤로 돌리지 않는다 (ck_event_view_order)")
 		void neverMovesBack() {
-			LocalDateTime future = LocalDateTime.now().plusDays(1).withNano(0);
+			LocalDateTime future = NOW_SECONDS.plusDays(1);
 			jdbc.update("INSERT INTO event_view (event_id, user_id, first_viewed_at, last_viewed_at) "
 					+ "VALUES (?, ?, ?, ?)", id("01"), USER_A1, future, future);
 
@@ -357,7 +398,7 @@ class EventDetailServiceDbTest extends MySqlTestSupport {
 			assertThat(d.clipUrl()).startsWith("http://localhost:8080/api/clips/" + id("01") + "?expires=")
 				.contains("signature=")
 				.doesNotContain("clips/" + id("01") + ".mp4");
-			assertThat(d.clipUrlExpiresAt()).isAfter(OffsetDateTime.now());
+			assertThat(d.clipUrlExpiresAt()).isAfter(kst(NOW));
 		}
 
 		@Test
