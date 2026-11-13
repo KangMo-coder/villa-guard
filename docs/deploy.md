@@ -365,10 +365,19 @@ DELETE FROM user_response    WHERE event_id = @eid;
 DELETE FROM event_view       WHERE event_id = @eid;
 DELETE FROM notification     WHERE event_id = @eid;
 DELETE FROM event            WHERE id = @eid AND model_version = 'manual-test';
--- 각 DELETE의 영향 행 수가 2)와 같으면 COMMIT, 다르면 ROLLBACK
+```
+
+각 DELETE의 영향 행 수가 2)와 같은지 확인한 뒤 따로 입력합니다. 같으면 `COMMIT;`, 다르면 `ROLLBACK;`입니다.
+
+```sql
 COMMIT;
 ```
 
+```sql
+ROLLBACK;
+```
+
+- 블록을 통째로 붙여 넣지 말고 한 줄씩 실행합니다.
 - `@eid`는 접속(세션) 변수라 1)~3)을 같은 mysql 접속 안에서 실행합니다.
 - 2행 이상이면 `SET`이 오류를 내므로 조건을 이벤트 id(`<이벤트 id>`)로 바꿔 하나씩 지웁니다.
 - 이벤트 id는 문서·채팅에 남기지 않습니다.
@@ -391,12 +400,12 @@ COMMIT;
 
 | 항목 | 값 |
 |---|---|
-| 서버 사용 / 사용 가능 | 923MiB / 982MiB |
-| 스왑 | 64KiB 사용 |
+| 서버 used / available (`free -h`) | 923MiB / 982MiB (전체 1.9GiB) |
+| 스왑 | 64KiB 사용 (2GiB, 5.2에서 만듦) |
 | app 컨테이너 | 442MiB (상한 768MiB, 57.5%) |
 | nginx 컨테이너 | 4MiB |
 
-- app이 650MiB 아래라 `docker-compose.yml`의 메모리 상한은 그대로 둡니다.
+- 서버 전체는 약 1GiB 여유가 있고, 먼저 걸리는 것은 app 컨테이너 상한(768MiB)입니다. 리허설 중 `docker stats`로 보고 650MiB를 넘으면 `docker-compose.yml` 상한을 1GiB로 올립니다.
 
 ### 8.2 실제 백엔드 1차 배포 (2026-11-11, main 기준)
 
@@ -418,8 +427,8 @@ COMMIT;
 
 | 항목 | 값 |
 |---|---|
-| 서버 사용 / 사용 가능 | 890MiB / 1.0GiB |
-| 스왑 | 4KiB 사용 |
+| 서버 used / available (`free -h`) | 890MiB / 1.0GiB (전체 1.9GiB) |
+| 스왑 | 4KiB 사용 (2GiB, 5.2에서 만듦) |
 | app 컨테이너 | 417MiB (상한 768MiB, 54%) |
 | nginx 컨테이너 | 8MiB |
 
