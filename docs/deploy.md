@@ -21,7 +21,8 @@
 브라우저 ──HTTP 80──▶ [EC2]
                       ├─ nginx 컨테이너 (80)
                       │    ├─ /api/*, /health ──▶ app 컨테이너 (8080, 외부 비공개)
-                      │    └─ 그 외   ──▶ 정적 파일 (서버 web/, FE 빌드 결과)
+                      │    ├─ /admin/ ──▶ 정적 파일 (서버 web/admin/, 운영자 웹)
+                      │    └─ 그 외   ──▶ 정적 파일 (서버 web/, 주민 웹)
                       └─ app 컨테이너 (Spring Boot, Java 21)
                            ├─ JDBC 3306 ──▶ RDS MySQL 8.4 (EC2 보안 그룹에서만 허용)
                            └─ 인스턴스 프로파일 ──▶ S3 (퍼블릭 차단)
@@ -78,7 +79,7 @@ infra/
 | `application.yml` | DB 접속 정보를 환경 변수 `DB_URL`·`DB_USER`·`DB_PASSWORD`로 받습니다. 연결 풀 5개. `initialization-fail-timeout: -1`로 DB가 안 붙어도 앱은 떠서 `/api/health`로 원인을 볼 수 있습니다 |
 | `Dockerfile` | `eclipse-temurin:21-jre`에 `app.jar`를 넣어 실행합니다. `TZ=Asia/Seoul`, `JAVA_OPTS="-Xms128m -Xmx512m -Duser.timezone=Asia/Seoul"` |
 | `docker-compose.yml` | `app`(내부 8080만 노출, `.env` 읽음, 메모리 상한 768MiB)과 `nginx`(80 공개). 둘 다 `restart: unless-stopped`라 인스턴스를 다시 켜면 자동으로 뜹니다 |
-| `nginx.conf` | `/api/`와 `/health`는 `app:8080`으로 프록시, 나머지는 `web/` 정적 파일. 업로드 상한 60MB(클립 50MB보다 크게 두어 초과 요청을 Spring이 계약대로 413으로 응답) |
+| `nginx.conf` | `/api/`와 `/health`는 `app:8080`으로 프록시. `/admin/`은 `web/admin/`(운영자 웹, 없는 경로는 `/admin/index.html`)이고 `/admin`은 `/admin/`으로 301. 나머지는 `web/`(주민 웹, 없는 경로는 `/index.html`). 업로드 상한 60MB(클립 50MB보다 크게 두어 초과 요청을 Spring이 계약대로 413으로 응답) |
 | `web/index.html` | 선배포용 페이지. 접속하면 `/api/health`를 불러 "서버와 DB 모두 정상이에요." 또는 실패 원인을 보여 줍니다. 실제 백엔드에는 `/api/health`가 없어 401이 나고 "DB 연결에 문제"로 보입니다. 서버 `web/`은 2026-11-13부터 프론트 빌드(FE-5)로 바뀌었고(6.2), 레포의 이 파일은 그대로 둡니다 |
 | `.env.example` | 키 이름과 자리만 있음: `DB_URL`(`jdbc:mysql://<RDS 엔드포인트>:3306/villa_guard?connectionTimeZone=Asia/Seoul&forceConnectionTimeZoneToSession=true&characterEncoding=UTF-8`), `DB_USER`, `DB_PASSWORD`, `JWT_SECRET`, `WORKER_API_KEY`, `SPRING_FLYWAY_ENABLED`, `CLIP_S3_BUCKET`, `AWS_REGION`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_OPERATOR_CHAT_ID`, `FRONT_URL` |
 
@@ -256,6 +257,8 @@ copy build\libs\villa-guard-0.0.1-SNAPSHOT.jar ..\infra\deploy\app.jar
 scp -i ~/.ssh/villa-guard-key.pem D:\dev\villa-guard\infra\deploy\app.jar ubuntu@<서버 IP>:~/villa-guard/
 # .env.example이 바뀐 경우만
 scp -i ~/.ssh/villa-guard-key.pem D:\dev\villa-guard\infra\deploy\.env.example ubuntu@<서버 IP>:~/villa-guard/
+# nginx.conf가 바뀐 경우만
+scp -i ~/.ssh/villa-guard-key.pem D:\dev\villa-guard\infra\deploy\nginx.conf ubuntu@<서버 IP>:~/villa-guard/
 ```
 
 ```bash
@@ -266,6 +269,8 @@ docker compose logs -f app       # 오류 없는지 보고 Ctrl+C
 
 - `.env.example`에 새 키가 생겼으면 `.env`에 옮겨 적고 `sed -i 's/\r$//' .env`를 한 번 더 실행합니다.
 - 환경 변수(`.env`)만 바꿨으면 `docker compose up -d --force-recreate app`으로 컨테이너를 다시 만듭니다.
+- `nginx.conf`를 바꿨으면 올린 뒤 `docker compose restart nginx`로 설정을 다시 읽게 하고(`web/`과 달리 바로 반영되지 않음), `docker compose logs nginx`에 오류가 없는지 확인합니다.
+- 운영자 웹(6.3)을 먼저 `web/admin/`에 올린 뒤 `nginx.conf`를 올리고 nginx를 다시 시작합니다. 반대로 하면 그 사이 `/admin/`이 500이 납니다.
 
 ### 6.1 텔레그램 붙이기
 
@@ -278,7 +283,7 @@ docker compose logs -f app       # 오류 없는지 보고 Ctrl+C
 - 개발용 봇과 시연용 봇은 토큰을 따로 씁니다. 같은 토큰을 두 서버(로컬과 EC2 등)에서 동시에 켜지 않습니다(polling이 서로 충돌).
 - 토큰은 `.env`에만 넣고 레포·채팅·로그에 남기지 않습니다.
 
-### 6.2 프론트 빌드 올리기
+### 6.2 주민 웹 올리기
 
 로컬 PowerShell에서 (`frontend/user`, main 최신 기준)
 
@@ -304,14 +309,54 @@ scp -i ~/.ssh/villa-guard-key.pem -r D:\dev\villa-guard\frontend\user\dist ubunt
 서버에서
 
 ```bash
-rm -rf ~/villa-guard/web/*            # 예전 index.html·assets 지우기 (web 폴더는 남김)
+# 예전 index.html·assets 지우기 (web 폴더와 web/admin/은 남김)
+find ~/villa-guard/web -mindepth 1 -maxdepth 1 ! -name admin -exec rm -rf {} +
 cp -r ~/dist-new/. ~/villa-guard/web/
 rm -rf ~/dist-new
 ```
 
+- `rm -rf ~/villa-guard/web/*`를 쓰지 않는 것은 `web/admin/`(운영자 웹, 6.3)까지 지우지 않기 위해서입니다.
 - `web/`은 nginx 컨테이너에 폴더째 연결(`./web:/usr/share/nginx/html:ro`)되어 있어 nginx를 다시 시작하지 않아도 바로 반영됩니다.
 - 레포의 `infra/deploy/web/index.html`(선배포용)은 바꾸지 않습니다. 서버 `web/`만 교체합니다.
 - 확인: `http://<서버 IP>`에서 로그인 화면, `/events/<이벤트 id>` 같은 화면 주소에서 새로고침해도 404가 나지 않는지(nginx `try_files`).
+
+### 6.3 운영자 웹 올리기
+
+운영자 웹은 같은 서버의 `/admin/`에서 서빙합니다(빌드의 `base`가 `/admin/`). 서버 `web/admin/`에 올립니다.
+
+로컬 PowerShell에서 (`frontend/admin`, main 최신 기준)
+
+```powershell
+npm ci
+npm run lint
+npm test
+npm run build      # VITE_API_BASE_URL은 비움(같은 출처 /api). 데모 버튼은 배포 빌드에서 자동으로 숨겨짐
+```
+
+서버에서 (임시 폴더가 이미 있으면 scp가 그 안에 `dist` 폴더를 하나 더 만들므로 먼저 지움)
+
+```bash
+rm -rf ~/dist-admin
+```
+
+로컬 PowerShell에서
+
+```powershell
+scp -i ~/.ssh/villa-guard-key.pem -r D:\dev\villa-guard\frontend\admin\dist ubuntu@<서버 IP>:~/dist-admin
+```
+
+서버에서
+
+```bash
+mkdir -p ~/villa-guard/web/admin
+rm -rf ~/villa-guard/web/admin/*      # 예전 운영자 index.html·assets 지우기
+cp -r ~/dist-admin/. ~/villa-guard/web/admin/
+rm -rf ~/dist-admin
+```
+
+- 6.2와 같이 nginx를 다시 시작하지 않아도 바로 반영됩니다. 단, `/admin/` 경로 설정이 있는 `nginx.conf`가 서버에 올라가 있어야 합니다(6장).
+- 확인: `http://<서버 IP>/admin/`에서 운영자 로그인 화면. `http://<서버 IP>/admin`은 `/admin/`으로 넘어갑니다.
+- 운영자 웹을 먼저 `web/admin/`에 올린 뒤 `nginx.conf`를 올리고 nginx를 다시 시작합니다(6장). 반대로 하면 그 사이 `/admin/`이 500이 납니다.
 
 ## 7. 운영 메모
 
@@ -344,7 +389,7 @@ docker run --rm -it mysql:8.4 mysql -h <RDS 엔드포인트> -u villa_app -p vil
 ```
 
 ```sql
--- 1) 대상 확인: 1행이어야 함. 2행 이상이면 멈춤. clip_key가 NULL이 아니면 S3 클립도 따로 정리
+-- 1) 대상 확인: 1행이어야 함. 2행 이상이면 멈춤. clip_key가 NULL이 아니면 값을 적어 두고 COMMIT 뒤 S3 클립도 지움(아래)
 SELECT id, zone_id, started_at, clip_key, clip_uploaded_at
   FROM event WHERE model_version = 'manual-test';
 
@@ -382,6 +427,18 @@ ROLLBACK;
 - 2행 이상이면 `SET`이 오류를 내므로 조건을 이벤트 id(`<이벤트 id>`)로 바꿔 하나씩 지웁니다.
 - 이벤트 id는 문서·채팅에 남기지 않습니다.
 
+`clip_key`가 있었으면 S3 클립도 지웁니다. 서버의 `~/villa-guard`에서 (버킷 이름이 화면에 나오지 않게 `.env`에서 읽음)
+
+```bash
+cd ~/villa-guard
+B=$(grep '^CLIP_S3_BUCKET=' .env | cut -d= -f2)
+docker run --rm --network host amazon/aws-cli s3 rm "s3://$B/<clip_key>"
+docker run --rm --network host amazon/aws-cli s3api head-object --bucket "$B" --key <clip_key>
+```
+
+- `s3 rm`은 없는 키도 오류 없이 `delete:`를 보여 주므로, 지워졌는지는 `head-object`가 `(404) Not Found`로 끝나는지로 확인합니다(3장 참고: ListBucket 권한이 있어 403이 아니라 404).
+- `clip_key`는 1)에서 본 값을 그대로 씁니다. 문서·채팅에 남기지 않습니다.
+
 ## 8. 배포 확인 기록
 
 ### 8.1 다시 배포 (2026-11-13, main d4a7acc: BE-10·FE-5)
@@ -393,7 +450,7 @@ ROLLBACK;
 | 첫 화면 | 프론트 빌드를 `web/`에 올려(6.2) 로그인 화면 표시 |
 | 주민 흐름 (휴대폰) | 텔레그램 알림 링크 → 로그인 → U04 상세(열람 기록) → 응답 → 신고 → U03 목록에 반영 |
 | 새로고침 | 화면 주소에서 새로고침해도 404 없음 |
-| 클립 재생 | 미확인. 리허설 때 워커 클립으로 확인 |
+| 클립 재생 | 2026-11-14 수동 업로드로 확인(아래). 워커 클립은 리허설 때 확인 |
 | 테스트 이벤트 | 확인을 마친 뒤 `manual-test` 이벤트 삭제(7.1) |
 
 메모리 (텔레그램 켜짐, 요청 후)
@@ -406,6 +463,7 @@ ROLLBACK;
 | nginx 컨테이너 | 4MiB |
 
 - 서버 전체는 약 1GiB 여유가 있고, 먼저 걸리는 것은 app 컨테이너 상한(768MiB)입니다. 리허설 중 `docker stats`로 보고 650MiB를 넘으면 `docker-compose.yml` 상한을 1GiB로 올립니다.
+- 클립 확인 (2026-11-14): 15초 720p H.264 mp4(약 10MB) 업로드 201, 휴대폰 U04에서 재생. 업로드 뒤 app 426MiB/768MiB, 서버 used 855MiB·available 1.0GiB, 스왑 0. 확인한 이벤트와 S3 클립은 7.1 방법으로 지움.
 
 ### 8.2 실제 백엔드 1차 배포 (2026-11-11, main 기준)
 
@@ -481,4 +539,5 @@ ROLLBACK;
 - [x] 프론트 빌드(FE-5)를 `web/`에 올려 선배포용 index.html 교체
 - [x] BE-10(U04·응답·신고)·FE-5 머지 뒤 다시 배포, 텔레그램 켠 상태로 메모리 재측정
 - [ ] 필요하면 `/api/operator/export`에만 `proxy_buffering off`
-- [ ] 리허설 때 워커 클립 업로드 201·재생 확인
+- [ ] 리허설 때 워커 클립 업로드 201·재생 확인 (앱 경로는 2026-11-14 수동 업로드로 확인, 8.1)
+- [ ] 운영자 웹(#87) 배포 뒤 `/admin/`에서 `operator01` 로그인·판정 확인
