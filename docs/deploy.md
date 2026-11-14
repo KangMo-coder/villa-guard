@@ -1,6 +1,6 @@
 # 배포 가이드 (BE-5)
 
-> 상태: 실제 백엔드 1차 배포 완료 (2026-11-11, main 기준).
+> 상태: 실제 백엔드 1차 배포 완료 (2026-11-11, main 기준). 2026-11-13 BE-10·FE-5를 넣어 다시 배포하고 프론트 빌드를 올림(8.1).
 > 이 문서에는 IP, RDS 엔드포인트, 버킷 이름, 계정 ID, IAM 사용자 이름, 비밀번호, 비밀번호 해시, VPC 대역을 적지 않습니다. `<서버 IP>`처럼 자리만 표시합니다.
 
 ## 1. 목적과 범위
@@ -21,7 +21,7 @@
 브라우저 ──HTTP 80──▶ [EC2]
                       ├─ nginx 컨테이너 (80)
                       │    ├─ /api/*, /health ──▶ app 컨테이너 (8080, 외부 비공개)
-                      │    └─ 그 외   ──▶ 정적 파일 (web/index.html, 이후 FE 빌드 결과)
+                      │    └─ 그 외   ──▶ 정적 파일 (서버 web/, FE 빌드 결과)
                       └─ app 컨테이너 (Spring Boot, Java 21)
                            ├─ JDBC 3306 ──▶ RDS MySQL 8.4 (EC2 보안 그룹에서만 허용)
                            └─ 인스턴스 프로파일 ──▶ S3 (퍼블릭 차단)
@@ -46,6 +46,7 @@
 - 보안 그룹 규칙은 저장 후 수정할 수 없습니다. 바꾸려면 새 보안 그룹을 만들어 EC2에 추가하거나 교체합니다(EC2 → 작업 → 보안 → 보안 그룹 변경).
 - RDS 퍼블릭 액세스가 켜져 있어도 3306은 EC2 보안 그룹에서만 받으므로 외부에서 접속할 수 없습니다.
 - 액세스 키는 발급할 수 없습니다. S3는 EC2 역할로만 접근합니다.
+- 인스턴스 역할의 S3 권한은 Put·List·Get·Delete입니다(2026-11-12 EC2에서 aws-cli로 확인). ListBucket 권한이 있어 없는 키는 403이 아니라 404로 응답합니다(head-object는 `(404) Not Found`, get-object는 `NoSuchKey`). 11/12에 확인한 것은 head-object입니다.
 - RDS 생성 시 스토리지를 gp3로 하면 권한 오류가 났고 gp2로 생성됐습니다.
 - EC2는 매일 새벽 2시(KST)에 자동으로 중지됩니다(학과 설정). 자동으로 다시 켜지지 않으므로 쓰는 날 직접 켭니다(7장).
 - EIP가 연결되어 있어 인스턴스를 다시 켜도 퍼블릭 IP가 바뀌지 않습니다.
@@ -78,7 +79,7 @@ infra/
 | `Dockerfile` | `eclipse-temurin:21-jre`에 `app.jar`를 넣어 실행합니다. `TZ=Asia/Seoul`, `JAVA_OPTS="-Xms128m -Xmx512m -Duser.timezone=Asia/Seoul"` |
 | `docker-compose.yml` | `app`(내부 8080만 노출, `.env` 읽음, 메모리 상한 768MiB)과 `nginx`(80 공개). 둘 다 `restart: unless-stopped`라 인스턴스를 다시 켜면 자동으로 뜹니다 |
 | `nginx.conf` | `/api/`와 `/health`는 `app:8080`으로 프록시, 나머지는 `web/` 정적 파일. 업로드 상한 60MB(클립 50MB보다 크게 두어 초과 요청을 Spring이 계약대로 413으로 응답) |
-| `web/index.html` | 선배포용 페이지. 접속하면 `/api/health`를 불러 "서버와 DB 모두 정상이에요." 또는 실패 원인을 보여 줍니다. 실제 백엔드에는 `/api/health`가 없어 401이 나고 "DB 연결에 문제"로 보입니다. 프론트 빌드(FE-5)를 `web/`에 올리면 바뀝니다 |
+| `web/index.html` | 선배포용 페이지. 접속하면 `/api/health`를 불러 "서버와 DB 모두 정상이에요." 또는 실패 원인을 보여 줍니다. 실제 백엔드에는 `/api/health`가 없어 401이 나고 "DB 연결에 문제"로 보입니다. 서버 `web/`은 2026-11-13부터 프론트 빌드(FE-5)로 바뀌었고(6.2), 레포의 이 파일은 그대로 둡니다 |
 | `.env.example` | 키 이름과 자리만 있음: `DB_URL`(`jdbc:mysql://<RDS 엔드포인트>:3306/villa_guard?connectionTimeZone=Asia/Seoul&forceConnectionTimeZoneToSession=true&characterEncoding=UTF-8`), `DB_USER`, `DB_PASSWORD`, `JWT_SECRET`, `WORKER_API_KEY`, `SPRING_FLYWAY_ENABLED`, `CLIP_S3_BUCKET`, `AWS_REGION`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_OPERATOR_CHAT_ID`, `FRONT_URL` |
 
 `.gitignore`(레포 루트)에 `infra/deploy/.env`, `infra/deploy/app.jar`, `*.pem`을 추가했습니다. 루트 `.gitignore`의 `.env`·`!.env.example` 규칙과 `infra/smoke/.gitignore`의 `build/` 규칙도 함께 적용됩니다.
@@ -241,7 +242,7 @@ docker run --rm -it mysql:8.4 mysql -h <RDS 엔드포인트> -u villa_app -p vil
 
 앱 연결의 DB 시각은 시드 행의 `created_at`이 한국 시간인지로 확인합니다(시드는 앱 연결에서 Flyway가 넣어 `DEFAULT CURRENT_TIMESTAMP`가 앱 세션 시간대로 채워짐). `DB_URL`의 `connectionTimeZone=Asia/Seoul&forceConnectionTimeZoneToSession=true`가 세션 시간대를 맞추며 이 옵션이 없으면 RDS 기본값(UTC)이라 `DEFAULT CURRENT_TIMESTAMP` 컬럼이 9시간 어긋납니다(tables.md 1장). mysql 클라이언트로 직접 접속하면 세션이 UTC인 것이 정상입니다.
 
-브라우저와 휴대폰(LTE)에서 `http://<서버 IP>/health` 접속 → `{"status":"UP"}`. 운영자·주민 계정으로 로그인(`POST /api/auth/login`)되는지 확인합니다. 첫 화면(`http://<서버 IP>`)은 프론트 빌드 전까지 선배포용 페이지라 "DB 연결에 문제"로 보입니다(4장 `web/index.html`).
+브라우저와 휴대폰(LTE)에서 `http://<서버 IP>/health` 접속 → `{"status":"UP"}`. 운영자·주민 계정으로 로그인(`POST /api/auth/login`)되는지 확인합니다. 첫 화면(`http://<서버 IP>`)은 프론트 빌드 전까지 선배포용 페이지라 "DB 연결에 문제"로 보입니다(4장 `web/index.html`). 프론트 빌드를 올리는 법은 6.2에 있습니다.
 
 ## 6. 다시 배포
 
@@ -268,7 +269,7 @@ docker compose logs -f app       # 오류 없는지 보고 Ctrl+C
 
 ### 6.1 텔레그램 붙이기
 
-1. `.env`에 시연용 봇의 `TELEGRAM_BOT_TOKEN`·`TELEGRAM_BOT_USERNAME`(@ 없이)과 `FRONT_URL`(`http://<서버 IP>`, 끝에 `/` 없이)을 넣습니다. 운영자 알림을 받으려면 `TELEGRAM_OPERATOR_CHAT_ID`도 넣습니다.
+1. `.env`에 시연용 봇의 `TELEGRAM_BOT_TOKEN`·`TELEGRAM_BOT_USERNAME`(@ 없이)과 `FRONT_URL`(`http://<서버 IP>`, 끝에 `/` 없이)을 넣습니다. `TELEGRAM_OPERATOR_CHAT_ID`는 운영자 알림(D-10) 후속이 들어오면 쓰는 값이라 지금은 비워 둡니다.
 2. `docker compose up -d --force-recreate app`
 3. `docker compose logs app`에서 "텔레그램 polling 시작"을 확인합니다.
 4. 주민 계정으로 로그인해 받은 토큰으로 `POST /api/me/telegram`을 부르고, 응답의 `deep_link`를 휴대폰에서 열어 봇에서 시작을 누릅니다.
@@ -276,6 +277,41 @@ docker compose logs -f app       # 오류 없는지 보고 Ctrl+C
 
 - 개발용 봇과 시연용 봇은 토큰을 따로 씁니다. 같은 토큰을 두 서버(로컬과 EC2 등)에서 동시에 켜지 않습니다(polling이 서로 충돌).
 - 토큰은 `.env`에만 넣고 레포·채팅·로그에 남기지 않습니다.
+
+### 6.2 프론트 빌드 올리기
+
+로컬 PowerShell에서 (`frontend/user`, main 최신 기준)
+
+```powershell
+npm ci
+npm run lint
+npm test
+npm run build      # VITE_API_BASE_URL은 비움(같은 출처 /api). VITE_OPERATOR_PHONE은 번호가 정해지면 넣음
+```
+
+서버에서 (임시 폴더가 이미 있으면 scp가 그 안에 `dist` 폴더를 하나 더 만들므로 먼저 지움)
+
+```bash
+rm -rf ~/dist-new
+```
+
+로컬 PowerShell에서 (`dist` 폴더째 올림. PowerShell에서는 `dist/*`를 쓰지 않음)
+
+```powershell
+scp -i ~/.ssh/villa-guard-key.pem -r D:\dev\villa-guard\frontend\user\dist ubuntu@<서버 IP>:~/dist-new
+```
+
+서버에서
+
+```bash
+rm -rf ~/villa-guard/web/*            # 예전 index.html·assets 지우기 (web 폴더는 남김)
+cp -r ~/dist-new/. ~/villa-guard/web/
+rm -rf ~/dist-new
+```
+
+- `web/`은 nginx 컨테이너에 폴더째 연결(`./web:/usr/share/nginx/html:ro`)되어 있어 nginx를 다시 시작하지 않아도 바로 반영됩니다.
+- 레포의 `infra/deploy/web/index.html`(선배포용)은 바꾸지 않습니다. 서버 `web/`만 교체합니다.
+- 확인: `http://<서버 IP>`에서 로그인 화면, `/events/<이벤트 id>` 같은 화면 주소에서 새로고침해도 404가 나지 않는지(nginx `try_files`).
 
 ## 7. 운영 메모
 
@@ -299,9 +335,79 @@ docker compose logs -f app       # 오류 없는지 보고 Ctrl+C
 | 브라우저 접속 안 됨 | 서버에서 `curl localhost`가 되는지, 주소가 `http://`인지 |
 | S3 `AccessDenied` | 인스턴스 프로파일 연결 여부, 버킷 이름 |
 
+### 7.1 테스트 이벤트 지우기
+
+확인용으로 만든 이벤트(예: `model_version`이 `manual-test`)를 지웁니다. `event`를 참조하는 테이블(`operator_verdict`, `fp_report`, `user_response`, `event_view`, `notification`)부터 지우고 마지막에 `event`를 지웁니다. `fp_report`가 `user_response`를 참조하므로 `fp_report`를 먼저 지웁니다.
+
+```bash
+docker run --rm -it mysql:8.4 mysql -h <RDS 엔드포인트> -u villa_app -p villa_guard
+```
+
+```sql
+-- 1) 대상 확인: 1행이어야 함. 2행 이상이면 멈춤. clip_key가 NULL이 아니면 S3 클립도 따로 정리
+SELECT id, zone_id, started_at, clip_key, clip_uploaded_at
+  FROM event WHERE model_version = 'manual-test';
+
+-- 2) 지우기 전 행 수
+SET @eid = (SELECT id FROM event WHERE model_version = 'manual-test');
+SELECT 'operator_verdict' t, COUNT(*) n FROM operator_verdict WHERE event_id = @eid
+UNION ALL SELECT 'fp_report',     COUNT(*) FROM fp_report     WHERE event_id = @eid
+UNION ALL SELECT 'user_response', COUNT(*) FROM user_response WHERE event_id = @eid
+UNION ALL SELECT 'event_view',    COUNT(*) FROM event_view    WHERE event_id = @eid
+UNION ALL SELECT 'notification',  COUNT(*) FROM notification  WHERE event_id = @eid
+UNION ALL SELECT 'event',         COUNT(*) FROM event         WHERE id = @eid;
+
+-- 3) 한 트랜잭션으로 삭제
+START TRANSACTION;
+DELETE FROM operator_verdict WHERE event_id = @eid;
+DELETE FROM fp_report        WHERE event_id = @eid;
+DELETE FROM user_response    WHERE event_id = @eid;
+DELETE FROM event_view       WHERE event_id = @eid;
+DELETE FROM notification     WHERE event_id = @eid;
+DELETE FROM event            WHERE id = @eid AND model_version = 'manual-test';
+```
+
+각 DELETE의 영향 행 수가 2)와 같은지 확인한 뒤 따로 입력합니다. 같으면 `COMMIT;`, 다르면 `ROLLBACK;`입니다.
+
+```sql
+COMMIT;
+```
+
+```sql
+ROLLBACK;
+```
+
+- 블록을 통째로 붙여 넣지 말고 한 줄씩 실행합니다.
+- `@eid`는 접속(세션) 변수라 1)~3)을 같은 mysql 접속 안에서 실행합니다.
+- 2행 이상이면 `SET`이 오류를 내므로 조건을 이벤트 id(`<이벤트 id>`)로 바꿔 하나씩 지웁니다.
+- 이벤트 id는 문서·채팅에 남기지 않습니다.
+
 ## 8. 배포 확인 기록
 
-### 8.1 실제 백엔드 1차 배포 (2026-11-11, main 기준)
+### 8.1 다시 배포 (2026-11-13, main d4a7acc: BE-10·FE-5)
+
+| 항목 | 결과 |
+|---|---|
+| Flyway | 새 마이그레이션 없음 (V1·V1.1·V1.3 그대로) |
+| `.env` | 새 키 없음 |
+| 첫 화면 | 프론트 빌드를 `web/`에 올려(6.2) 로그인 화면 표시 |
+| 주민 흐름 (휴대폰) | 텔레그램 알림 링크 → 로그인 → U04 상세(열람 기록) → 응답 → 신고 → U03 목록에 반영 |
+| 새로고침 | 화면 주소에서 새로고침해도 404 없음 |
+| 클립 재생 | 미확인. 리허설 때 워커 클립으로 확인 |
+| 테스트 이벤트 | 확인을 마친 뒤 `manual-test` 이벤트 삭제(7.1) |
+
+메모리 (텔레그램 켜짐, 요청 후)
+
+| 항목 | 값 |
+|---|---|
+| 서버 used / available (`free -h`) | 923MiB / 982MiB (전체 1.9GiB) |
+| 스왑 | 64KiB 사용 (2GiB, 5.2에서 만듦) |
+| app 컨테이너 | 442MiB (상한 768MiB, 57.5%) |
+| nginx 컨테이너 | 4MiB |
+
+- 서버 전체는 약 1GiB 여유가 있고, 먼저 걸리는 것은 app 컨테이너 상한(768MiB)입니다. 리허설 중 `docker stats`로 보고 650MiB를 넘으면 `docker-compose.yml` 상한을 1GiB로 올립니다.
+
+### 8.2 실제 백엔드 1차 배포 (2026-11-11, main 기준)
 
 | 항목 | 결과 |
 |---|---|
@@ -315,20 +421,20 @@ docker compose logs -f app       # 오류 없는지 보고 Ctrl+C
 | 알림 발송 | 워커 키로 수동 이벤트 1건(`zone-201-door`, `model_version` `manual-test`) → 휴대폰에 "침입 의심 감지", "N분 전"이 발송 시각 기준으로 맞게 표시 |
 | 알림 링크 | 프론트 빌드 전이라 선배포용 페이지가 열리고 401로 "DB 연결에 문제"가 보임 (4장 `web/index.html`과 같은 이유) |
 
-- 위 테스트 이벤트는 배포 DB에 남아 있어 `resident201`의 이벤트 목록(U03)에 보입니다.
+- 위 테스트 이벤트는 배포 DB에 남아 있어 `resident201`의 이벤트 목록(U03)에 보입니다. (2026-11-13 삭제, 8.1)
 
 메모리 (실제 백엔드, 요청 없는 상태, 텔레그램 꺼짐)
 
 | 항목 | 값 |
 |---|---|
-| 서버 사용 / 사용 가능 | 890MiB / 1.0GiB |
-| 스왑 | 4KiB 사용 |
+| 서버 used / available (`free -h`) | 890MiB / 1.0GiB (전체 1.9GiB) |
+| 스왑 | 4KiB 사용 (2GiB, 5.2에서 만듦) |
 | app 컨테이너 | 417MiB (상한 768MiB, 54%) |
 | nginx 컨테이너 | 8MiB |
 
 - app이 650MiB를 넘으면 `docker-compose.yml`의 메모리 상한을 1GiB로 올리는 것을 검토합니다.
 
-### 8.2 선배포 확인 기록 (2026-10-30)
+### 8.3 선배포 확인 기록 (2026-10-30)
 
 | 항목 | 결과 |
 |---|---|
@@ -372,5 +478,7 @@ docker compose logs -f app       # 오류 없는지 보고 Ctrl+C
 - [x] 첫 배포 때 스키마(V1)와 기본 시드(V1.1)를 함께 적용 (V2 이후에 1.1을 넣으면 Flyway 검증 실패)
 - [x] 첫 배포 직후 시드 계정 비밀번호를 UPDATE로 바꾸고 token_version 올리기 (새 해시는 레포에 두지 않음, 바꾸기 전에는 서버 주소 공유하지 않기)
 - [x] RDS에 villa_app 계정 생성(villa_guard.* 전체 권한)하고 DB_USER 교체
-- [ ] 프론트 빌드(FE-5)를 `web/`에 올려 선배포용 index.html 교체
-- [ ] BE-10(U04·응답·신고)·FE-5 머지 뒤 다시 배포, 텔레그램 켠 상태로 메모리 재측정
+- [x] 프론트 빌드(FE-5)를 `web/`에 올려 선배포용 index.html 교체
+- [x] BE-10(U04·응답·신고)·FE-5 머지 뒤 다시 배포, 텔레그램 켠 상태로 메모리 재측정
+- [ ] 필요하면 `/api/operator/export`에만 `proxy_buffering off`
+- [ ] 리허설 때 워커 클립 업로드 201·재생 확인
