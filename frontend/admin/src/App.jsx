@@ -30,6 +30,8 @@ function Login({ onLogin, notice }) {
 export default function App() {
   const [user, setUser] = useState(null)
   const [checking, setChecking] = useState(Boolean(getToken()))
+  const [checkError, setCheckError] = useState('')
+  const [checkAttempt, setCheckAttempt] = useState(0)
   const [notice, setNotice] = useState('')
   const [page, setPage] = useState('reports')
   useEffect(() => {
@@ -44,10 +46,15 @@ export default function App() {
       if (!demoEnabled && isDemo()) { logout(); setNotice('데모를 종료했습니다. 운영자 계정으로 로그인해 주세요.') }
       else if (result.role !== 'OPERATOR') { setToken(null); setNotice('운영자 계정으로 로그인해 주세요.') }
       else setUser(result)
-    }).catch((error) => { if (error.name !== 'AbortError') { setToken(null); setNotice(errorMessage(error)) } }).finally(() => { if (!controller.signal.aborted) setChecking(false) })
+    }).catch((error) => {
+      if (controller.signal.aborted || error.name === 'AbortError') return
+      if (error.status === 401) setNotice('로그인이 만료되었습니다. 다시 로그인해 주세요.')
+      else setCheckError(errorMessage(error))
+    }).finally(() => { if (!controller.signal.aborted) setChecking(false) })
     return () => controller.abort()
-  }, [])
+  }, [checkAttempt])
   if (checking) return <div className="center-state">계정 확인 중…</div>
+  if (checkError) return <main className="center-state"><div className="connection-state" role="alert"><p>{checkError}</p><button className="primary" onClick={() => { setCheckError(''); setChecking(true); setCheckAttempt((attempt) => attempt + 1) }}>다시 시도</button></div></main>
   if (!user) return <Login notice={notice} onLogin={(value) => { setNotice(''); setUser(value) }} />
   const menu = [['zones', '▧', '감시영역 · 세대 매핑'], ['events', '◉', '침입 이벤트'], ['reports', '▤', '오탐 신고']]
   return <div className="shell"><aside className="sidebar"><Brand showSubtitle /><div className="sidebar-label">관리 메뉴</div><nav aria-label="운영 메뉴">{menu.map(([key, icon, title]) => <button key={key} className={page === key ? 'nav-item active' : 'nav-item'} onClick={() => setPage(key)}><span aria-hidden="true">{icon}</span>{title}</button>)}</nav><div className="sidebar-bottom"><div className="user-icon">운</div><div><strong>서비스 운영자</strong><small>{user.login_id || `계정 ${user.user_id}`}</small></div><button className="logout" onClick={() => { logout(); setUser(null); setNotice('') }}>로그아웃</button></div></aside><main className="main"><header className="topbar"><span>운영자 워크스페이스</span><span className="top-status"><i /> {isDemo() ? '데모 모드' : '운영자 계정'}</span></header><div className="content">{isDemo() && <div className="demo-banner" role="status"><strong>데모 모드</strong> 샘플 데이터로 체험 중입니다. 변경 사항은 현재 탭에만 저장되며 로그아웃하면 초기화됩니다.</div>}{page === 'zones' ? <Zones /> : <Events key={page} mode={page} />}</div></main></div>
