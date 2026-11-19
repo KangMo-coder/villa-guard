@@ -8,9 +8,13 @@ AI-6 pipeline.py가 남긴 poses/<영상>.npz(15fps 관절 16점, 16번째 = 도
 지표는 결과를 eval_ai8.py에 그대로 넣어 계산한다 (light.csv는 원래 실행의 것을 씀: 영상이 같으므로).
 
 사용법 (레포 루트에서)
+  # 설정: 원래 실행과 같은 결과를 내려면 그 실행의 run.json에 남은 settings로 만든 yaml을 --settings로 준다
+  #   (지금 settings.yaml이 그 뒤에 바뀌었을 수 있으므로. device는 cpu로 바꿔도 결과가 같음)
+  python -c "import json,yaml; s=json.load(open('<ai6_com5_v2>/run.json'))['settings']; \
+s['detector']['device']='cpu'; yaml.safe_dump(s, open('settings_v2.yaml','w'), allow_unicode=True)"
   # 0) 재현 확인: 좌표를 안 바꾸면 원래 windows/events와 같아야 함
   python inference/rescore_poses.py --poses <ai6_com5_v2>/poses --run-json <ai6_com5_v2>/run.json \
-      --model final_unified_seed0.pt --out runs_ai8/v2_rescore
+      --settings settings_v2.yaml --model final_unified_seed0.pt --out runs_ai8/v2_rescore
   # 1) v3: 클립별 도어락 좌표 (door_points.csv: video, door_x, door_y 0~1, [note])
   python inference/rescore_poses.py --poses ... --run-json ... --model ... --door-points door_points.csv --out runs_ai8/v3
   # 특징만 (GRU 없이, torch 필요 없음)
@@ -24,14 +28,22 @@ AI-6 pipeline.py가 남긴 poses/<영상>.npz(15fps 관절 16점, 16번째 = 도
 손·도어락 특징 (도어락 좌표는 위에서 정한 것, 몸통 길이 단위)
   - 몸통 길이: 목–골반 거리. 프레임마다 흔들리므로 최근 --torso-sec초(기본 1초)의 관측값 중앙값 (실시간처럼 과거만 사용)
   - 손목 거리: 두 손목 중 도어락에 가까운 쪽 거리 ÷ 몸통 길이 (손목이 둘 다 결측이면 빈 값)
-  - 근접(near): 거리 < r이면 들어감, > r × --hand-exit이면 나옴 (떨림이 여러 번으로 세어지지 않게).
-                손목이 안 보이는 동안은 상태 유지
-  - 문 영역 체류: poses의 zone(발 위치가 감시영역 안). 끊김이 --dwell-gap초 이하면 이어진 것으로 봄
+  - 근접(near): 거리 < r이면 새 접근, > r × --hand-exit이면 나감 (떨림이 여러 번으로 세어지지 않게)
+      · 손목이 안 보이는 프레임은 결측(near 빈 값)이고 근접 시간에 넣지 않는다
+      · 횟수는 r × hand-exit 밖으로 나간 게 관측돼야 다음 접근을 새로 센다 (잠깐 가려졌다 다시 보이면 같은 접근)
+      · 손목 결측이 --hand-reset-sec초(2초)를 넘거나 사람이 --dwell-gap초(1초)를 넘게 안 보이면(추적 끊김)
+        상태를 초기화한다 → 나갔다가 다시 와서 손을 대면 새 접근
+  - 감시영역 체류(zone_*): poses의 zone(발 위치가 감시영역 안). 끊김이 --dwell-gap초 이하면 이어진 것으로 봄
+      ※ 감시영역이 화면 전체인 실행(COM-5 등)에서는 '화면에 보인 시간'이라 체류 규칙 근거로 쓰지 않는다
+  - 도어락 기준 체류(door_*): 발 위치(박스 아래쪽 가운데)가 도어락에서 몸통 길이 × --door-k 안인 시간.
+      감시영역 설정과 무관해서 COM-5에서도 문 앞 체류로 쓸 수 있다
   출력
-    features_frames.csv : 프레임별 video, t, in_zone, torso_px, wrist_dist, near
-    features_videos.csv : 영상별 체류(전체·최장 연속), 근접 시간·횟수, 최소 거리, 손목 관측 비율, note(moving 등)
+    features_frames.csv : 프레임별 video, t, present, in_zone, torso_px, wrist_dist, near(1/0/빈 값), near_entry,
+                          foot_dist, door_zone
+    features_videos.csv : 영상별 체류(감시영역·도어락 기준, 전체·최장 연속), 근접 시간·횟수, 최소 거리,
+                          손목 관측 비율, note(moving 등)
     features_events.csv : 이벤트별 같은 값 (이벤트 구간 [start_sec, end_sec] 안)
-  r을 바꿔 보려면 다시 돌리지 말고 features_frames.csv의 wrist_dist로 계산하면 된다.
+  r·k를 바꿔 보려면 다시 돌리지 말고 features_frames.csv의 wrist_dist·foot_dist로 계산하면 된다.
 """
 import argparse
 import csv
@@ -47,8 +59,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 NECK, MIDHIP, RWRIST, LWRIST, DOORLOCK = 1, 8, 4, 7, 15
-FRAME_FIELDS = ["video", "t", "in_zone", "torso_px", "wrist_dist", "near"]
-SUMMARY_FIELDS = ["dwell_sec", "dwell_max_sec", "near_sec", "near_count", "wrist_dist_min", "wrist_seen"]
+FRAME_FIELDS = ["video", "t", "present", "in_zone", "torso_px", "wrist_dist", "near", "near_entry",
+                "foot_dist", "door_zone"]
+SUMMARY_FIELDS = ["zone_sec", "zone_max_sec", "door_sec", "door_max_sec", "near_sec", "near_count",
+                  "wrist_dist_min", "wrist_seen"]
 
 
 # ───────────────────────── 입력 ─────────────────────────
@@ -114,17 +128,42 @@ def wrist_distance(kp, torso):
         return dmin / torso
 
 
-def near_state(dist, r, exit_ratio):
-    """히스테리시스: < r 들어감, > r×exit_ratio 나옴, NaN이면 유지 → (0/1 배열, 들어간 횟수)"""
-    state, out, n = 0, np.zeros(len(dist), np.int8), 0
+def present_mask(kp):
+    """사람이 보이는 프레임 (도어락 빼고 관절 15점 중 하나라도 관측)"""
+    return ~np.isnan(kp[:, :DOORLOCK, 0]).all(1)
+
+
+def foot_distance(box, kp, torso):
+    """발 위치(사람 박스 아래쪽 가운데 = 감시영역 판정과 같은 점)와 도어락 거리 ÷ 몸통 길이. 사람이 없으면 NaN"""
+    foot = np.stack([(box[:, 0] + box[:, 2]) / 2, box[:, 3]], 1)
+    return np.linalg.norm(foot - kp[:, DOORLOCK], axis=1) / torso
+
+
+def near_state(dist, present, r, exit_ratio, reset_frames, lost_frames):
+    """손목 근접 → (near, entry)
+    near : 1 근접 / 0 아님 / -1 손목 결측 (결측 프레임은 근접 시간에 넣지 않음)
+    entry: 새 접근이 시작된 프레임에 1
+    - 히스테리시스: 상태 0에서 거리 < r이면 새 접근, 상태 1에서 거리 > r × exit_ratio이면 나감
+    - 손목이 잠깐 안 보여도 상태는 기억한다. 다시 보였을 때 아직 가까우면 같은 접근 (가림 때문에 횟수가 늘지 않게)
+    - 손목 결측이 reset_frames를 넘게 이어지거나, 사람이 lost_frames를 넘게 안 보이면(추적 끊김) 상태를 0으로
+      → 나갔다가 다시 와서 손을 대면 새 접근으로 센다"""
+    near = np.full(len(dist), -1, np.int8)
+    entry = np.zeros(len(dist), np.int8)
+    state = miss = absent = 0
     for i, d in enumerate(dist):
-        if not np.isnan(d):
-            if state == 0 and d < r:
-                state, n = 1, n + 1
-            elif state == 1 and d > r * exit_ratio:
+        absent = 0 if present[i] else absent + 1
+        if np.isnan(d):
+            miss += 1
+            if miss > reset_frames or absent > lost_frames:
                 state = 0
-        out[i] = state
-    return out, n
+            continue
+        miss = 0
+        if state == 0 and d < r:
+            state, entry[i] = 1, 1
+        elif state == 1 and d > r * exit_ratio:
+            state = 0
+        near[i] = state
+    return near, entry
 
 
 def dwell_runs(in_zone, t, gap):
@@ -143,29 +182,38 @@ def dwell_runs(in_zone, t, gap):
     return float(sum(lens)), float(max(lens))
 
 
-def summarize(t, in_zone, dist, near, dwell_gap, sel=None):
-    """sel(불리언) 범위의 특징 요약 (영상 전체 또는 이벤트 구간)"""
-    if sel is not None:
-        t, in_zone, dist, near = t[sel], in_zone[sel], dist[sel], near[sel]
+def summarize(t, f, dwell_gap, sel=None):
+    """sel(불리언) 범위의 특징 요약 (영상 전체 또는 이벤트 구간). f = features()의 결과"""
+    if sel is None:
+        sel = np.ones(len(t), bool)
+    t = t[sel]
     if len(t) == 0:
         return {k: "" for k in SUMMARY_FIELDS}
+    g = {k: v[sel] for k, v in f.items()}
     dt = float(np.median(np.diff(t))) if len(t) > 1 else 0.0
-    total, longest = dwell_runs(in_zone, t, dwell_gap)
-    entries = int(((near[1:] == 1) & (near[:-1] == 0)).sum() + (near[0] == 1))
-    seen = ~np.isnan(dist)
-    return {"dwell_sec": round(total, 2), "dwell_max_sec": round(longest, 2),
-            "near_sec": round(float(near.sum()) * dt, 2), "near_count": entries,
-            "wrist_dist_min": round(float(np.nanmin(dist)), 3) if seen.any() else "",
+    z_total, z_max = dwell_runs(g["in_zone"], t, dwell_gap)
+    d_total, d_max = dwell_runs(g["door_zone"], t, dwell_gap)
+    seen = ~np.isnan(g["wrist_dist"])
+    return {"zone_sec": round(z_total, 2), "zone_max_sec": round(z_max, 2),
+            "door_sec": round(d_total, 2), "door_max_sec": round(d_max, 2),
+            "near_sec": round(float((g["near"] == 1).sum()) * dt, 2), "near_count": int(g["entry"].sum()),
+            "wrist_dist_min": round(float(np.nanmin(g["wrist_dist"])), 3) if seen.any() else "",
             "wrist_seen": round(float(seen.mean()), 3)}
 
 
-def features(kp, t, zone, args):
+def features(kp, box, t, zone, args):
+    """프레임별 특징 dict (모두 길이 T)"""
     fps = 1.0 / float(np.median(np.diff(t))) if len(t) > 1 else 15.0
     torso = torso_lengths(kp, max(1, int(round(args.torso_sec * fps))))
+    present = present_mask(kp)
     dist = wrist_distance(kp, torso)
-    near, _ = near_state(dist, args.hand_r, args.hand_exit)
-    in_zone = np.array([bool(z) for z in zone])
-    return torso, dist, near, in_zone
+    near, entry = near_state(dist, present, args.hand_r, args.hand_exit,
+                             int(round(args.hand_reset_sec * fps)), int(round(args.dwell_gap * fps)))
+    foot = foot_distance(box, kp, torso)
+    with np.errstate(invalid="ignore"):
+        door_zone = foot < args.door_k  # NaN(사람·도어락·몸통 없음)은 False
+    return {"present": present, "in_zone": np.array([bool(z) for z in zone]), "torso": torso,
+            "wrist_dist": dist, "near": near, "entry": entry, "foot_dist": foot, "door_zone": door_zone}
 
 
 # ───────────────────────── main ─────────────────────────
@@ -191,8 +239,13 @@ def main():
     ap.add_argument("--door-frames", choices=["keep", "all"], default="keep")
     ap.add_argument("--hand-r", type=float, default=0.5, help="근접 반경 (몸통 길이 단위)")
     ap.add_argument("--hand-exit", type=float, default=1.5, help="근접에서 나오는 거리 = r × 이 값")
+    ap.add_argument("--hand-reset-sec", type=float, default=2.0,
+                    help="손목 결측이 이 초를 넘게 이어지면 근접 상태 초기화 (다시 오면 새 접근)")
+    ap.add_argument("--door-k", type=float, default=3.0,
+                    help="도어락 기준 체류: 발 위치가 도어락에서 몸통 길이 × 이 값 안이면 문 앞")
     ap.add_argument("--torso-sec", type=float, default=1.0)
-    ap.add_argument("--dwell-gap", type=float, default=1.0, help="영역 체류에서 이 초 이하 끊김은 이어진 것으로")
+    ap.add_argument("--dwell-gap", type=float, default=1.0,
+                    help="체류에서 이 초 이하 끊김은 이어진 것으로. 사람이 이보다 오래 안 보이면 추적 끊김(근접 상태 초기화)")
     ap.add_argument("--limit", type=int, default=0)
     args = ap.parse_args()
 
@@ -251,14 +304,16 @@ def main():
             events = detect_events(wrows, settings["alarm"], name, rv.get("camera_id", ""), classifier.version)
             write_rows(os.path.join(args.out, "events.csv"), events, EVENT_FIELDS)
             n_win, n_ev = len(wins), len(events)
-        torso, dist, near, in_zone = features(kp, t, zone, args)
-        frows = [{"video": name, "t": round(float(a), 3), "in_zone": int(b),
-                  "torso_px": "" if np.isnan(c) else round(float(c), 1),
-                  "wrist_dist": "" if np.isnan(d) else round(float(d), 3), "near": int(e)}
-                 for a, b, c, d, e in zip(t, in_zone, torso, dist, near)]
+        f = features(kp, p["box"].astype(np.float32), t, zone, args)
+        num = lambda x, nd: "" if np.isnan(x) else round(float(x), nd)
+        frows = [{"video": name, "t": round(float(t[i]), 3), "present": int(f["present"][i]),
+                  "in_zone": int(f["in_zone"][i]), "torso_px": num(f["torso"][i], 1),
+                  "wrist_dist": num(f["wrist_dist"][i], 3), "near": "" if f["near"][i] < 0 else int(f["near"][i]),
+                  "near_entry": int(f["entry"][i]), "foot_dist": num(f["foot_dist"][i], 3),
+                  "door_zone": int(f["door_zone"][i])} for i in range(len(t))]
         write_rows(os.path.join(args.out, "features_frames.csv"), frows, FRAME_FIELDS)
         vrow = {"video": name, "note": note, "door_source": src,
-                **summarize(t, in_zone, dist, near, args.dwell_gap), "events": n_ev}
+                **summarize(t, f, args.dwell_gap), "events": n_ev}
         write_rows(os.path.join(args.out, "features_videos.csv"), [vrow],
                    ["video", "note", "door_source"] + SUMMARY_FIELDS + ["events"])
         erows = []
@@ -266,7 +321,7 @@ def main():
             sel = (t >= float(ev["start_sec"])) & (t <= float(ev["end_sec"]))
             erows.append({"video": name, "event_id": ev["event_id"], "action": ev["action"],
                           "start_sec": ev["start_sec"], "end_sec": ev["end_sec"], "note": note,
-                          **summarize(t, in_zone, dist, near, args.dwell_gap, sel)})
+                          **summarize(t, f, args.dwell_gap, sel)})
         if erows:
             write_rows(os.path.join(args.out, "features_events.csv"), erows,
                        ["video", "event_id", "action", "start_sec", "end_sec", "note"] + SUMMARY_FIELDS)
