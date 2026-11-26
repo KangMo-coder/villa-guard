@@ -382,7 +382,7 @@ class WorkerEventUpdateTest extends WorkerApiDbTestSupport {
 	}
 
 	@Test
-	@DisplayName("PATCH는 알림 작업을 만들지 않고 감지·수신 시각, 등급·행동을 바꾸지 않는다")
+	@DisplayName("상향 없는 PATCH(종료·confidence)는 알림 작업을 만들지 않고 감지·수신 시각, 등급·행동을 바꾸지 않는다")
 	void patchKeepsOtherFieldsAndNotifications() throws Exception {
 		this.jdbc.update("UPDATE users SET telegram_chat_id = 920100001, telegram_linked_at = NOW() WHERE id = 3");
 		String id = create(10, "SUSPECT");
