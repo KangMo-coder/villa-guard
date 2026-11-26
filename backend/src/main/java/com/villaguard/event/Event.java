@@ -164,6 +164,15 @@ public class Event extends AssignedIdEntity<String> {
 	}
 
 	/**
+	 * CAUTION → SUSPECT 등급 상향 (contracts 2장·3.2). 등급은 올리기만 하고 action은 상향과 함께만 바꾼다.
+	 * 지금 CAUTION이고 진행 중인지, action이 SUSPECT 기본 행동인지는 부르는 쪽(EventIngestService)이 먼저 확인한다.
+	 */
+	public void upgradeToSuspect(EventAction action) {
+		this.level = EventLevel.SUSPECT;
+		this.action = action;
+	}
+
+	/**
 	 * A07 운영자 확인 처리 (D-08: 주민 확인 상태와 별도). 이미 확인했으면 처음 확인한 시각·사람을 그대로 둔다(멱등).
 	 *
 	 * @return 이번 호출로 처음 확인했으면 true

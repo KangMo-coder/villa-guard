@@ -48,7 +48,7 @@ public class WorkerEventController {
 	}
 
 	/**
-	 * PATCH /api/events/{event_id}: 종료·confidence 갱신(·등급 상향은 후속 PR). 200과 갱신된 이벤트.
+	 * PATCH /api/events/{event_id}: 종료·confidence 갱신·CAUTION → SUSPECT 등급 상향. 200과 갱신된 이벤트.
 	 * 필드끼리의 규칙(빈 본문, action만, level은 SUSPECT만)을 먼저 확인한다.
 	 */
 	@PatchMapping("/api/events/{eventId}")
