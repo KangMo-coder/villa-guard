@@ -55,9 +55,8 @@ public class NotificationMessageFormatter {
 		return String.join("\n", lines);
 	}
 
+	/** 제목은 알림 작업을 만든 때의 등급(DispatchItem.level = notification.level)으로 정한다 */
 	private static String title(EventLevel level) {
-		// TODO(BE-4 후속: 등급 상향): 상향이 생기면 알림 행을 만든 시점의 등급(notification.level)으로 정해야 한다.
-		// 지금은 이벤트 등급을 그대로 쓴다(CAUTION 알림이 상향 뒤에 늦게 나가면 SUSPECT 제목이 됨)
 		return (level == EventLevel.CAUTION) ? CAUTION_TITLE : SUSPECT_TITLE;
 	}
 

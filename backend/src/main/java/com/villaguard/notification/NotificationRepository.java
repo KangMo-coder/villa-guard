@@ -34,20 +34,23 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
 	List<User> findResidentRecipients(@Param("zoneId") String zoneId, @Param("cautionOnly") boolean cautionOnly);
 
 	/**
-	 * 5분 재발송 제한 (D-10, tables.md 3.13): 같은 영역·같은 등급에서 감지 시각이 (from, to) 안에 있고
-	 * 주민 알림 작업이 만들어진 이벤트가 있는지. 알림 상태(대기·성공·실패)는 따지지 않는다.
+	 * 5분 재발송 제한 (D-10, tables.md 3.13): 같은 영역에서 감지 시각이 (from, to) 안에 있고
+	 * 이 등급의 주민 알림 작업이 만들어진 이벤트가 있는지. 알림 상태(대기·성공·실패)는 따지지 않는다.
 	 * 경계는 제외(정확히 5분 차이는 제한 밖). 자기 자신은 뺀다.
-	 * 인덱스: event idx_event_zone_level_started → notification idx_notification_event
+	 * <p>
+	 * 등급은 이벤트의 지금 등급이 아니라 알림 작업을 만든 때의 등급(notification.level)으로 비교한다.
+	 * CAUTION 알림 뒤 SUSPECT로 상향된 이벤트도 CAUTION 비교 대상에 남아야 하기 때문이다.
+	 * 인덱스: event idx_event_zone_started → notification idx_notification_event
 	 */
 	@Query("""
 			select count(e) > 0 from Event e
 			where e.zone.id = :zoneId
-			  and e.level = :level
 			  and e.startedAt > :from
 			  and e.startedAt < :to
 			  and e.id <> :excludeEventId
 			  and exists (select 1 from Notification n
-			              where n.event = e and n.type = com.villaguard.notification.NotificationType.RESIDENT_INTRUSION)
+			              where n.event = e and n.type = com.villaguard.notification.NotificationType.RESIDENT_INTRUSION
+			                and n.level = :level)
 			""")
 	boolean existsNotifiedEventBetween(@Param("zoneId") String zoneId, @Param("level") EventLevel level,
 			@Param("from") LocalDateTime from, @Param("to") LocalDateTime to,

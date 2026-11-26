@@ -91,17 +91,20 @@ class ResidentAlertTest extends WorkerApiDbTestSupport {
 		send(1, "zone-201-door", "SUSPECT", 0);
 
 		List<Map<String, Object>> rows = this.jdbc.queryForList("""
-				SELECT type, recipient_user_id, chat_id, status, attempt_count, dedup_key, next_attempt_at, sent_at
+				SELECT type, level, recipient_user_id, chat_id, status, attempt_count, dedup_key, next_attempt_at, sent_at
 				FROM notification WHERE event_id = ?
 				""", testEventId(1));
 		assertThat(rows).hasSize(1);
 		Map<String, Object> row = rows.get(0);
 		assertThat(row.get("type")).isEqualTo("RESIDENT_INTRUSION");
+		assertThat(row.get("level")).isEqualTo("SUSPECT");
 		assertThat(((Number) row.get("recipient_user_id")).longValue()).isEqualTo(RESIDENT_201);
 		assertThat(((Number) row.get("chat_id")).longValue()).isEqualTo(CHAT_201);
 		assertThat(row.get("status")).isEqualTo("PENDING");
 		assertThat(((Number) row.get("attempt_count")).intValue()).isZero();
-		assertThat(row.get("dedup_key")).isEqualTo("RESIDENT_INTRUSION:" + testEventId(1) + ":" + RESIDENT_201);
+		// 끝에 알림 등급 (상향하면 같은 이벤트·사용자에 CAUTION·SUSPECT 행이 하나씩 생길 수 있음, tables.md 3.13)
+		assertThat(row.get("dedup_key"))
+			.isEqualTo("RESIDENT_INTRUSION:" + testEventId(1) + ":" + RESIDENT_201 + ":SUSPECT");
 		assertThat(row.get("next_attempt_at")).isNotNull();
 		assertThat(row.get("sent_at")).isNull();
 		assertThat(count("SELECT COUNT(*) FROM notification WHERE recipient_user_id = ? AND event_id LIKE ?",
@@ -140,6 +143,10 @@ class ResidentAlertTest extends WorkerApiDbTestSupport {
 		// 앞 이벤트는 알림 작업이 없어서 5분 제한 비교 대상이 아님
 		send(2, "zone-201-door", "CAUTION", 60);
 		assertThat(notificationsOf(2)).isEqualTo(1);
+		assertThat(this.jdbc.queryForMap("SELECT level, dedup_key FROM notification WHERE event_id = ?",
+				testEventId(2)))
+			.containsEntry("level", "CAUTION")
+			.containsEntry("dedup_key", "RESIDENT_INTRUSION:" + testEventId(2) + ":" + RESIDENT_201 + ":CAUTION");
 	}
 
 	@Test
@@ -220,6 +227,24 @@ class ResidentAlertTest extends WorkerApiDbTestSupport {
 		assertThat(notificationsOf(1)).isEqualTo(1);
 		assertThat(notificationsOf(2)).isEqualTo(1);
 		assertThat(notificationsOf(3)).isEqualTo(1);
+	}
+
+	@Test
+	@DisplayName("5분 제한의 등급은 알림 작업을 만든 때의 등급: CAUTION 알림 뒤 SUSPECT로 바뀐 이벤트는 CAUTION 비교 대상에 남고 SUSPECT 비교 대상은 아니다")
+	void comparesNotificationLevelNotCurrentEventLevel() throws Exception {
+		linkTelegram(RESIDENT_201, CHAT_201);
+		enableCautionAlert(RESIDENT_201);
+		send(1, "zone-201-door", "CAUTION", 0);
+		assertThat(notificationsOf(1)).isEqualTo(1);
+		// 상향된 이벤트와 같은 상태로 만든다 (이벤트는 SUSPECT, 알림 행은 만든 때의 CAUTION 그대로)
+		this.jdbc.update("UPDATE event SET level = 'SUSPECT', action = 'INTRUSION_ATTEMPT' WHERE id = ?",
+				testEventId(1));
+
+		send(2, "zone-201-door", "CAUTION", 180);
+		send(3, "zone-201-door", "SUSPECT", 120);
+
+		assertThat(notificationsOf(2)).as("CAUTION 알림이 있는 이벤트와 3분 차이").isZero();
+		assertThat(notificationsOf(3)).as("이벤트 1에는 SUSPECT 알림이 없음").isEqualTo(1);
 	}
 
 	@Test

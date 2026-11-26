@@ -13,8 +13,8 @@ import com.villaguard.event.EventLevel;
  * @param chatId 보낼 수신처. 발송 직전에 다시 읽은 users.telegram_chat_id
  * @param attemptCount 지금까지 보내 본 횟수
  * @param eventId 이벤트 id (U04 링크)
- * @param level 이벤트 등급
- * @param action 이벤트 행동
+ * @param level 알림 작업을 만든 때의 등급 (notification.level, 제목)
+ * @param action 이벤트의 지금 행동
  * @param zoneName 영역 이름 (위치)
  * @param startedAt 감지 시각 (경과 계산 기준, D-10)
  */

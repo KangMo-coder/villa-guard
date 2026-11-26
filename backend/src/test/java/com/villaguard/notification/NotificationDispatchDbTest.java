@@ -140,12 +140,18 @@ class NotificationDispatchDbTest extends MySqlTestSupport {
 	}
 
 	private long pending(String eventId, long userId, LocalDateTime nextAttemptAt, LocalDateTime createdAt) {
+		return pending(eventId, userId, nextAttemptAt, createdAt, "SUSPECT");
+	}
+
+	/** level은 알림 작업을 만든 때의 등급(notification.level). null이면 V2를 모르는 이전 버전 앱이 만든 행과 같다 */
+	private long pending(String eventId, long userId, LocalDateTime nextAttemptAt, LocalDateTime createdAt,
+			String level) {
+		String dedupKey = "RESIDENT_INTRUSION:" + eventId + ":" + userId + ((level != null) ? ":" + level : "");
 		this.jdbc.update("""
-				INSERT INTO notification (type, event_id, recipient_user_id, chat_id, next_attempt_at, dedup_key, created_at)
-				VALUES ('RESIDENT_INTRUSION', ?, ?, ?, ?, ?, ?)""", eventId, userId, CHATS.get(userId), nextAttemptAt,
-				"RESIDENT_INTRUSION:" + eventId + ":" + userId, createdAt);
-		return this.jdbc.queryForObject("SELECT id FROM notification WHERE dedup_key = ?", Long.class,
-				"RESIDENT_INTRUSION:" + eventId + ":" + userId);
+				INSERT INTO notification (type, level, event_id, recipient_user_id, chat_id, next_attempt_at, dedup_key, created_at)
+				VALUES ('RESIDENT_INTRUSION', ?, ?, ?, ?, ?, ?, ?)""", level, eventId, userId, CHATS.get(userId),
+				nextAttemptAt, dedupKey, createdAt);
+		return this.jdbc.queryForObject("SELECT id FROM notification WHERE dedup_key = ?", Long.class, dedupKey);
 	}
 
 	/** 테스트 이벤트 알림 중 SENT 개수 */
@@ -215,6 +221,32 @@ class NotificationDispatchDbTest extends MySqlTestSupport {
 		newDispatcher().runOnce();
 
 		then(this.client).should().sendMessage(eq(920100003L), contains("(3분 전)"));
+	}
+
+	@Test
+	@DisplayName("제목은 알림 작업을 만든 때의 등급: 이벤트가 SUSPECT로 바뀐 뒤 나가는 CAUTION 알림은 '주의 상황 감지'이고 행동은 이벤트의 지금 값")
+	void titleUsesNotificationLevel() {
+		// 이벤트는 SUSPECT·침입 시도, 알림 행은 만든 때의 CAUTION (상향 전에 만든 알림이 상향 뒤에 나가는 경우)
+		pending(event(Duration.ofSeconds(30)), 3L, NOW_SECONDS.minusSeconds(1), NOW_SECONDS.minusMinutes(1),
+				"CAUTION");
+
+		newDispatcher().runOnce();
+
+		ArgumentCaptor<String> text = ArgumentCaptor.forClass(String.class);
+		then(this.client).should().sendMessage(eq(920100003L), text.capture());
+		assertThat(text.getValue()).startsWith("주의 상황 감지\n")
+			.contains("행동: 침입 시도")
+			.doesNotContain("침입 의심 감지");
+	}
+
+	@Test
+	@DisplayName("level이 없는 행(이전 버전 앱이 만든 행)은 이벤트 등급으로 제목을 정한다")
+	void titleFallsBackToEventLevel() {
+		pending(event(Duration.ofSeconds(30)), 3L, NOW_SECONDS.minusSeconds(1), NOW_SECONDS.minusMinutes(1), null);
+
+		newDispatcher().runOnce();
+
+		then(this.client).should().sendMessage(eq(920100003L), contains("침입 의심 감지"));
 	}
 
 	@Test

@@ -4,6 +4,7 @@ import java.time.LocalDateTime;
 
 import com.villaguard.camera.Camera;
 import com.villaguard.event.Event;
+import com.villaguard.event.EventLevel;
 import com.villaguard.user.User;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -34,6 +35,15 @@ public class Notification {
 	@Enumerated(EnumType.STRING)
 	@Column(nullable = false, length = 30)
 	private NotificationType type;
+
+	/**
+	 * 알림 작업을 만든 때의 등급 (V2, tables.md 3.13). 주민 침입 알림만 값이 있고 운영자 알림은 NULL.
+	 * 이벤트 등급은 상향으로 바뀔 수 있어서 5분 재발송 제한 비교와 알림 제목은 이 값을 쓴다.
+	 * V2 이전 행은 마이그레이션에서 이벤트 등급으로 채웠다
+	 */
+	@Enumerated(EnumType.STRING)
+	@Column(length = 10)
+	private EventLevel level;
 
 	@ManyToOne(fetch = FetchType.LAZY)
 	@JoinColumn(name = "event_id", columnDefinition = "char(36)")
@@ -71,7 +81,10 @@ public class Notification {
 	@Column(name = "last_error", length = 500)
 	private String lastError;
 
-	/** 같은 작업이 두 번 생기지 않게 하는 키. 예: RESIDENT_INTRUSION:&lt;event_id&gt;:&lt;user_id&gt; */
+	/**
+	 * 같은 작업이 두 번 생기지 않게 하는 키. 예: RESIDENT_INTRUSION:&lt;event_id&gt;:&lt;user_id&gt;:&lt;level&gt;.
+	 * V2 이전에 만든 행은 끝에 등급이 없다 (tables.md 3.13)
+	 */
 	@Column(name = "dedup_key", length = 100, unique = true)
 	private String dedupKey;
 
@@ -95,11 +108,16 @@ public class Notification {
 	/**
 	 * 주민 침입 알림 작업 (tables.md 3.13 RESIDENT_INTRUSION). 상태는 PENDING, 다음 시도 시각은 DB 기본값(지금).
 	 * chat_id는 지금 시점의 사용자 telegram_chat_id를 복사한다. 발송 직전 재확인은 BE-9 발송 작업자가 한다.
+	 * 등급은 지금 이벤트 등급(알림 작업을 만든 때의 등급)이고 dedup_key 끝에도 붙인다.
+	 * 상향하면 같은 이벤트·사용자에 CAUTION·SUSPECT 행이 하나씩 생길 수 있어서다
 	 */
 	public static Notification residentIntrusion(Event event, User recipient) {
-		return new Notification(NotificationType.RESIDENT_INTRUSION, event, null, recipient,
-				recipient.getTelegramChatId(),
-				NotificationType.RESIDENT_INTRUSION.name() + ":" + event.getId() + ":" + recipient.getId());
+		EventLevel level = event.getLevel();
+		Notification notification = new Notification(NotificationType.RESIDENT_INTRUSION, event, null, recipient,
+				recipient.getTelegramChatId(), NotificationType.RESIDENT_INTRUSION.name() + ":" + event.getId() + ":"
+						+ recipient.getId() + ":" + level.name());
+		notification.level = level;
+		return notification;
 	}
 
 	public Long getId() {
@@ -108,6 +126,10 @@ public class Notification {
 
 	public NotificationType getType() {
 		return this.type;
+	}
+
+	public EventLevel getLevel() {
+		return this.level;
 	}
 
 	public Event getEvent() {
