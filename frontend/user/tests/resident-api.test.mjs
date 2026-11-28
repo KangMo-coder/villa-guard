@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ApiError, getToken, request, setToken, tokenKey } from '../src/api/client.js';
+import { ApiError, getToken, isDemo, request, setToken, startDemoSession, tokenKey } from '../src/api/client.js';
 import { login } from '../src/api/auth.js';
-import { getEvents, getEvent, saveResponse, submitReport } from '../src/api/events.js';
+import { getEvents, submitReport } from '../src/api/events.js';
+import { listEvents, readEvent, report, respond } from '../src/api/demo.js';
 import { kstDayStart } from '../src/lib/dateFilters.js';
 
 const eventId = '8f1c2a7e-3b9d-4f4e-9a51-2c6d0e7b1a10';
@@ -67,13 +68,17 @@ test('a blocked localStorage does not prevent session login or logout', () => {
   assert.equal(getToken(), null);
 });
 
-test('a demo session stays in its tab and does not persist as real authentication', () => {
-  setToken('real-token');
-  setToken('demo-resident');
-  assert.equal(localStorage.getItem(tokenKey), null);
-  assert.equal(sessionStorage.getItem(tokenKey), 'demo-resident');
-  globalThis.sessionStorage = createStorage();
+test('the default mode blocks new and previously stored demo sessions', async () => {
+  assert.throws(startDemoSession, /목 데이터 모드/);
+  sessionStorage.setItem(tokenKey, 'demo-resident');
+  assert.equal(isDemo(), false);
+  globalThis.fetch = async (_, options) => {
+    assert.equal(options.headers.Authorization, undefined);
+    throw new TypeError('Failed to fetch');
+  };
+  await assert.rejects(getEvents({ page: 0, size: 20 }), (error) => error.status === 0);
   assert.equal(getToken(), null);
+  assert.equal(sessionStorage.getItem(tokenKey), null);
 });
 
 test('date filters use whole-second KST boundaries across month, year and leap-day changes', async () => {
@@ -194,45 +199,41 @@ test('real U03 data keeps personal viewing separate from household responses and
   assert.equal(sessionStorage.getItem('villa-guard-demo-events'), null);
 });
 
-test('demo detail records viewing without confirming or changing a response', async () => {
-  setToken('demo-resident');
-  const event = await getEvent(eventId);
+test('demo detail records viewing without confirming or changing a response', () => {
+  const event = readEvent(eventId);
   assert.ok(event.my_view.first_viewed_at);
   assert.equal(event.confirmed, false);
   assert.equal(event.current_response, null);
-  assert.equal((await getEvents({ viewed: 'true' })).total_count, 1);
+  assert.equal(listEvents({ viewed: 'true' }).total_count, 1);
 });
 
-test('responding can be changed before a report; opening the report target does not save NORMAL', async () => {
-  setToken('demo-resident');
-  await saveResponse(eventId, 'SUSPICIOUS');
-  assert.equal((await getEvent(eventId)).current_response.response, 'SUSPICIOUS');
-  await saveResponse(eventId, 'UNSURE');
-  const event = await getEvent(eventId);
+test('responding can be changed before a report; opening the report target does not save NORMAL', () => {
+  respond(eventId, 'SUSPICIOUS');
+  assert.equal(readEvent(eventId).current_response.response, 'SUSPICIOUS');
+  respond(eventId, 'UNSURE');
+  const event = readEvent(eventId);
   assert.equal(event.current_response.response, 'UNSURE');
   assert.equal(event.report, null);
   assert.equal(event.response_locked, false);
-  await assert.rejects(saveResponse(eventId, 'NORMAL'), (error) => error.status === 400);
+  assert.throws(() => respond(eventId, 'NORMAL'), (error) => error.status === 400);
 });
 
-test('report saves NORMAL and consent atomically and prevents later changes', async () => {
-  setToken('demo-resident');
-  const result = await submitReport(eventId, { reason: 'VISITOR_DELIVERY', detail: '택배 기사님', training_consent: false });
+test('report saves NORMAL and consent atomically and prevents later changes', () => {
+  const result = report(eventId, { reason: 'VISITOR_DELIVERY', detail: '택배 기사님', training_consent: false });
   assert.equal(result.current_response.response, 'NORMAL');
   assert.equal(result.confirmed, true);
   assert.equal(result.report.training_consent, false);
   assert.equal(result.report_status, 'PENDING');
   assert.equal(result.response_locked, true);
-  await assert.rejects(saveResponse(eventId, 'SUSPICIOUS'), { code: 'RESPONSE_LOCKED' });
-  await assert.rejects(submitReport(eventId, { reason: 'OTHER', training_consent: true }), { code: 'REPORT_ALREADY_EXISTS' });
-  assert.equal((await getEvent(eventId)).report.training_consent, false);
+  assert.throws(() => respond(eventId, 'SUSPICIOUS'), { code: 'RESPONSE_LOCKED' });
+  assert.throws(() => report(eventId, { reason: 'OTHER', training_consent: true }), { code: 'REPORT_ALREADY_EXISTS' });
+  assert.equal(readEvent(eventId).report.training_consent, false);
 });
 
-test('demo date, action and viewed filters and page counts match the contract', async () => {
-  setToken('demo-resident');
-  const result = await getEvents({ from: '2026-11-02T00:00:00+09:00', to: '2026-11-03T00:00:00+09:00', action: 'INTRUSION_ATTEMPT', viewed: 'false', size: 1, page: 1 });
+test('demo date, action and viewed filters and page counts match the contract', () => {
+  const result = listEvents({ from: '2026-11-02T00:00:00+09:00', to: '2026-11-03T00:00:00+09:00', action: 'INTRUSION_ATTEMPT', viewed: 'false', size: 1, page: 1 });
   assert.equal(result.total_count, 2);
   assert.equal(result.items.length, 1);
   assert.equal(result.items[0].zone_type, 'PRIVATE');
-  assert.equal((await getEvents({ action: 'WALL_CLIMBING' })).total_count, 0);
+  assert.equal(listEvents({ action: 'WALL_CLIMBING' }).total_count, 0);
 });
