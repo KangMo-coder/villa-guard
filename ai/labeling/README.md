@@ -121,6 +121,8 @@ zip·영상·라벨 CSV는 레포 밖 폴더에 두고 커밋하지 않습니다
 
 라벨러 A는 label_tool로 구간을 찍고(`--actions normal,intrusion_attempt`), 라벨러 B는 영상만 보고 클립마다 정상·침입·애매를 적어요. 두 판정이 같고 장면 ID와도 같은 클립만 학습에 쓰고, 갈리면 애매로 둬요(D-17).
 
+파일 이름은 `COM8_<문>_<장면>_<조명>_<회차>.mp4`이고 문 ID는 영문 대문자 + 숫자예요(D01, P5, H1, H2 …). 문이 다르면 ID도 달라야 해요.
+
 ```
 # B용 판정표 (judge 칸에 normal / intrusion_attempt / ambiguous, 또는 정상 / 침입 / 애매)
 python ai/labeling/merge_judgments.py sheet --videos COM8/raw/D01 --labeler 강원모 --out judge_D01_강원모.csv

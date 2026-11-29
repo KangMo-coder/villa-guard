@@ -67,6 +67,16 @@ class DecideTest(unittest.TestCase):
         self.assertEqual(M.kappa([("normal", "normal"), ("intrusion_attempt", "intrusion_attempt")]), 1.0)
         self.assertEqual(M.kappa([("normal", "normal")] * 3), None)  # 한 종류뿐이면 계산 불가
 
+    def test_parse_door_ids(self):
+        # 실제 촬영 문 ID (나영 P5, 주연 H1, 창현 H2)도 D01과 같이 읽혀야 함
+        self.assertEqual(M.parse_name("COM8_P5_I1-A18_sensor_02.mp4"), ("P5", "I1-A18", "sensor"))
+        self.assertEqual(M.parse_name("raw/H2/COM8_H2_N1_lit_01.mp4"), ("H2", "N1", "lit"))
+        self.assertEqual(M.parse_name("com8_h1_n6_LIT_03.MP4"), ("H1", "N6", "lit"))
+        self.assertEqual(M.parse_name("COM8_5_N1_lit_01.mp4"), ("", "", ""))  # 숫자만인 문 ID는 규칙 밖
+        clips, _, _ = M.merge([seg("COM8_P5_I1-A18_lit_01.mp4", "intrusion_attempt")],
+                              [judge("COM8_P5_I1-A18_lit_01.mp4", "침입")])
+        self.assertEqual((clips[0]["door"], clips[0]["expected"], clips[0]["train"]), ("P5", "intrusion_attempt", 1))
+
     def test_bad_judge_value(self):
         clips, _, warn = M.merge([seg(V["N1"], "normal")], [judge(V["N1"], "모름")])
         self.assertEqual(len(warn["bad_judge"]), 1)

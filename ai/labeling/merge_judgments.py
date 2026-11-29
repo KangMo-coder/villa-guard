@@ -21,7 +21,8 @@
   clips.csv        : 클립별 video, door, scene, lighting, expected, judge_a, judge_b, agree, final, train, reason
   labels_train.csv : 학습에 쓸 클립의 A 구간 (label_tool 열 + door, scene, lighting)
   summary.md       : 일치율(전체·장면별·문별), 카파, 제외 사유별 수, 문·조명·장면별 촬영 수와 계획 대비 부족분
-파일 이름 규칙: COM8_<문>_<장면>_<조명>_<회차>.mp4 (예: COM8_D01_N6_lit_01.mp4, COM8_D02_I1-A18_sensor_03.mp4)
+파일 이름 규칙: COM8_<문>_<장면>_<조명>_<회차>.mp4 (예: COM8_D01_N6_lit_01.mp4, COM8_P5_I1-A18_sensor_03.mp4)
+  문 ID는 영문 대문자 + 숫자 (D01, P5, H1, H2 …)
 """
 import argparse
 import csv
@@ -47,7 +48,7 @@ LIGHTS = ("lit", "sensor")
 def parse_name(video):
     """COM8_D01_I1-A18_lit_01.mp4 → (D01, I1-A18, lit). 규칙에 안 맞으면 빈 값"""
     parts = os.path.splitext(os.path.basename(video))[0].split("_")
-    if len(parts) >= 5 and re.fullmatch(r"D\d+", parts[1].upper()):
+    if len(parts) >= 5 and re.fullmatch(r"[A-Z]+\d+", parts[1].upper()):
         return parts[1].upper(), parts[2].upper(), parts[3].lower()
     return "", "", ""
 
