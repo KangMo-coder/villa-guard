@@ -40,6 +40,8 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
 	 * <p>
 	 * 등급은 이벤트의 지금 등급이 아니라 알림 작업을 만든 때의 등급(notification.level)으로 비교한다.
 	 * CAUTION 알림 뒤 SUSPECT로 상향된 이벤트도 CAUTION 비교 대상에 남아야 하기 때문이다.
+	 * level이 NULL인 행(V2를 모르는 이전 버전 앱이 만든 행, V3 전까지만 있을 수 있음)은 이벤트 등급으로 비교한다.
+	 * 알림 제목(NotificationSendService.levelOf)과 같은 규칙이다.
 	 * 인덱스: event idx_event_zone_started → notification idx_notification_event
 	 */
 	@Query("""
@@ -50,7 +52,7 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
 			  and e.id <> :excludeEventId
 			  and exists (select 1 from Notification n
 			              where n.event = e and n.type = com.villaguard.notification.NotificationType.RESIDENT_INTRUSION
-			                and n.level = :level)
+			                and (n.level = :level or (n.level is null and e.level = :level)))
 			""")
 	boolean existsNotifiedEventBetween(@Param("zoneId") String zoneId, @Param("level") EventLevel level,
 			@Param("from") LocalDateTime from, @Param("to") LocalDateTime to,

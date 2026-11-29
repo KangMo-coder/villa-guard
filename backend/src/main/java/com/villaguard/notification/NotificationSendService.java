@@ -103,6 +103,7 @@ public class NotificationSendService {
 	/**
 	 * 알림 제목의 등급: 알림 작업을 만든 때의 등급(notification.level). 상향 뒤에 늦게 나가는 CAUTION 알림도 CAUTION 제목이다.
 	 * level이 NULL인 행(V2를 모르는 이전 버전 앱으로 되돌린 동안 만든 행, V3 전까지만 있을 수 있음)은 이벤트 등급을 쓴다.
+	 * 5분 재발송 제한(NotificationRepository.existsNotifiedEventBetween)도 같은 규칙이다.
 	 * 행동은 이벤트의 지금 값을 보여 준다
 	 */
 	private static EventLevel levelOf(Notification notification) {

@@ -248,6 +248,25 @@ class ResidentAlertTest extends WorkerApiDbTestSupport {
 	}
 
 	@Test
+	@DisplayName("level이 없는 알림 행(이전 버전 앱이 만든 행)은 이벤트 등급으로 5분 제한을 비교한다: SUSPECT 이벤트면 3분 뒤 SUSPECT는 기록만 하고 CAUTION은 발송")
+	void nullNotificationLevelComparesEventLevel() throws Exception {
+		send(1, "zone-201-door", "SUSPECT", 0);
+		linkTelegram(RESIDENT_201, CHAT_201);
+		enableCautionAlert(RESIDENT_201);
+		// V2를 모르는 이전 버전 앱이 만든 행과 같게 level 없이, dedup_key도 등급 접미사 없이 넣는다
+		this.jdbc.update("""
+				INSERT INTO notification (type, level, event_id, recipient_user_id, chat_id, dedup_key)
+				VALUES ('RESIDENT_INTRUSION', NULL, ?, ?, ?, ?)""", testEventId(1), RESIDENT_201, CHAT_201,
+				"RESIDENT_INTRUSION:" + testEventId(1) + ":" + RESIDENT_201);
+
+		send(2, "zone-201-door", "SUSPECT", 180);
+		send(3, "zone-201-door", "CAUTION", 120);
+
+		assertThat(notificationsOf(2)).as("이벤트 1(SUSPECT)의 level 없는 알림 행과 3분 차이").isZero();
+		assertThat(notificationsOf(3)).as("이벤트 1은 SUSPECT라 CAUTION 비교 대상이 아님").isEqualTo(1);
+	}
+
+	@Test
 	@DisplayName("알림 작업 없이 저장만 된 이벤트(미연결 때 감지)는 5분 제한의 비교 대상이 아니다")
 	void eventWithoutNotificationIsNotCompared() throws Exception {
 		send(1, "zone-201-door", "SUSPECT", 0);

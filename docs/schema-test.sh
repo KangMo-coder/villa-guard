@@ -214,7 +214,13 @@ ANALYZE TABLE event, zone_unit, fp_report, operator_verdict, notification, user_
 expect_index "세대별 최근 이벤트 (U03)" "idx_event_zone_started" "
 SELECT e.id, e.started_at FROM zone_unit zu JOIN event e ON e.zone_id = zu.zone_id
 WHERE zu.unit_id = 1 ORDER BY e.started_at DESC LIMIT 20"
-expect_index "5분 재발송 제한 (감지 시각 기준)" "idx_event_zone_level_started" "
+# 등급은 이벤트가 아니라 알림 행에서 확인 (tables.md 3.13, notification.level은 V2라 이 스키마에는 없음)
+expect_index "5분 재발송 제한 (감지 시각 기준)" "idx_event_zone_started" "
+SELECT COUNT(*) FROM event e
+WHERE e.zone_id = 'zone-201-door'
+  AND e.started_at > '2026-11-02 22:09:05' AND e.started_at < '2026-11-02 22:19:05'
+  AND EXISTS (SELECT 1 FROM notification n WHERE n.event_id = e.id AND n.type = 'RESIDENT_INTRUSION')"
+expect_index "영역·등급·감지 시각 (U03·A07 등급 필터, 5분 재발송 제한은 쓰지 않음)" "idx_event_zone_level_started" "
 SELECT COUNT(*) FROM event FORCE INDEX (idx_event_zone_level_started)
 WHERE zone_id = 'zone-201-door' AND level = 'SUSPECT'
   AND started_at BETWEEN '2026-11-02 22:09:05' AND '2026-11-02 22:14:04'"
