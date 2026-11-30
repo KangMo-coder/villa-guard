@@ -116,3 +116,18 @@ zip·영상·라벨 CSV는 레포 밖 폴더에 두고 커밋하지 않습니다
 | 그 밖의 입력 | 전체 교체 |
 
 구간을 다시 표시하면 **같은 action이고 겹치는 기존 구간은 새 구간으로 바뀝니다** (기존 메모는 이어받음, `u`로 되돌리면 기존 구간이 돌아옴). 둘 다 남기려면 `--keep-overlap`으로 실행합니다. 타임라인을 클릭하면 그 위치로 이동합니다. Caps Lock이 켜져 있어도 같게 동작하지만, 한글 입력 상태에서는 키가 먹지 않으니 영문으로 바꾸세요. 구간을 저장·삭제할 때마다 CSV에 바로 기록됩니다.
+
+## COM-8 두 명 판정 합치기 (`merge_judgments.py`)
+
+라벨러 A는 label_tool로 구간을 찍고(`--actions normal,intrusion_attempt`), 라벨러 B는 영상만 보고 클립마다 정상·침입·애매를 적어요. 두 판정이 같고 장면 ID와도 같은 클립만 학습에 쓰고, 갈리면 애매로 둬요(D-17).
+
+파일 이름은 `COM8_<문>_<장면>_<조명>_<회차>.mp4`이고 문 ID는 영문 대문자 + 숫자예요(D01, P5, H1, H2 …). 문이 다르면 ID도 달라야 해요.
+
+```
+# B용 판정표 (judge 칸에 normal / intrusion_attempt / ambiguous, 또는 정상 / 침입 / 애매)
+python ai/labeling/merge_judgments.py sheet --videos COM8/raw/D01 --labeler 강원모 --out judge_D01_강원모.csv
+# 합치기 → clips.csv, labels_train.csv, summary.md (일치율·카파·제외 사유·계획 대비 촬영 수)
+python ai/labeling/merge_judgments.py merge --segments labels_com8_D01.csv --judgments judge_D01_강원모.csv --out com8_merged
+```
+
+테스트: `python -m unittest ai/labeling/tests/test_merge_judgments.py -v`
