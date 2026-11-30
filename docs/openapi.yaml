@@ -521,8 +521,9 @@ paths:
         `docs/contracts.md` 3.2를 옮긴 것입니다. 계약이 우선입니다.
         - [Must] `ended_at`은 마지막 감지 시각이며 한 번만 설정합니다. 설정되면 상태는 `ENDED`. `started_at`보다 앞서면 `400 INVALID_REQUEST`(같은 시각은 허용)
         - [Must] `confidence`는 최댓값이 바뀌었을 때만 보냅니다. 백엔드는 저장된 값보다 클 때만 갱신하고, 같거나 작으면 `200`을 돌려주고 값은 그대로 둡니다(outbox 재전송으로 순서가 바뀔 수 있음). `ENDED`에서도 같은 규칙으로 갱신합니다
-        - [Should] `level`·`action`은 CAUTION → SUSPECT 상향 때만. 내리지 않습니다. `action`은 상향과 함께만 바꿀 수 있습니다(예: `LOITERING` → `INTRUSION_ATTEMPT`). 이미 `SUSPECT`인 이벤트에 다른 `action`이 오면 `400 INVALID_REQUEST`. 같은 상향 재시도(`level: SUSPECT`와 저장된 것과 같은 `action`, 또는 `action` 없이 `level`만)는 `200`(1.4)
-        - `ENDED`에서 등급을 바꾸거나 `ended_at`을 다른 값으로 바꾸면 `409 EVENT_ENDED`. 같은 `ended_at`이 다시 오면 재시도로 보고 `200`
+        - [Should] `level`·`action`은 CAUTION → SUSPECT 상향 때만 보냅니다. 내리지 않습니다(`level: CAUTION`은 `400`, `errors`에 `level`). `action`은 상향과 함께만 바꿀 수 있습니다(예: `LOITERING` → `INTRUSION_ATTEMPT`). 진행 중인 CAUTION을 올릴 때는 `action`이 필수이고 기본 등급이 SUSPECT인 행동(`INTRUSION_ATTEMPT`·`DOOR_TAMPERING`·`REPEATED_KNOCKING`·`WALL_CLIMBING`)만 받습니다. 없거나 다른 값이면 `400`(`action`). `action`만 보내면 `400`(`action`). 이미 `SUSPECT`인 이벤트에 다른 `action`이 오면 `400 INVALID_REQUEST`. 같은 상향 재시도(`level: SUSPECT`와 저장된 것과 같은 `action`, 또는 `action` 없이 `level`만)는 `200`(1.4)
+        - 진행 중인 CAUTION에 상향과 `ended_at`이 함께 오면 둘 다 반영합니다. 상향하면 주민 알림 작업을 만듭니다(contracts 2장·5장)
+        - `ENDED`에서 등급을 바꾸거나 `ended_at`을 다른 값으로 바꾸면 `409 EVENT_ENDED`. 종료된 CAUTION은 `action`이 없거나 잘못돼도 `409`가 먼저입니다. 같은 `ended_at`이 다시 오면 재시도로 보고 `200`
         - 위 규칙을 하나라도 어기면 요청의 어떤 필드도 반영하지 않습니다
         같은 경로의 `GET`은 주민·운영자 JWT용 상세 조회입니다(api-conventions 2장).
       operationId: updateEvent
@@ -536,7 +537,13 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/WorkerEventUpdate'
-            example: { ended_at: '2026-11-02T22:14:48+09:00', confidence: 0.95 }
+            examples:
+              end:
+                summary: 종료 (마지막 감지 시각, 바뀐 confidence)
+                value: { ended_at: '2026-11-02T22:14:48+09:00', confidence: 0.95 }
+              upgrade:
+                summary: CAUTION → SUSPECT 상향 [Should]
+                value: { level: SUSPECT, action: INTRUSION_ATTEMPT }
       responses:
         '200':
           description: 갱신된 이벤트
@@ -547,9 +554,10 @@ paths:
         '400':
           description: |
             입력 오류(`INVALID_REQUEST`). 칸을 특정할 수 있으면 `errors`에 `field`(snake_case)를 담습니다
-            - 본문이 비었거나 모든 값이 `null`, `action`만 있음(`action`), `level`이 `SUSPECT`가 아님(`level`), `confidence`가 0–1 밖, 시간 형식 오류
+            - 본문이 비었거나 모든 값이 `null`, `action`만 있음(`action`), `level`이 `SUSPECT`가 아님(`level`, 하향 요청), `confidence`가 0–1 밖, 시간 형식 오류
             - `ended_at`이 `started_at`보다 앞섬(`ended_at`)
             - 이미 `SUSPECT`인 이벤트에 다른 `action`(`action`)
+            - 진행 중인 `CAUTION`을 올리는데 `action`이 없거나 기본 등급이 SUSPECT인 행동이 아님(`action`)
           content:
             application/json:
               schema:
@@ -1720,6 +1728,7 @@ components:
         contracts 3.2 요청 본문. 바꿀 필드만 보냅니다.
         `action`은 등급 상향과 함께만 보낼 수 있어 `action`이 있으면 `level`도 있어야 합니다.
         현재 이벤트가 `CAUTION`인지와 `ENDED`가 아닌지는 서버가 확인합니다.
+        `CAUTION`을 올릴 때 `action`이 필수인 것과 기본 등급이 SUSPECT인 행동만 받는 것도 저장된 등급에 따라 달라서 서버가 확인합니다.
         규칙을 하나라도 어기면 요청의 어떤 필드도 반영하지 않습니다.
       minProperties: 1
       dependentRequired:
@@ -1737,9 +1746,9 @@ components:
         level:
           type: string
           const: SUSPECT
-          description: CAUTION → SUSPECT 상향 때만 보냅니다. 내리지 않으므로 SUSPECT만 허용합니다
+          description: CAUTION → SUSPECT 상향 때만 보냅니다. 내리지 않으므로 SUSPECT만 허용합니다(`CAUTION`이 오면 `400`)
         action:
-          description: 상향과 함께만 보냅니다(예 `LOITERING` → `INTRUSION_ATTEMPT`)
+          description: 상향과 함께만 보냅니다(예 `LOITERING` → `INTRUSION_ATTEMPT`). CAUTION을 올릴 때는 필수이고 기본 등급이 SUSPECT인 행동만 받습니다
           allOf:
             - $ref: '#/components/schemas/Action'
 

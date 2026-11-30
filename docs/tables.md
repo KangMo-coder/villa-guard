@@ -8,7 +8,7 @@
 |---|---|
 | `docs/tables.md` | 이 문서. 테이블별 컬럼·타입·키·인덱스와 근거 |
 | `docs/erd.png` | ERD 그림 (원본 `docs/erd.mmd`, Mermaid) |
-| `docs/schema.sql` | 이 문서와 같은 내용의 DDL (V1 시점 기준 문서). 앱이 적용하는 파일은 `backend/src/main/resources/db/migration/V1__schema.sql`(내용 같음). 이후 변경은 같은 폴더에 V2부터 추가 (BE-7) |
+| `docs/schema.sql` | 이 문서와 같은 내용의 DDL (V1 시점 기준 문서). 앱이 적용하는 파일은 `backend/src/main/resources/db/migration/V1__schema.sql`(내용 같음). 이후 변경은 같은 폴더에 V2부터 추가 (BE-7). V2: `notification.level`(BE-13) |
 | `docs/schema-test.sh` | DDL 제약·인덱스 검증 테스트 (80개 항목) |
 
 ---
@@ -54,8 +54,8 @@
 | 판정자(`operator_id`)는 OPERATOR 역할만 | D-02 | BE-8 판정 API |
 | 판정 저장과 `fp_report.status = REVIEWED`를 한 트랜잭션으로 | D-06 | BE-8 판정 API |
 | 텔레그램 연결 코드는 만료 전 한 번만 사용 (`used_at`) | 아키텍처 흐름 C | BE-9 텔레그램 계정 연결 |
-| 5분 재발송 제한은 감지 시각(`started_at`) 기준으로, 같은 영역·등급에서 **알림 작업이 생성된 이벤트**와 비교해 판단하고(3.13), 걸리면 알림 행을 만들지 않음 | D-10 | BE-4 알림 대상 결정 |
-| 동시에 들어온 이벤트가 서로의 알림 작업을 못 보고 5분 제한을 통과하지 않게, 영역 행을 `SELECT ... FOR UPDATE`로 잠근 뒤 READ COMMITTED에서 판단 (3.13) | D-10 | BE-4 이벤트 수신 |
+| 5분 재발송 제한은 감지 시각(`started_at`) 기준으로, 같은 영역에서 **같은 등급(알림 작업을 만든 때의 등급)의 알림 작업이 생성된 이벤트**와 비교해 판단하고(3.13), 걸리면 알림 행을 만들지 않음 | D-10 | BE-4 알림 대상 결정, BE-13 등급 상향 |
+| 동시에 들어온 이벤트가 서로의 알림 작업을 못 보고 5분 제한을 통과하지 않게, 영역 행을 `SELECT ... FOR UPDATE`로 잠근 뒤 READ COMMITTED에서 판단 (3.13). 등급 상향(PATCH)은 이벤트 행 → 영역 행 순서로 잠금 | D-10 | BE-4 이벤트 수신, BE-13 등급 상향 |
 
 ---
 
@@ -192,8 +192,8 @@
 | id | CHAR(36) | PK, CHECK UUID v4 | 워커가 만든 `event_id`. 같은 값 재전송은 PK 중복 → 저장·알림 반복 없음 |
 | camera_id | VARCHAR(64) | FK → camera, NN | |
 | zone_id | VARCHAR(64) | FK → zone, NN | *앱*: 영역이 이 카메라 소속인지 검사 → `400 ZONE_CAMERA_MISMATCH` |
-| level | VARCHAR(10) | NN, CHECK | `CAUTION` \| `SUSPECT` |
-| action | VARCHAR(20) | NN, CHECK | contracts 4장 5종 모두 허용 (Must는 `INTRUSION_ATTEMPT`만 옴) |
+| level | VARCHAR(10) | NN, CHECK | `CAUTION` \| `SUSPECT`. PATCH로 CAUTION → SUSPECT만 바뀜(내리지 않음, contracts 3.2) |
+| action | VARCHAR(20) | NN, CHECK | contracts 4장 5종 모두 허용 (Must는 `INTRUSION_ATTEMPT`만 옴). 등급 상향 때만 바뀜 |
 | status | VARCHAR(10) | NN, 기본 `OPEN`, CHECK | `OPEN` \| `ENDED`. `ENDED` ⇔ `ended_at` 있음 |
 | started_at | DATETIME | NN | 조건 충족 구간의 첫 구간 시작. **5분 재발송 제한의 기준 시각** (D-10) |
 | ended_at | DATETIME | CHECK ≥ started_at | 마지막 감지 시각. PATCH로 한 번만 |
@@ -211,7 +211,7 @@
 
 - **클립 상태는 컬럼으로 두지 않습니다.** `clip_key`가 NULL이면 '클립 준비 중', `clip_deleted_at`이 있으면 '보관 만료'로 판단합니다. 상태값을 따로 두면 두 값이 어긋날 수 있어서입니다.
 - **실제 의심 응답의 운영자 알림 여부**(아키텍처 8장)는 이벤트 컬럼 대신 `notification`의 `dedup_key` 유니크로 보장합니다(3.13).
-- 이벤트 갱신 이력 테이블은 두지 않습니다. 바뀌는 값은 `ended_at`·`confidence`·(Should) 등급 상향뿐이고 워커 로그에 남습니다. 아키텍처 v0.3 8장 'ERD에서 결정할 것'에 대한 결정입니다.
+- 이벤트 갱신 이력 테이블은 두지 않습니다. 바뀌는 값은 `ended_at`·`confidence`·(Should) 등급 상향(`level`·`action`, contracts 3.2)뿐이고 워커 로그에 남습니다. 아키텍처 v0.3 8장 'ERD에서 결정할 것'에 대한 결정입니다.
 
 ### 3.9 `event_view` 열람 기록 (D-08)
 
@@ -285,12 +285,13 @@
 
 ### 3.13 `notification` 알림 작업·발송 기록 (D-10, contracts 5장, 아키텍처 7·8장)
 
-이벤트(또는 응답) 저장과 **같은 트랜잭션**에서 `PENDING` 행을 넣고(Transactional Outbox), 발송 작업자가 읽어서 보냅니다. 발송 기록 테이블을 따로 두지 않고 이 행에 결과를 남깁니다.
+이벤트 저장·등급 상향(또는 응답 저장)과 **같은 트랜잭션**에서 `PENDING` 행을 넣고(Transactional Outbox), 발송 작업자가 읽어서 보냅니다. 발송 기록 테이블을 따로 두지 않고 이 행에 결과를 남깁니다.
 
 | 컬럼 | 타입 | 키·제약 | 설명 |
 |---|---|---|---|
 | id | BIGINT | PK, AUTO_INCREMENT | |
 | type | VARCHAR(30) | NN, CHECK | 아래 표 |
+| level | VARCHAR(10) | CHECK는 V3에서 | 알림 작업을 만든 때의 등급 `CAUTION` \| `SUSPECT`. `RESIDENT_INTRUSION`만 값이 있음. 5분 재발송 제한 비교와 알림 제목에 씀(이벤트 등급은 상향으로 바뀔 수 있음). V2에서 NULL 허용으로 추가하고 기존 행은 이벤트 등급으로 채움. "`RESIDENT_INTRUSION`이면 필수, `CAUTION`·`SUSPECT`만" CHECK는 V3에서 |
 | event_id | CHAR(36) | FK → event | 유형에 따라 필수 (CHECK) |
 | camera_id | VARCHAR(64) | FK → camera | 카메라 중단·복구 알림에 필수 (CHECK) |
 | recipient_user_id | BIGINT | FK → users | 주민 알림일 때만 |
@@ -305,7 +306,7 @@
 
 | type | 대상 | dedup_key |
 |---|---|---|
-| `RESIDENT_INTRUSION` | event + recipient_user | `RESIDENT_INTRUSION:<event_id>:<user_id>` |
+| `RESIDENT_INTRUSION` | event + recipient_user | `RESIDENT_INTRUSION:<event_id>:<user_id>:<level>` (V2 이전 행은 끝에 등급 없음) |
 | `OPERATOR_SUSPICIOUS` [Should] | event | `OPERATOR_SUSPICIOUS:<event_id>` → **실제 의심 응답 운영자 알림 이벤트당 1회**를 DB가 보장 |
 | `OPERATOR_CAMERA_DOWN` [Should] | camera | NULL (장애마다 새로 생김. 반복 방지는 `camera.health_status`) |
 | `OPERATOR_CAMERA_RECOVERED` [Should] | camera | NULL |
@@ -316,10 +317,12 @@
 - **발송 작업자의 예약 (BE-9)**: `SELECT ... FOR UPDATE SKIP LOCKED LIMIT 20`으로 가져와 `next_attempt_at`을 지금 + 2분으로 미뤄(예약) 커밋한 뒤 트랜잭션 밖에서 보냅니다. 결과는 `PENDING`이고 `next_attempt_at`이 예약 시각 그대로인 행만 바꿔서, 예약이 풀려 다른 작업자가 다시 잡은 행은 덮어쓰지 않습니다. 시각은 컬럼 정밀도(초)에 맞게 잘라 씁니다. 서버가 보내는 중에 죽으면 2분 뒤 다시 잡히고, 텔레그램이 이미 받은 뒤였다면 한 번 더 갈 수 있습니다.
 - **`last_error`**: 텔레그램 오류 설명이나 "텔레그램 연결 해제됨"·"감지 후 24시간 안에 보내지 못함"만 넣고(403은 앞에 "봇 차단: "을 붙여 알림이 안 가는 세대를 찾을 수 있게 함) 토큰·`chat_id`는 넣지 않습니다(500자에서 자름). 성공해도 지우지 않아 재시도 뒤 성공한 것을 알 수 있습니다.
 - **발송 직전 수신처 확인**: 행을 만들 때 `chat_id`를 복사해 두고, 보내기 직전에 `users.telegram_chat_id`를 다시 읽습니다. NULL(연결 해제)이면 보내지 않고 `FAILED`, 바뀌었으면 현재 값으로 보냅니다.
-- **5분 재발송 제한(D-10)**: 같은 영역·등급에서 감지 시각(`started_at`) 앞뒤 5분 안에 **알림 작업이 생성된 이벤트**가 있는지로 판단합니다(`event`와 `notification`을 조인, 알림 상태(발송 대기·성공·실패)와 관계없이). "직전 이벤트"와 비교하면 3분 간격으로 감지가 이어질 때 첫 알림 뒤로 알림이 전혀 가지 않기 때문입니다. 앞뒤를 보는 이유는 지연 도착 이벤트 때문입니다. 경계는 제외하므로 정확히 5분 차이면 발송합니다(contracts 5장). 기존 인덱스(`idx_event_zone_level_started`, `idx_notification_event`)로 처리됩니다. (결정 문서 v2.9 D-10으로 확정)
-- **동시 요청 처리(BE-4)**: 이벤트 생성은 먼저 그 영역 행을 `SELECT ... FOR UPDATE`로 잠그고 READ COMMITTED 트랜잭션에서 5분 제한을 판단합니다. 같은 영역의 이벤트 생성이 한 줄로 처리되고, 잠금을 기다린 요청도 앞 요청이 커밋한 알림 작업을 보므로 알림 작업이 두 번 생기지 않습니다(MySQL 기본인 REPEATABLE READ에서는 첫 조회 시점으로 결과가 고정되어 못 볼 수 있음). 이벤트 갱신(PATCH)은 이벤트 행을 `SELECT ... FOR UPDATE`로 잠급니다.
+- **5분 재발송 제한(D-10)**: 같은 영역에서 감지 시각(`started_at`) 앞뒤 5분 안에 **같은 등급의 알림 작업이 생성된 이벤트**가 있는지로 판단합니다(`event`와 `notification`을 조인, 알림 상태(발송 대기·성공·실패)와 관계없이). "직전 이벤트"와 비교하면 3분 간격으로 감지가 이어질 때 첫 알림 뒤로 알림이 전혀 가지 않기 때문입니다. 앞뒤를 보는 이유는 지연 도착 이벤트 때문입니다. 경계는 제외하므로 정확히 5분 차이면 발송합니다(contracts 5장). 등급은 알림 작업을 만든 때의 등급(`level`)입니다. 이벤트 등급으로 비교하면 CAUTION 알림 뒤 상향된 이벤트가 CAUTION 비교에서 빠져 근처의 새 CAUTION 이벤트에 다시 알림이 가기 때문입니다. `level`이 NULL인 행(V2를 모르는 이전 버전 앱이 만든 행, V3 전까지만 있음)은 이벤트 등급으로 비교합니다(발송 문구의 등급과 같은 규칙). 등급 상향 알림도 그 이벤트의 `started_at`으로 비교합니다(한계는 contracts 5장). 인덱스 `idx_event_zone_started`로 영역·감지 시각 범위의 이벤트를 찾고 `idx_notification_event`로 그 이벤트의 알림 행에서 등급을 확인합니다. (결정 문서 v2.9 D-10으로 확정)
+- **동시 요청 처리(BE-4)**: 이벤트 생성은 먼저 그 영역 행을 `SELECT ... FOR UPDATE`로 잠그고 READ COMMITTED 트랜잭션에서 5분 제한을 판단합니다. 같은 영역의 이벤트 생성이 한 줄로 처리되고, 잠금을 기다린 요청도 앞 요청이 커밋한 알림 작업을 보므로 알림 작업이 두 번 생기지 않습니다(MySQL 기본인 REPEATABLE READ에서는 첫 조회 시점으로 결과가 고정되어 못 볼 수 있음). 이벤트 갱신(PATCH)은 이벤트 행을 `SELECT ... FOR UPDATE`로 잠급니다. 등급 상향(PATCH)은 이벤트 행을 잠근 뒤 영역 행을 잠가(이벤트 → 영역 순서) 같은 영역의 이벤트 생성과 한 줄로 처리합니다. 영역 → 이벤트 순서로 잠그는 곳은 없어 교착이 생기지 않습니다.
 - **`dedup_key` 중복 처리**: 응답을 다시 SUSPICIOUS로 바꿔 키가 겹쳐도 사용자 응답 저장이 롤백되지 않게 중복을 멱등하게 처리합니다. CHECK까지 무시하는 `INSERT IGNORE`는 쓰지 않습니다.
-- MVP는 세대당 대표 계정 1개라 세대 알림은 이벤트당 1행입니다. 다인 세대가 되면 연결된 사용자마다 1행씩 만듭니다.
+- **`dedup_key` 등급 접미사 (V2)**: 주민 알림 키 끝에 알림 등급(`:CAUTION`·`:SUSPECT`)을 붙여 상향 때 같은 이벤트·사용자에 두 행이 생길 수 있게 합니다. V2 이전에 만든 행은 접미사 없이 그대로 두며 새 키와 문자열이 달라 겹치지 않습니다. 중복 방지용이고 키를 해석하는 코드는 없습니다.
+- **발송 문구의 등급**: 제목은 `level`로 정합니다(상향 뒤에 늦게 나가는 CAUTION 알림도 '주의 상황 감지'). 행동 줄은 이벤트의 지금 `action`입니다. `level`이 NULL인 행(V2를 모르는 이전 버전 앱으로 되돌린 동안 만든 행, V3 전까지만 있음)은 이벤트 등급을 씁니다. 이 규칙은 5분 재발송 제한 비교에도 똑같이 씁니다.
+- MVP는 세대당 대표 계정 1개라 세대 알림은 사용자당 등급별 최대 1행입니다(CAUTION 알림 뒤 상향하면 CAUTION·SUSPECT 2행). 다인 세대가 되면 연결된 사용자마다 만듭니다.
 
 ---
 
@@ -332,7 +335,7 @@
 | **세대별 최근 이벤트** | `zone_unit (unit_id, zone_id)` → `event idx_event_zone_started (zone_id, started_at)` | U02·U03, BE-10 |
 | **신고 대기 목록** | `fp_report idx_fp_report_status_created (status, created_at)` | A08, BE-8 |
 | **내보내기** (판정 완료 기준) | `operator_verdict idx_operator_verdict_created (created_at)` + 각 테이블 `event_id` UK | D-12, BE-10 |
-| 5분 재발송 제한 | `event idx_event_zone_level_started (zone_id, level, started_at)` → `notification idx_notification_event (event_id)` | BE-4 |
+| 5분 재발송 제한 | `event idx_event_zone_started (zone_id, started_at)` → `notification idx_notification_event (event_id)` (등급은 알림 행에서 확인) | BE-4·BE-13 |
 | 현재 응답 (세대 기준, 3.10) | `user_response idx_user_response_event (event_id, id)` + `users` PK | U03·U04, BE-10 |
 | 알림 발송 작업자 | `notification idx_notification_pending (status, next_attempt_at)` | BE-9 |
 | 운영자 이벤트 목록 (기간) | `event idx_event_started (started_at)` | A07, BE-8 |
@@ -406,6 +409,7 @@ ORDER BY v.created_at;
 
 | 버전 | 일자 | 내용 | 작성 |
 |---|---|---|---|
+| v0.9 | 2026-11-26 | BE-13 등급 상향 반영: 3.13 `level`(V2, CHECK는 V3)·`dedup_key` 등급 접미사·5분 비교는 알림 등급·사용자당 등급별 최대 1행·상향 잠금 순서·발송 문구 등급, 1.2·3.8·4장 같은 내용·level이 NULL인 행은 이벤트 등급으로 5분 비교 | 서호진 |
 | v0.8 | 2026-11-10 | BE-10 반영: 1.1 A1·A2와 2장 설계 전제를 영역–세대 N:M 기준으로(응답·확인은 세대 단위, 신고는 이벤트당 1건, #79 리뷰), 3.9 열람 기록 방식(ON DUPLICATE KEY UPDATE, 잠금 조회) | 남주연 |
 | v0.7 | 2026-11-08 | BE-12 U03 반영: 3.10 현재 응답은 세대 기준(D-06, 영역 하나에 세대 여러 개 #70)·다른 세대가 먼저 신고한 경우의 한계, 4장 현재 응답 행, 2장 이벤트–응답 관계 | 서호진 |
 | v0.6 | 2026-11-06 | BE-9 반영: 3.4 `used_at`(무효화 포함)·`expires_at` 10분, 3.8 `received_at` 용도(D-10 v2.13), 3.13 재시도(일시적 실패는 작업자 전체가 쉼, 횟수로 `FAILED` 안 됨)·24시간 정리(감지 시각 기준, D-10 v2.14)·403 `last_error` "봇 차단: "·발송 작업자 예약·`last_error`·`attempt_count`(`sendMessage` 호출 횟수) | 서호진 |

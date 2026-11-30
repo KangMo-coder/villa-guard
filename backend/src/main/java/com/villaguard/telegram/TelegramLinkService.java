@@ -1,14 +1,15 @@
 package com.villaguard.telegram;
 
 import java.security.SecureRandom;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.Objects;
 
 import com.villaguard.common.error.ApiException;
 import com.villaguard.common.error.ErrorCode;
-import com.villaguard.common.time.KstTime;
 import com.villaguard.config.TelegramProperties;
 import com.villaguard.user.Role;
 import com.villaguard.user.User;
@@ -49,11 +50,15 @@ public class TelegramLinkService {
 
 	private final TelegramLinkCodeRepository codeRepository;
 
+	/** 현재 시각 (ClockConfig, Asia/Seoul). 테스트에서 고정 시계로 바꿔 만료 경계를 확인한다 */
+	private final Clock clock;
+
 	public TelegramLinkService(TelegramProperties properties, TelegramUserLockRepository userLockRepository,
-			TelegramLinkCodeRepository codeRepository) {
+			TelegramLinkCodeRepository codeRepository, Clock clock) {
 		this.properties = properties;
 		this.userLockRepository = userLockRepository;
 		this.codeRepository = codeRepository;
+		this.clock = clock;
 	}
 
 	/** 연결 코드를 발급하고 딥링크를 돌려준다. 이전 미사용 코드는 무효로 한다 */
@@ -66,7 +71,7 @@ public class TelegramLinkService {
 		if (user.getTelegramChatId() != null) {
 			throw new ApiException(ErrorCode.TELEGRAM_ALREADY_LINKED);
 		}
-		LocalDateTime now = KstTime.now();
+		LocalDateTime now = now();
 		this.codeRepository.invalidateUnused(userId, now);
 		String code = newCode();
 		LocalDateTime expiresAt = now.plus(CODE_TTL);
@@ -85,7 +90,7 @@ public class TelegramLinkService {
 			return TelegramLinkStatus.linked(user.getTelegramLinkedAt());
 		}
 		return this.codeRepository.findFirstByUser_IdAndUsedAtIsNullOrderByCreatedAtDesc(userId)
-			.map((code) -> KstTime.now().isBefore(code.getExpiresAt()) ? TelegramLinkStatus.pending(code.getExpiresAt())
+			.map((code) -> now().isBefore(code.getExpiresAt()) ? TelegramLinkStatus.pending(code.getExpiresAt())
 					: TelegramLinkStatus.expired())
 			.orElseGet(TelegramLinkStatus::notLinked);
 	}
@@ -100,7 +105,7 @@ public class TelegramLinkService {
 		if (user.getTelegramChatId() != null) {
 			user.unlinkTelegram();
 		}
-		this.codeRepository.invalidateUnused(userId, KstTime.now());
+		this.codeRepository.invalidateUnused(userId, now());
 	}
 
 	/**
@@ -127,7 +132,7 @@ public class TelegramLinkService {
 			return TelegramLinkResult.ALREADY_LINKED;
 		}
 		TelegramLinkCode linkCode = this.codeRepository.findById(code).orElse(null);
-		LocalDateTime now = KstTime.now();
+		LocalDateTime now = now();
 		if (linkCode == null || linkCode.getUsedAt() != null || !now.isBefore(linkCode.getExpiresAt())
 				|| user.getTelegramChatId() != null || user.getRole() != Role.RESIDENT) {
 			return TelegramLinkResult.EXPIRED;
@@ -140,6 +145,11 @@ public class TelegramLinkService {
 		// UK 위반을 이 메서드 안에서 드러나게 한다
 		this.codeRepository.flush();
 		return TelegramLinkResult.LINKED;
+	}
+
+	/** 지금 시각 (KST, 초 단위). DATETIME 컬럼과 같은 정밀도로 비교·저장한다 */
+	private LocalDateTime now() {
+		return LocalDateTime.now(this.clock).truncatedTo(ChronoUnit.SECONDS);
 	}
 
 	private User lockUser(Long userId) {

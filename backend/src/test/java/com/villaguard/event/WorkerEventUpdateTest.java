@@ -21,8 +21,8 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.ResultActions;
 
 /**
- * PATCH /api/events/{event_id} 종료·confidence (BE-4, contracts 1.4·3.2). 실제 MySQL까지 통과시켜 확인한다.
- * 등급 상향(CAUTION → SUSPECT)은 후속 PR(D-03 Should). 그 전까지 실제 상향 요청은 400으로 거절한다.
+ * PATCH /api/events/{event_id} 종료·confidence·등급 상향 검증 (BE-4·BE-13, contracts 1.4·3.2). 실제 MySQL까지 통과시켜 확인한다.
+ * 상향 알림 작업(대상·5분 제한·동시 요청)은 {@code com.villaguard.notification.LevelUpgradeAlertTest}에서 확인한다.
  */
 @Testcontainers(disabledWithoutDocker = true)
 class WorkerEventUpdateTest extends WorkerApiDbTestSupport {
@@ -198,13 +198,15 @@ class WorkerEventUpdateTest extends WorkerApiDbTestSupport {
 	}
 
 	@Test
-	@DisplayName("종료된 CAUTION 이벤트에 level SUSPECT가 오면 409 EVENT_ENDED, 등급은 그대로")
+	@DisplayName("종료된 CAUTION 이벤트에 level SUSPECT가 오면 409 EVENT_ENDED, 등급은 그대로. action이 없거나 잘못돼도 409가 먼저")
 	void upgradeOnEndedEvent() throws Exception {
 		String id = create(7, "CAUTION");
 		patchEvent(id, endedAtJson(ENDED_AT)).andExpect(status().isOk());
 
-		patchEvent(id, "{\"level\": \"SUSPECT\", \"action\": \"INTRUSION_ATTEMPT\"}").andExpect(status().isConflict())
-			.andExpect(jsonPath("$.code").value("EVENT_ENDED"));
+		for (String body : List.of("{\"level\": \"SUSPECT\", \"action\": \"INTRUSION_ATTEMPT\"}",
+				"{\"level\": \"SUSPECT\"}", "{\"level\": \"SUSPECT\", \"action\": \"LOITERING\"}")) {
+			patchEvent(id, body).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("EVENT_ENDED"));
+		}
 
 		assertThat(row(id)).containsEntry("level", "CAUTION").containsEntry("action", "LOITERING");
 	}
@@ -257,16 +259,57 @@ class WorkerEventUpdateTest extends WorkerApiDbTestSupport {
 	}
 
 	@Test
-	@DisplayName("[등급 상향 후속 PR 전 임시] 진행 중인 CAUTION의 상향 요청은 400, 같이 온 ended_at·confidence도 반영하지 않는다")
-	void upgradeNotYetSupported() throws Exception {
+	@DisplayName("진행 중인 CAUTION에 level SUSPECT와 SUSPECT 기본 행동이 오면 200, 등급·행동이 바뀌고 응답도 갱신된 값")
+	void upgrade() throws Exception {
 		String id = create(9, "CAUTION");
 
+		patchEvent(id, "{\"level\": \"SUSPECT\", \"action\": \"DOOR_TAMPERING\"}").andExpect(status().isOk())
+			.andExpect(jsonPath("$.level").value("SUSPECT"))
+			.andExpect(jsonPath("$.action").value("DOOR_TAMPERING"))
+			.andExpect(jsonPath("$.status").value("OPEN"));
+
+		assertThat(row(id)).containsEntry("level", "SUSPECT").containsEntry("action", "DOOR_TAMPERING")
+			.containsEntry("status", "OPEN");
+	}
+
+	@Test
+	@DisplayName("상향 action은 기본 등급이 SUSPECT인 행동 4개 모두 받는다 (contracts 4장)")
+	void upgradeAcceptsSuspectActions() throws Exception {
+		List<String> actions = List.of("INTRUSION_ATTEMPT", "DOOR_TAMPERING", "REPEATED_KNOCKING", "WALL_CLIMBING");
+		for (int i = 0; i < actions.size(); i++) {
+			String id = create(30 + i, "CAUTION");
+
+			patchEvent(id, "{\"level\": \"SUSPECT\", \"action\": \"" + actions.get(i) + "\"}")
+				.andExpect(status().isOk());
+
+			assertThat(row(id)).as(actions.get(i)).containsEntry("level", "SUSPECT")
+				.containsEntry("action", actions.get(i));
+		}
+	}
+
+	@Test
+	@DisplayName("진행 중인 CAUTION에 action 없이 level만 오면 400과 errors[action], 아무것도 바뀌지 않는다")
+	void upgradeWithoutAction() throws Exception {
+		String id = create(16, "CAUTION");
+
+		patchEvent(id, "{\"level\": \"SUSPECT\"}").andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+			.andExpect(jsonPath("$.errors[0].field").value("action"));
+
+		assertThat(row(id)).containsEntry("level", "CAUTION").containsEntry("action", "LOITERING");
+	}
+
+	@Test
+	@DisplayName("상향 action이 기본 등급 CAUTION인 행동(LOITERING)이면 400과 errors[action], 같이 온 ended_at·confidence도 반영하지 않는다")
+	void upgradeWithCautionAction() throws Exception {
+		String id = create(17, "CAUTION");
+
 		patchEvent(id, """
-				{"level": "SUSPECT", "action": "INTRUSION_ATTEMPT", "ended_at": "%s", "confidence": 0.99}
+				{"level": "SUSPECT", "action": "LOITERING", "ended_at": "%s", "confidence": 0.99}
 				""".formatted(ENDED_AT))
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
-			.andExpect(jsonPath("$.message").value("등급 상향은 아직 지원하지 않습니다"));
+			.andExpect(jsonPath("$.errors[0].field").value("action"));
 
 		Map<String, Object> row = row(id);
 		assertThat(row).containsEntry("level", "CAUTION").containsEntry("action", "LOITERING")
@@ -275,7 +318,71 @@ class WorkerEventUpdateTest extends WorkerApiDbTestSupport {
 	}
 
 	@Test
-	@DisplayName("PATCH는 알림 작업을 만들지 않고 감지·수신 시각, 등급·행동을 바꾸지 않는다")
+	@DisplayName("진행 중인 CAUTION에 상향과 ended_at·confidence가 함께 오면 모두 반영한다 (요청을 받은 때 OPEN이므로)")
+	void upgradeWithEndedAtTogether() throws Exception {
+		String id = create(18, "CAUTION");
+
+		patchEvent(id, """
+				{"level": "SUSPECT", "action": "INTRUSION_ATTEMPT", "ended_at": "%s", "confidence": 0.99}
+				""".formatted(ENDED_AT))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.level").value("SUSPECT"))
+			.andExpect(jsonPath("$.status").value("ENDED"))
+			.andExpect(jsonPath("$.ended_at").value(ENDED_AT));
+
+		Map<String, Object> row = row(id);
+		assertThat(row).containsEntry("level", "SUSPECT").containsEntry("action", "INTRUSION_ATTEMPT")
+			.containsEntry("status", "ENDED")
+			.containsEntry("ended_at", LocalDateTime.of(2027, 1, 1, 10, 0, 43));
+		assertThat((BigDecimal) row.get("confidence")).isEqualByComparingTo("0.990");
+	}
+
+	@Test
+	@DisplayName("상향한 뒤 같은 상향 재시도(같은 action, 또는 level만)는 200이고 다른 action은 400")
+	void upgradeRetry() throws Exception {
+		String id = create(19, "CAUTION");
+		patchEvent(id, "{\"level\": \"SUSPECT\", \"action\": \"DOOR_TAMPERING\"}").andExpect(status().isOk());
+
+		patchEvent(id, "{\"level\": \"SUSPECT\", \"action\": \"DOOR_TAMPERING\"}").andExpect(status().isOk());
+		patchEvent(id, "{\"level\": \"SUSPECT\"}").andExpect(status().isOk())
+			.andExpect(jsonPath("$.action").value("DOOR_TAMPERING"));
+		patchEvent(id, "{\"level\": \"SUSPECT\", \"action\": \"INTRUSION_ATTEMPT\"}").andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.errors[0].field").value("action"));
+
+		assertThat(row(id)).containsEntry("level", "SUSPECT").containsEntry("action", "DOOR_TAMPERING");
+	}
+
+	@Test
+	@DisplayName("저장된 SUSPECT 이벤트에 하향(level CAUTION)이 오면 400과 errors[level], 같이 온 값도 반영하지 않는다")
+	void downgradeRejected() throws Exception {
+		String id = create(20, "SUSPECT");
+
+		patchEvent(id, """
+				{"level": "CAUTION", "action": "LOITERING", "ended_at": "%s", "confidence": 0.99}
+				""".formatted(ENDED_AT))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+			.andExpect(jsonPath("$.errors[0].field").value("level"));
+
+		Map<String, Object> row = row(id);
+		assertThat(row).containsEntry("level", "SUSPECT").containsEntry("action", "INTRUSION_ATTEMPT")
+			.containsEntry("status", "OPEN");
+		assertThat((BigDecimal) row.get("confidence")).isEqualByComparingTo("0.910");
+	}
+
+	@Test
+	@DisplayName("저장된 CAUTION 이벤트에 action만 오면 400과 errors[action], 아무것도 바뀌지 않는다 (action은 상향과 함께만)")
+	void actionOnlyOnCaution() throws Exception {
+		String id = create(21, "CAUTION");
+
+		patchEvent(id, "{\"action\": \"INTRUSION_ATTEMPT\"}").andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.errors[0].field").value("action"));
+
+		assertThat(row(id)).containsEntry("level", "CAUTION").containsEntry("action", "LOITERING");
+	}
+
+	@Test
+	@DisplayName("상향 없는 PATCH(종료·confidence)는 알림 작업을 만들지 않고 감지·수신 시각, 등급·행동을 바꾸지 않는다")
 	void patchKeepsOtherFieldsAndNotifications() throws Exception {
 		this.jdbc.update("UPDATE users SET telegram_chat_id = 920100001, telegram_linked_at = NOW() WHERE id = 3");
 		String id = create(10, "SUSPECT");

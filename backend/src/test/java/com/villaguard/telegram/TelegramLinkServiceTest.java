@@ -5,8 +5,11 @@ import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 
+import java.time.Clock;
+
 import com.villaguard.common.error.ApiException;
 import com.villaguard.common.error.ErrorCode;
+import com.villaguard.common.time.KstTime;
 import com.villaguard.config.TelegramProperties;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -21,7 +24,8 @@ class TelegramLinkServiceTest {
 	private final TelegramLinkCodeRepository codeRepository = mock(TelegramLinkCodeRepository.class);
 
 	private TelegramLinkService service(TelegramProperties properties) {
-		return new TelegramLinkService(properties, this.userLockRepository, this.codeRepository);
+		return new TelegramLinkService(properties, this.userLockRepository, this.codeRepository,
+				Clock.system(KstTime.ZONE));
 	}
 
 	@Test
