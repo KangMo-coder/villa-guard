@@ -78,6 +78,10 @@ class T(unittest.TestCase):
         self.assertEqual(set(d["y"][d["clip"] == "COM8_H1_N1_lit_01"].tolist()), {0})
         self.assertEqual(set(d["place"].tolist()), {"H1", "H3"})
         self.assertTrue(all(g.startswith("COM8-") for g in d["group"]))
+        # y_fine 은 문 앞 데이터와 같은 정수 인덱스 (N=0, A17=5)
+        self.assertEqual(d["y_fine"].dtype.kind, "i")
+        self.assertEqual(set(d["y_fine"][d["clip"] == "COM8_H1_I1-A17_lit_01"].tolist()), {5})
+        self.assertEqual(set(d["y_fine"][d["clip"] == "COM8_H1_N1_lit_01"].tolist()), {0})
         # 도어락 점은 0 이 아닌 값으로 들어감 (정규화 좌표, conf 1)
         self.assertTrue((d["X"][:, :, 15, 2] == 1).all())
 
@@ -97,7 +101,7 @@ class T(unittest.TestCase):
     def test_merge_door_keeps_long_names(self):
         door = os.path.join(self.d, "door")
         os.makedirs(door)
-        base = {"X": np.zeros((2, 48, 16, 3), np.float16), "y": np.array([0, 2]), "y_fine": np.array(["N", "A"]),
+        base = {"X": np.zeros((2, 48, 16, 3), np.float16), "y": np.array([0, 2]), "y_fine": np.array([0, 5]),
                 "clip": np.array(["c1", "c2"]), "group": np.array(["g", "g"]), "day_night": np.array(["d", "d"]),
                 "place": np.array(["p", "p"]), "start": np.array([0, 0])}
         for s in ("train", "val", "test"):
@@ -109,6 +113,7 @@ class T(unittest.TestCase):
         self.assertIn("COM8_H1_N1_lit_01", set(tr["clip"].tolist()))
         self.assertTrue(os.path.exists(os.path.join(out, "val.npz")))
         self.assertEqual(m["merged_into"]["train_windows"], len(tr["y"]))
+        self.assertEqual(tr["y_fine"].dtype.kind, "i")
 
 
 if __name__ == "__main__":

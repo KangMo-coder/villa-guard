@@ -19,7 +19,9 @@
 
 사용법 (레포 루트에서)
   python ai/tools/build_com8.py --poses C:/p_project/ai6_com8_doorfix/poses --labels labels_train.csv \\
-      --exclude com8_exclude.csv --out runs/com8 [--holdout H3] [--merge-door data_door_yolo]
+      --exclude com8_exclude.csv --out runs/com8data [--holdout H3] [--merge-door data_door_yolo]
+
+  주의: Windows 에서는 폴더 이름을 com8 로 하면 안 된다 (COM1~9 는 장치 예약어라 만들 수도 열 수도 없음)
 """
 import argparse
 import csv
@@ -35,11 +37,20 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "baseline"))
 sys.path.insert(0, os.path.join(HERE, "..", "labeling"))
 
-from prepare_door_dataset import interpolate, make_windows  # noqa: E402
+from prepare_door_dataset import FINE_NAMES, interpolate, make_windows  # noqa: E402
 from merge_judgments import parse_name  # noqa: E402
 
 ACTION = {"normal": 0, "intrusion_attempt": 2}
 KEYS = ("X", "y", "y_fine", "clip", "group", "day_night", "place", "start")
+FINE = list(FINE_NAMES)  # 문 앞 데이터의 y_fine 인덱스 (meta.json fine_classes 와 같은 순서)
+
+
+def fine_index(scene):
+    """COM-8 장면 → 문 앞 세부 코드 인덱스. N1~N9 → N(정상), I1-A17 → A17"""
+    code = scene.split("-")[-1] if scene.startswith("I") else "N"
+    if code not in FINE:
+        sys.exit(f"세부 코드를 모르는 장면이에요: {scene}")
+    return FINE.index(code)
 
 
 def read_labels(path):
@@ -117,7 +128,7 @@ def build(args):
         split = "test" if door == args.holdout else "train"
         o = out[split]
         for s, x, c, _ in wins:
-            o["X"].append(x); o["y"].append(c); o["y_fine"].append(f"COM8-{scene}")
+            o["X"].append(x); o["y"].append(c); o["y_fine"].append(fine_index(scene))
             o["clip"].append(name); o["group"].append(f"COM8-{door}"); o["day_night"].append(light)
             o["place"].append(door); o["start"].append(int(s))
         key = f"{door}:{'침입 시도' if wins[0][2] == 2 else '정상'}"
