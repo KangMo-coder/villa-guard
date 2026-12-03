@@ -1,7 +1,7 @@
 export const labels = {
   PRIVATE: '세대 전용', COMMON: '공용', SUSPECT: '침입 의심', CAUTION: '주의', OPEN: '진행 중', ENDED: '종료',
   INTRUSION_ATTEMPT: '침입 시도', DOOR_TAMPERING: '문 열기 반복 시도', REPEATED_KNOCKING: '반복 두드림', LOITERING: '문 앞 서성거림', WALL_CLIMBING: '월담',
-  NORMAL: '정상', SUSPICIOUS: '실제 의심', UNSURE: '잘 모르겠음', PENDING: '검토 대기', REVIEWED: '검토 완료',
+  NORMAL: '정상', SUSPICIOUS: '의심됨', UNSURE: '판단 어려움', PENDING: '검토 대기', REVIEWED: '검토 완료',
   FALSE_POSITIVE: '오탐 확정', TRUE_POSITIVE: '정탐', INCONCLUSIVE: '판단 불가',
   RESIDENT_ENTRY: '입주민·가족 출입', VISITOR_DELIVERY: '방문객·배달·택배', MAINTENANCE: '시설 점검·관리 작업', OTHER: '기타',
   PREPARING: '클립 준비 중', READY: '재생 가능', EXPIRED: '보관 기간 만료',
