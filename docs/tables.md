@@ -119,7 +119,7 @@
 | token_version | INT | NN, 기본 0, CHECK ≥ 0 | JWT에 담아 요청마다 비교. 올리면 기존 토큰이 모두 무효 |
 | telegram_chat_id | BIGINT | UK | 텔레그램 연결 시 저장, 해제 시 NULL. 한 텔레그램 계정은 한 사용자에만 연결 |
 | telegram_linked_at | DATETIME | | chat_id와 함께만 존재 (CHECK) |
-| caution_alert_enabled | BOOLEAN | NN, 기본 FALSE | [Should] U07 주의 알림 수신. 기본 OFF (D-10) |
+| caution_alert_enabled | BOOLEAN | NN, 기본 FALSE | [Should] U07 주의 알림 수신. 기본 OFF (D-10). 주민이 `PATCH /api/me/settings`로 바꿈(BE-14). 켜면 CAUTION 이벤트도 알림 대상(D-10, BE-4 알림 대상 결정), SUSPECT는 이 값과 관계없음 |
 | created_at / updated_at | DATETIME | NN | |
 
 - CHECK: `RESIDENT`면 `unit_id` 필수, `OPERATOR`면 `unit_id` NULL
@@ -409,6 +409,7 @@ ORDER BY v.created_at;
 
 | 버전 | 일자 | 내용 | 작성 |
 |---|---|---|---|
+| v0.10 | 2026-12-03 | BE-14 U07 주의 알림 설정 반영: 3.3 `caution_alert_enabled`를 바꾸는 API(`PATCH /api/me/settings`)와 알림 대상과의 관계. 스키마 변경 없음 | 서호진 |
 | v0.9 | 2026-11-26 | BE-13 등급 상향 반영: 3.13 `level`(V2, CHECK는 V3)·`dedup_key` 등급 접미사·5분 비교는 알림 등급·사용자당 등급별 최대 1행·상향 잠금 순서·발송 문구 등급, 1.2·3.8·4장 같은 내용·level이 NULL인 행은 이벤트 등급으로 5분 비교 | 서호진 |
 | v0.8 | 2026-11-10 | BE-10 반영: 1.1 A1·A2와 2장 설계 전제를 영역–세대 N:M 기준으로(응답·확인은 세대 단위, 신고는 이벤트당 1건, #79 리뷰), 3.9 열람 기록 방식(ON DUPLICATE KEY UPDATE, 잠금 조회) | 남주연 |
 | v0.7 | 2026-11-08 | BE-12 U03 반영: 3.10 현재 응답은 세대 기준(D-06, 영역 하나에 세대 여러 개 #70)·다른 세대가 먼저 신고한 경우의 한계, 4장 현재 응답 행, 2장 이벤트–응답 관계 | 서호진 |
