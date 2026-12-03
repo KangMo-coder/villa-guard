@@ -26,6 +26,7 @@ import com.villaguard.resident.MyEventService;
 import com.villaguard.security.JwtConfig;
 import com.villaguard.security.JwtTokenProvider;
 import com.villaguard.security.SecurityConfig;
+import com.villaguard.settings.AlertSettingsService;
 import com.villaguard.telegram.TelegramLinkService;
 import com.villaguard.user.Building;
 import com.villaguard.user.Role;
@@ -144,6 +145,10 @@ public abstract class WebSecurityTestSupport {
 
 	@MockitoBean
 	protected EventResponseService eventResponseService;
+
+	/** 주의 알림 설정 컨트롤러(U07 /api/me/settings)의 서비스 */
+	@MockitoBean
+	protected AlertSettingsService alertSettingsService;
 
 	protected User resident;
 

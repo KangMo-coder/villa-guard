@@ -105,6 +105,11 @@ public class User {
 		this.telegramLinkedAt = null;
 	}
 
+	/** 주의 알림 수신을 켜거나 끈다 (U07, D-10). 켜면 CAUTION 이벤트도 알림 대상이 된다(BE-4 알림 대상 결정) */
+	public void changeCautionAlertEnabled(boolean enabled) {
+		this.cautionAlertEnabled = enabled;
+	}
+
 	public Long getId() {
 		return this.id;
 	}
