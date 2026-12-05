@@ -13,10 +13,13 @@
   - 연속 판단: 이웃 구간 시작 간격이 gap_tol_sec 이하일 때만 '연속' (사람이 안 잡혀 구간이 빠지면 끊김)
   - 체류 규칙(선택, dwell_sec > 0): k구간 연속 대신 '최근 dwell_sec초 동안의 구간 중 dwell_frac 이상이 감지'이고
     지금 구간도 감지일 때 이벤트를 연다. 문 앞에 잠깐 서는 정상 귀가(수 초)와 오래 머무는 침입 시도(수십 초)를
-    체류 시간으로 가른다 (AI-17 분석: 모델이 '정지 = 침입'에 가깝게 반응). started_at = 그 기간 첫 감지 구간의 시작
+    체류 시간으로 가른다 (AI-17 분석: 모델이 '정지 = 침입'에 가깝게 반응). started_at = 그 기간 첫 감지 구간의 시작.
+    기간은 구간 끝 시각 기준이라 실제로 보는 영상은 dwell_sec + 구간 길이(48프레임 = 3.2초), 14초면 약 17초.
+    사람이 dwell_reset_sec(기본 2초, #89 손목 초기화와 같은 값) 넘게 안 잡히면 다른 방문으로 보고 기록을 비운다.
 
 Must 단계는 SUSPECT만 만든다 (CAUTION·등급 상향은 Should, BE-4 후속 PR 이후).
-alert_sec: 실시간이었다면 POST가 나갔을 시각 = 조건을 채운 k번째 구간의 끝. 탐지 지연 계산용.
+alert_sec: 실시간이었다면 POST가 나갔을 시각 = 조건을 채운 k번째 구간의 끝
+           (체류 규칙이면 조건을 채운 구간의 끝). 탐지 지연 계산용.
 
 구현: AlarmTracker가 구간을 하나씩 받아 이벤트를 열고 닫는다(AI-7 워커가 실시간으로 씀).
 detect_events는 영상 하나의 구간을 한꺼번에 넣는 래퍼라 AI-6·AI-5·AI-8 결과는 이전과 같다.
@@ -56,6 +59,7 @@ class AlarmTracker:
         self.gap, self.max_len, self.tol = cfg["merge_gap_sec"], cfg["max_event_sec"], cfg["gap_tol_sec"]
         self.video, self.camera_id, self.model_version = video, camera_id, model_version
         self.dwell, self.dwell_frac = float(cfg.get("dwell_sec") or 0), float(cfg.get("dwell_frac", 0.5))
+        self.dwell_reset = float(cfg.get("dwell_reset_sec", 2.0))
         # zone_id → {"runs": {key: (길이, 첫 구간 시작, 최대 확률)}, "prev_start": 시각, "ev": 열린 이벤트 또는 None}
         self.state = {}
 
@@ -90,6 +94,8 @@ class AlarmTracker:
         # 체류 규칙용: 최근 dwell_sec초 구간 (끝 시각, 시작 시각, 클래스별 감지, 확률)
         if self.dwell > 0:
             rec = st["recent"]
+            if rec and t0 - rec[-1][1] > self.dwell_reset:  # 사람이 안 잡힌 공백 → 다른 방문으로 보고 다시 지켜봄
+                rec.clear()
             rec.append((t1, t0, hits, {key: r[key] for key, _ in CLASS_ACTION}))
             while rec and rec[0][0] < t1 - self.dwell:
                 rec.popleft()

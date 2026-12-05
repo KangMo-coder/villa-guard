@@ -67,6 +67,29 @@ class DwellTest(unittest.TestCase):
         self.assertEqual(kinds, ["open", "close"])
         self.assertEqual(len(alarm.detect_events(rs, cfg, "v.mp4", "cam", "m")), 1)
 
+    def test_reentry_after_gap_starts_over(self):
+        """앞선 방문의 구간이 체류 기간·started_at 을 채우지 않음 (#96 나영 리뷰 A·D)"""
+        cfg = dict(th=0.5, dwell_sec=14, dwell_frac=0.4)
+        hit_b = lambda t, i: t >= 13.5
+        b = events([r for r in rows(60, hit_b) if r["start_sec"] >= 13], **cfg)
+        # A: 0~4초 누가 지나감(감지 없음) → 9초 공백 → B 와 같음
+        a = events([r for r in rows(60, hit_b) if r["start_sec"] <= 4 or r["start_sec"] >= 13], **cfg)
+        self.assertEqual(len(b), 1)
+        self.assertEqual([(e["start_sec"], e["alert_sec"]) for e in a], [(e["start_sec"], e["alert_sec"]) for e in b])
+        # D: 1.5~2.6초 잠깐 감지 → 공백 → 12.5초부터 감지. started_at 은 공백 뒤 방문
+        d = events([r for r in rows(60, lambda t, i: 1.5 <= t <= 2.6 or t >= 12.5)
+                    if r["start_sec"] <= 2.6 or r["start_sec"] >= 12.5], **cfg)
+        self.assertEqual(len(d), 1)
+        self.assertGreaterEqual(d[0]["start_sec"], 12.5)
+        self.assertGreaterEqual(d[0]["alert_sec"], 12.5 + 0.9 * 14)
+
+    def test_short_gap_keeps_the_visit(self):
+        """2초 이하로 잠깐 안 잡히면 같은 방문으로 이어서 본다"""
+        cfg = dict(th=0.5, dwell_sec=14, dwell_frac=0.4)
+        rs = [r for r in rows(60, lambda t, i: t >= 5) if not (20 < r["start_sec"] < 21.5)]
+        full = events(rows(60, lambda t, i: t >= 5), **cfg)
+        self.assertEqual([e["start_sec"] for e in events(rs, **cfg)], [e["start_sec"] for e in full])
+
 
 if __name__ == "__main__":
     unittest.main()
