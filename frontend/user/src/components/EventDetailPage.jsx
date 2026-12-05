@@ -20,7 +20,7 @@ import { LevelBadge } from "./LevelBadge.jsx";
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card.jsx";
 import { ReportDescription } from "./ReportDescription.jsx";
 
-const DetailContent = ({ initialEvent, reload }) => {
+const DetailContent = ({ initialEvent, reload, onResponseLocked }) => {
   const [event, setEvent] = useState(initialEvent);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -28,7 +28,7 @@ const DetailContent = ({ initialEvent, reload }) => {
   const locked = useRef(false);
 
   const respond = async (response) => {
-    if (locked.current || event.response_locked || event.report_status) return;
+    if (locked.current || responseLocked) return;
 
     locked.current = true;
     setBusy(true);
@@ -39,9 +39,10 @@ const DetailContent = ({ initialEvent, reload }) => {
       setEvent((oldEvent) => ({ ...oldEvent, ...result }));
       setMessage("응답을 저장했어요.");
     } catch (requestError) {
-      setError(requestError);
       if (requestError.code === "RESPONSE_LOCKED") {
-        setEvent((oldEvent) => ({ ...oldEvent, response_locked: true }));
+        onResponseLocked(requestError.message);
+      } else {
+        setError(requestError);
       }
     } finally {
       locked.current = false;
@@ -50,7 +51,7 @@ const DetailContent = ({ initialEvent, reload }) => {
   };
 
   const response = event.current_response?.response;
-  const responseLocked = Boolean(event.response_locked || event.report_status);
+  const responseLocked = Boolean(event.response_locked || event.report_status || event.report);
   const hasPhoneActions = response === "SUSPICIOUS";
   const hasDirectResponse = response === "SUSPICIOUS" || response === "UNSURE";
 
@@ -99,72 +100,69 @@ const DetailContent = ({ initialEvent, reload }) => {
         </CardContent>
       </Card>
 
-      <Card className={styles.responseCard}>
-        <CardHeader className={styles.cardHeader}>
-          <CardTitle className={styles.sectionTitle}>
-            어떤 상황인가요?
-          </CardTitle>
-        </CardHeader>
-        <CardContent className={styles.cardContent}>
-          {response && !hasDirectResponse && (
-            <p className={styles.currentResponse}>
-              현재 응답 · {label(responses, response)}
-            </p>
-          )}
-          <div className={styles.responseButtons}>
-            <Button
-              variant={response === "SUSPICIOUS" ? "selected" : "secondary"}
-              className={styles.responseOption}
-              aria-pressed={response === "SUSPICIOUS"}
-              disabled={busy || responseLocked}
-              onClick={() => respond("SUSPICIOUS")}
-            >
-              <span className={styles.responseOptionIndicator} aria-hidden="true" />
-              <span className={styles.responseOptionContent}>
-                <span className={styles.responseOptionLabel}>실제 의심 상황이에요</span>
-                <span className={styles.responseOptionDescription}>
-                  위험하거나 수상한 행동이 보였어요.
+      {!responseLocked && (
+        <Card className={styles.responseCard}>
+          <CardHeader className={styles.cardHeader}>
+            <CardTitle className={styles.sectionTitle}>
+              어떤 상황인가요?
+            </CardTitle>
+          </CardHeader>
+          <CardContent className={styles.cardContent}>
+            {response && !hasDirectResponse && (
+              <p className={styles.currentResponse}>
+                내 응답 · {label(responses, response)}
+              </p>
+            )}
+            <div className={styles.responseButtons}>
+              <Button
+                variant={response === "SUSPICIOUS" ? "selected" : "secondary"}
+                className={styles.responseOption}
+                aria-pressed={response === "SUSPICIOUS"}
+                disabled={busy}
+                onClick={() => respond("SUSPICIOUS")}
+              >
+                <span className={styles.responseOptionIndicator} aria-hidden="true" />
+                <span className={styles.responseOptionContent}>
+                  <span className={styles.responseOptionLabel}>실제 의심 상황이에요</span>
+                  <span className={styles.responseOptionDescription}>
+                    위험하거나 수상한 행동이 보였어요.
+                  </span>
                 </span>
-              </span>
-            </Button>
-            <Button
-              variant={response === "UNSURE" ? "selected" : "secondary"}
-              className={styles.responseOption}
-              aria-pressed={response === "UNSURE"}
-              disabled={busy || responseLocked}
-              onClick={() => respond("UNSURE")}
-            >
-              <span className={styles.responseOptionIndicator} aria-hidden="true" />
-              <span className={styles.responseOptionContent}>
-                <span className={styles.responseOptionLabel}>잘 모르겠어요</span>
-                <span className={styles.responseOptionDescription}>
-                  지금은 상황을 판단하기 어려워요.
+              </Button>
+              <Button
+                variant={response === "UNSURE" ? "selected" : "secondary"}
+                className={styles.responseOption}
+                aria-pressed={response === "UNSURE"}
+                disabled={busy}
+                onClick={() => respond("UNSURE")}
+              >
+                <span className={styles.responseOptionIndicator} aria-hidden="true" />
+                <span className={styles.responseOptionContent}>
+                  <span className={styles.responseOptionLabel}>잘 모르겠어요</span>
+                  <span className={styles.responseOptionDescription}>
+                    지금은 상황을 판단하기 어려워요.
+                  </span>
                 </span>
-              </span>
-            </Button>
-          </div>
-          {busy && (
-            <p role="status" className={styles.helpText}>
-              응답을 저장하고 있어요…
-            </p>
-          )}
-          {message && (
-            <p className={styles.successMessage} role="status">
-              {message}
-            </p>
-          )}
-          {error && (
-            <p className={styles.errorMessage} role="alert">
-              {error.message}
-            </p>
-          )}
-          {responseLocked && (
-            <p className={styles.lockNote}>
-              신고가 접수돼 응답 변경과 추가 신고가 불가능해요.
-            </p>
-          )}
-        </CardContent>
-      </Card>
+              </Button>
+            </div>
+            {busy && (
+              <p role="status" className={styles.helpText}>
+                응답을 저장하고 있어요…
+              </p>
+            )}
+            {message && (
+              <p className={styles.successMessage} role="status">
+                {message}
+              </p>
+            )}
+            {error && (
+              <p className={styles.errorMessage} role="alert">
+                {error.message}
+              </p>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       {hasPhoneActions && (
         <Card className={styles.contactCard}>
@@ -231,11 +229,17 @@ const DetailContent = ({ initialEvent, reload }) => {
           </CardHeader>
           <CardContent className={styles.cardContent}>
             {event.verdict.note && (
-              <p className={styles.verdictNote}>{event.verdict.note}</p>
+              <div className={styles.verdictReason}>
+                <span className={styles.verdictLabel}>판정 근거</span>
+                <p className={styles.verdictNote}>{event.verdict.note}</p>
+              </div>
             )}
-            <time dateTime={event.verdict.created_at}>
-              {formatTime(event.verdict.created_at)} 검토
-            </time>
+            <div className={styles.verdictTime}>
+              <span className={styles.verdictLabel}>검토 시각</span>
+              <time dateTime={event.verdict.created_at}>
+                {formatTime(event.verdict.created_at)}
+              </time>
+            </div>
           </CardContent>
         </Card>
       )}
@@ -246,8 +250,13 @@ const DetailContent = ({ initialEvent, reload }) => {
 export const EventDetailPage = () => {
   const { eventId } = useParams();
   const location = useLocation();
+  const [responseNotice, setResponseNotice] = useState(null);
   const load = useCallback((signal) => getEvent(eventId, signal), [eventId]);
   const { data, error, loading, reload } = useResource(load);
+  const handleResponseLocked = (message) => {
+    setResponseNotice({ eventId, message });
+    reload();
+  };
 
   return (
     <main id="main" className={`${common.page} ${styles.detailPage}`}>
@@ -259,8 +268,11 @@ export const EventDetailPage = () => {
         이벤트 상세
       </h1>
       {location.state?.notice && <p role="status">{location.state.notice}</p>}
+      {responseNotice?.eventId === eventId && (
+        <p role="alert">{responseNotice.message}</p>
+      )}
       <StatusPanel loading={loading} error={error} onRetry={reload}>
-        {data && <DetailContent initialEvent={data} reload={reload} />}
+        {data && <DetailContent initialEvent={data} reload={reload} onResponseLocked={handleResponseLocked} />}
       </StatusPanel>
     </main>
   );
