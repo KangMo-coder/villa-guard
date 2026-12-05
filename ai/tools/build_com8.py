@@ -98,14 +98,16 @@ def clip_windows(kp, frames, segs, win, stride, purity, max_gap, max_per_clip):
     kp_i, conf = interpolate(kp.astype(np.float64), max_gap)
     fine = np.array([""] * len(coarse), dtype=object)
     res = make_windows(kp_i, conf, coarse, fine, win, stride, purity)
-    return thin(res, max_per_clip), len(res)
+    return thin(res, max_per_clip), res
 
 
 def build(args):
+    holdout = args.holdout.strip().upper()  # parse_name 은 문 ID 를 대문자로 돌려줌
     segs = read_labels(args.labels)
     excl = read_exclude(args.exclude)
     out = {"train": defaultdict(list), "test": defaultdict(list)}
-    stat = {"clips": Counter(), "windows": Counter(), "before_cap": Counter(), "skipped": [], "excluded": []}
+    stat = {"clips": Counter(), "windows": Counter(), "before_cap": Counter(), "skipped": [], "excluded": [],
+            "clips_doors": []}
     for name in sorted(segs):
         if name in excl:
             stat["excluded"].append(name)
@@ -120,21 +122,28 @@ def build(args):
             sys.exit(f"도어락 점이 비어 있어요: {p}\n  door_click.py --set com8 apply 로 채운 폴더를 --poses 로 주세요 "
                      f"(일부러 비운 거면 --allow-no-door)")
         door, scene, light = parse_name(name + ".mp4")
-        wins, n_all = clip_windows(kp, d["frame"], segs[name], args.win, args.stride, args.purity, args.max_gap,
+        stat["clips_doors"].append(door)
+        wins, all_wins = clip_windows(kp, d["frame"], segs[name], args.win, args.stride, args.purity, args.max_gap,
                                    args.max_per_clip)
         if not wins:
             stat["skipped"].append(f"{name}: 구간 0개")
             continue
-        split = "test" if door == args.holdout else "train"
+        split = "test" if door == holdout else "train"
         o = out[split]
         for s, x, c, _ in wins:
-            o["X"].append(x); o["y"].append(c); o["y_fine"].append(fine_index(scene))
+            # 침입 클립 안의 정상 구간은 세부 코드도 N (클립 장면 이름을 그대로 쓰지 않음)
+            o["X"].append(x); o["y"].append(c); o["y_fine"].append(FINE.index("N") if c == 0 else fine_index(scene))
             o["clip"].append(name); o["group"].append(f"COM8-{door}"); o["day_night"].append(light)
             o["place"].append(door); o["start"].append(int(s))
-        key = f"{door}:{'침입 시도' if wins[0][2] == 2 else '정상'}"
-        stat["clips"][key] += 1
-        stat["windows"][key] += len(wins)
-        stat["before_cap"][key] += n_all
+        # 클립은 침입 구간이 하나라도 있으면 침입, 구간은 각자 라벨대로 센다
+        name_of = {0: "정상", 2: "침입 시도"}
+        stat["clips"][f"{door}:{name_of[2 if any(w[2] == 2 for w in wins) else 0]}"] += 1
+        for w in wins:
+            stat["windows"][f"{door}:{name_of[w[2]]}"] += 1
+        for w in all_wins:
+            stat["before_cap"][f"{door}:{name_of[w[2]]}"] += 1
+    if holdout and not out["test"]["X"]:
+        sys.exit(f"--holdout {args.holdout}: 그 문 ID 의 클립이 없어요 (있는 문: {sorted(set(stat['clips_doors']))})")
     os.makedirs(args.out, exist_ok=True)
     written = {}
     for split, o in out.items():

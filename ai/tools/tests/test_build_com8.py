@@ -115,6 +115,28 @@ class T(unittest.TestCase):
         self.assertEqual(m["merged_into"]["train_windows"], len(tr["y"]))
         self.assertEqual(tr["y_fine"].dtype.kind, "i")
 
+    def test_mixed_clip_labels_each_window(self):
+        """한 침입 클립에 normal + intrusion 구간: y_fine 과 meta 통계가 구간마다 따로"""
+        write_labels(self.labels, [
+            ["COM8_H1_I1-A17_lit_01.mp4", "normal", 0, 200, "", "", "a", ""],
+            ["COM8_H1_I1-A17_lit_01.mp4", "intrusion_attempt", 250, 590, "", "", "a", ""],
+        ])
+        m = B.build(self.args())
+        d = np.load(os.path.join(self.d, "out", "com8_train.npz"))
+        y, f = d["y"].tolist(), d["y_fine"].tolist()
+        self.assertEqual(set(y), {0, 2})
+        self.assertTrue(all((fi == 0) if yi == 0 else (fi == 5) for yi, fi in zip(y, f)))
+        self.assertEqual(m["clips"], {"H1:침입 시도": 1})
+        self.assertEqual(m["windows"]["H1:정상"], y.count(0))
+        self.assertEqual(m["windows"]["H1:침입 시도"], y.count(2))
+
+    def test_holdout_is_case_insensitive_and_checked(self):
+        B.build(self.args(holdout="h3"))
+        te = np.load(os.path.join(self.d, "out", "com8_test.npz"))
+        self.assertEqual(set(te["place"].tolist()), {"H3"})
+        with self.assertRaises(SystemExit):
+            B.build(self.args(holdout="H9"))
+
 
 if __name__ == "__main__":
     unittest.main()
