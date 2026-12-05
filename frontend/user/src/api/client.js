@@ -1,4 +1,6 @@
 export const tokenKey = 'villa-guard-resident-token';
+export const demoEnabled = import.meta.env?.VITE_ENABLE_DEMO === 'true';
+const demoToken = 'demo-resident';
 
 const clearLegacyToken = () => {
   try {
@@ -10,7 +12,12 @@ const clearLegacyToken = () => {
 
 export const getToken = () => {
   clearLegacyToken();
-  return sessionStorage.getItem(tokenKey);
+  const token = sessionStorage.getItem(tokenKey);
+  if (!demoEnabled && token === demoToken) {
+    sessionStorage.removeItem(tokenKey);
+    return null;
+  }
+  return token;
 };
 export const setToken = (token) => {
   clearLegacyToken();
@@ -20,7 +27,12 @@ export const setToken = (token) => {
     sessionStorage.removeItem(tokenKey);
   }
 };
-export const isDemo = () => getToken() === 'demo-resident';
+export const isDemo = () => demoEnabled && getToken() === demoToken;
+
+export const startDemoSession = () => {
+  if (!demoEnabled) throw new Error('목 데이터 모드가 꺼져 있어요.');
+  setToken(demoToken);
+};
 
 export class ApiError extends Error {
   constructor(status, body) {

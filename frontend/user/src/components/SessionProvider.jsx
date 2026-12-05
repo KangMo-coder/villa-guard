@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getMe, login } from '../api/auth.js';
-import { getToken, isDemo, setToken } from '../api/client.js';
+import { getToken, isDemo, setToken, startDemoSession } from '../api/client.js';
 import { SessionContext } from '../SessionContext.js';
 
 export const SessionProvider = ({ children }) => {
@@ -37,7 +37,7 @@ export const SessionProvider = ({ children }) => {
   };
   const signOut = () => { setToken(null); setUser(null); setError(null); setLoading(false); };
   const startDemo = async () => {
-    setToken('demo-resident');
+    startDemoSession();
     setUser(await getMe());
     setError(null);
   };

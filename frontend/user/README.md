@@ -12,7 +12,9 @@ npm ci
 npm run dev
 ```
 
-개발 서버는 기본적으로 `/api` 요청을 `http://localhost:8080`의 Spring Boot 서버로 전달합니다. 주소를 바꾸려면 `.env.example`을 `.env.local`로 복사해 `API_PROXY_TARGET`을 설정하세요. 로그인 화면의 예시 데이터 모드는 백엔드 없이 사용할 수 있으며 실제 신고나 알림을 전송하지 않습니다.
+개발 서버는 기본적으로 `/api` 요청을 `http://localhost:8080`의 Spring Boot 서버로 전달합니다. 주소를 바꾸려면 `.env.example`을 `.env.local`로 복사해 `API_PROXY_TARGET`을 설정하세요.
+
+목 데이터 모드는 기본값이 꺼짐입니다. `.env.local`에 `VITE_ENABLE_DEMO=true`를 설정하고 개발 서버를 재시작하거나 새로 빌드한 뒤, 로그인 화면에서 **목 데이터로 둘러보기**를 선택하면 활성화됩니다. 이용 중 화면 상단에 **목 데이터 모드**가 표시되며 실제 신고나 알림을 전송하지 않습니다. 실제 API 호출이 실패하면 오류가 표시됩니다. 배포 환경과 Must 점검에서는 `VITE_ENABLE_DEMO`를 비워 두거나 `false`로 설정하세요.
 
 ## 주민 API와 알림 링크
 

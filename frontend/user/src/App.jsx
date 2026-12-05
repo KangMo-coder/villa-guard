@@ -22,7 +22,7 @@ import { AccountMenu } from "./components/AccountMenu.jsx";
 import { TelegramSettingsPage } from "./components/TelegramSettingsPage.jsx";
 
 const ResidentLayout = () => {
-  const { user, loading, error, signOut, retry } = useSession();
+  const { user, loading, error, signOut, retry, demo } = useSession();
   const location = useLocation();
   if (loading || error)
     return (
@@ -74,6 +74,11 @@ const ResidentLayout = () => {
 
         <AccountMenu user={user} onSignOut={signOut} />
       </header>
+      {demo && (
+        <div className={styles.demoBanner} role="status">
+          <strong>목 데이터 모드</strong> 실제 신고나 알림은 전송되지 않아요.
+        </div>
+      )}
       <Outlet />
       <footer className={common.appFooter}>
         우리 집 앞, 조금 더 안심할 수 있도록
