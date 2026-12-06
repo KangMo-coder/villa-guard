@@ -72,6 +72,18 @@ class AlertSettingsControllerTest extends WebSecurityTestSupport {
 	}
 
 	@ParameterizedTest(name = "{0}")
+	@ValueSource(strings = { "{\"caution_alert_enabled\": \"true\"}", "{\"caution_alert_enabled\": 1}" })
+	@DisplayName("PATCH: 문자열 \"true\"·숫자 1은 Jackson 기본 변환으로 true가 되어 200, 서비스에 true를 넘긴다 (README U07 절의 동작)")
+	void lenientTrue(String json) throws Exception {
+		given(this.alertSettingsService.update(RESIDENT_ID, true)).willReturn(new AlertSettings(true));
+
+		patchJson(bearer(this.resident), json).andExpect(status().isOk())
+			.andExpect(content().json("""
+					{"caution_alert_enabled":true}""", true));
+		then(this.alertSettingsService).should().update(RESIDENT_ID, true);
+	}
+
+	@ParameterizedTest(name = "{0}")
 	@ValueSource(strings = { "{}", "{\"caution_alert_enabled\": null}" })
 	@DisplayName("PATCH: 필드가 없거나 null이면 400 INVALID_REQUEST, errors에 caution_alert_enabled, 서비스 호출 없음")
 	void requiredField(String json) throws Exception {

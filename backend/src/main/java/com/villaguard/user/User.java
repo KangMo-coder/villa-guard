@@ -19,7 +19,7 @@ import org.hibernate.generator.EventType;
 /**
  * 사용자 (docs/schema.sql users). 계정은 운영자가 발급하고 회원가입은 없다(D-09).
  * 세대 1 : 사용자 N이지만 MVP는 세대당 대표 계정 1개만 발급한다(D-09). 운영자는 세대가 없다.
- * 텔레그램 연결·해제(BE-9)와 주의 알림 설정(U07)을 바꾸는 메서드는 각 기능 작업에서 추가한다.
+ * 텔레그램 연결·해제(BE-9)와 주의 알림 설정(U07)을 바꾸는 메서드는 각 기능 작업(BE-9, BE-14)에서 추가했다.
  */
 @Entity
 @Table(name = "users")
