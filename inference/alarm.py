@@ -11,14 +11,21 @@
   - 최대 길이: max_event_sec(180초)를 넘으면 그 시점에 종료하고, 계속 감지되면 새 이벤트
   - 영역 밖(zone_id 없음) 구간은 판단하지 않음. 공용 영역 이벤트도 만들고 알림 여부는 백엔드가 정함 (D-04)
   - 연속 판단: 이웃 구간 시작 간격이 gap_tol_sec 이하일 때만 '연속' (사람이 안 잡혀 구간이 빠지면 끊김)
+  - 체류 규칙(선택, dwell_sec > 0): k구간 연속 대신 '최근 dwell_sec초 동안의 구간 중 dwell_frac 이상이 감지'이고
+    지금 구간도 감지일 때 이벤트를 연다. 문 앞에 잠깐 서는 정상 귀가(수 초)와 오래 머무는 침입 시도(수십 초)를
+    체류 시간으로 가른다 (AI-17 분석: 모델이 '정지 = 침입'에 가깝게 반응). started_at = 그 기간 첫 감지 구간의 시작.
+    기간은 구간 끝 시각 기준이라 실제로 보는 영상은 dwell_sec + 구간 길이(48프레임 = 3.2초), 14초면 약 17초.
+    사람이 dwell_reset_sec(기본 2초, #89 손목 초기화와 같은 값) 넘게 안 잡히면 다른 방문으로 보고 기록을 비운다.
 
 Must 단계는 SUSPECT만 만든다 (CAUTION·등급 상향은 Should, BE-4 후속 PR 이후).
-alert_sec: 실시간이었다면 POST가 나갔을 시각 = 조건을 채운 k번째 구간의 끝. 탐지 지연 계산용.
+alert_sec: 실시간이었다면 POST가 나갔을 시각 = 조건을 채운 k번째 구간의 끝
+           (체류 규칙이면 조건을 채운 구간의 끝). 탐지 지연 계산용.
 
 구현: AlarmTracker가 구간을 하나씩 받아 이벤트를 열고 닫는다(AI-7 워커가 실시간으로 씀).
 detect_events는 영상 하나의 구간을 한꺼번에 넣는 래퍼라 AI-6·AI-5·AI-8 결과는 이전과 같다.
 """
 import uuid
+from collections import deque
 
 CLASS_ACTION = [("p_intrusion", "INTRUSION_ATTEMPT"), ("p_climb", "WALL_CLIMBING")]
 EVENT_FIELDS = ["video", "event_id", "zone_id", "level", "action", "start_sec", "end_sec", "max_prob",
@@ -51,6 +58,8 @@ class AlarmTracker:
         self.th, self.k = cfg["th"], cfg["k"]
         self.gap, self.max_len, self.tol = cfg["merge_gap_sec"], cfg["max_event_sec"], cfg["gap_tol_sec"]
         self.video, self.camera_id, self.model_version = video, camera_id, model_version
+        self.dwell, self.dwell_frac = float(cfg.get("dwell_sec") or 0), float(cfg.get("dwell_frac", 0.5))
+        self.dwell_reset = float(cfg.get("dwell_reset_sec", 2.0))
         # zone_id → {"runs": {key: (길이, 첫 구간 시작, 최대 확률)}, "prev_start": 시각, "ev": 열린 이벤트 또는 None}
         self.state = {}
 
@@ -70,7 +79,7 @@ class AlarmTracker:
         z = r["zone_id"]
         if not z:
             return out
-        st = self.state.setdefault(z, {"runs": {}, "prev_start": None, "ev": None})
+        st = self.state.setdefault(z, {"runs": {}, "prev_start": None, "ev": None, "recent": deque()})
         t0, t1 = r["start_sec"], r["end_sec"]
         contiguous = st["prev_start"] is not None and t0 - st["prev_start"] <= self.tol
         st["prev_start"] = t0
@@ -81,6 +90,15 @@ class AlarmTracker:
         if ev is not None and t0 - ev["_last_hit"] > self.gap:
             self._close(st, out)
             ev = None
+
+        # 체류 규칙용: 최근 dwell_sec초 구간 (끝 시각, 시작 시각, 클래스별 감지, 확률)
+        if self.dwell > 0:
+            rec = st["recent"]
+            if rec and t0 - rec[-1][1] > self.dwell_reset:  # 사람이 안 잡힌 공백 → 다른 방문으로 보고 다시 지켜봄
+                rec.clear()
+            rec.append((t1, t0, hits, {key: r[key] for key, _ in CLASS_ACTION}))
+            while rec and rec[0][0] < t1 - self.dwell:
+                rec.popleft()
 
         # 클래스별 연속 감지 길이
         for key, _ in CLASS_ACTION:
@@ -104,6 +122,9 @@ class AlarmTracker:
                 ev["max_prob"] = max(ev["max_prob"], r[ev["_key"]])
             return out
 
+        if self.dwell > 0:
+            return out + self._open_dwell(st, z, r, hits)
+
         # 새 이벤트: k구간 연속 (먼저 채운 클래스, 같이 채우면 확률 높은 쪽)
         ready = [(r[key], key, act) for key, act in CLASS_ACTION if st["runs"][key][0] >= self.k]
         if ready:
@@ -111,6 +132,23 @@ class AlarmTracker:
             n, first, mx = st["runs"][key]
             self._open(st, new_event(self.video, z, act, key, first, t1, mx, n, self.camera_id, self.model_version),
                        out)
+        return out
+
+    def _open_dwell(self, st, z, r, hits):
+        """체류 규칙으로 새 이벤트를 열지 판단 (열린 이벤트가 없을 때만 불림)"""
+        out, rec = [], st["recent"]
+        if len(rec) < 2 or rec[-1][0] - rec[0][0] < 0.9 * self.dwell:
+            return out  # 아직 dwell_sec만큼 지켜보지 못함
+        ready = []
+        for key, act in CLASS_ACTION:
+            hit_rows = [x for x in rec if x[2][key]]
+            if hits[key] and len(hit_rows) / len(rec) >= self.dwell_frac:
+                ready.append((r[key], key, act, hit_rows))
+        if ready:
+            _, key, act, hit_rows = max(ready, key=lambda x: x[0])
+            self._open(st, new_event(self.video, z, act, key, hit_rows[0][1], r["end_sec"],
+                                     max(x[3][key] for x in hit_rows), len(hit_rows), self.camera_id,
+                                     self.model_version), out)
         return out
 
     def tick(self, earliest_next_start):
