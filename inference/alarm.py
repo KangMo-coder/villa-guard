@@ -17,7 +17,14 @@
     기간은 구간 끝 시각 기준이라 실제로 보는 영상은 dwell_sec + 구간 길이(48프레임 = 3.2초), 14초면 약 17초.
     사람이 dwell_reset_sec(기본 2초, #89 손목 초기화와 같은 값) 넘게 안 잡히면 다른 방문으로 보고 기록을 비운다.
 
-Must 단계는 SUSPECT만 만든다 (CAUTION·등급 상향은 Should, BE-4 후속 PR 이후).
+  - 주의(선택, caution_sec > 0, AI-16): 실시간 워커가 프레임마다 feed_presence로 '문 앞'(발 위치가 도어락에서
+    몸통 × door_k 안) 여부를 넣는다. 문 앞 체류가 caution_sec를 넘으면 CAUTION·LOITERING 이벤트를 연다
+    (caution_bridge_sec 이하 끊김은 이어진 것으로, started_at = 체류 시작). 열려 있는 CAUTION은 문 앞에 있는 동안 이어지고
+    마지막 문 앞 시각 + merge_gap_sec이 지나면 닫힌다. 그 사이 위 SUSPECT 조건을 채우면 새 이벤트를 열지 않고
+    같은 이벤트를 SUSPECT로 올린다("upgrade", 워커는 PATCH level·action, contracts 3.2). SUSPECT가 먼저 열려 있으면
+    CAUTION은 따로 열지 않는다. detect_events(배치)는 프레임을 받지 않아 CAUTION을 만들지 않는다.
+
+Must 단계는 SUSPECT만 만든다 (CAUTION·등급 상향은 Should, caution_sec 기본 0).
 alert_sec: 실시간이었다면 POST가 나갔을 시각 = 조건을 채운 k번째 구간의 끝
            (체류 규칙이면 조건을 채운 구간의 끝). 탐지 지연 계산용.
 
@@ -32,8 +39,8 @@ EVENT_FIELDS = ["video", "event_id", "zone_id", "level", "action", "start_sec", 
                 "alert_sec", "n_windows", "camera_id", "model_version"]
 
 
-def new_event(video, zone, action, key, start, end, prob, n, camera_id, model_version):
-    return {"video": video, "event_id": str(uuid.uuid4()), "zone_id": zone, "level": "SUSPECT", "action": action,
+def new_event(video, zone, action, key, start, end, prob, n, camera_id, model_version, level="SUSPECT"):
+    return {"video": video, "event_id": str(uuid.uuid4()), "zone_id": zone, "level": level, "action": action,
             "start_sec": start, "end_sec": end, "max_prob": prob, "alert_sec": end, "n_windows": n,
             "camera_id": camera_id, "model_version": model_version, "_last_hit": end, "_key": key}
 
@@ -48,8 +55,9 @@ def public(ev):
 class AlarmTracker:
     """구간 행을 시간순으로 받아 이벤트를 열고 닫는다.
 
-    feed(row)·tick(t)·flush()는 [("open" | "close", 이벤트 사본)] 목록을 돌려준다.
+    feed(row)·feed_presence(t, zone, in_door)·tick(t)·flush()는 [("open" | "upgrade" | "close", 이벤트 사본)] 목록을 돌려준다.
       - open: 조건을 처음 채운 순간 (워커는 이때 POST)
+      - upgrade: 열려 있는 CAUTION이 SUSPECT 조건을 채운 순간 (워커는 같은 event_id로 PATCH level·action)
       - close: 종료가 확정된 순간 (워커는 이때 PATCH ended_at·confidence, 클립 업로드)
     같은 이벤트의 open은 항상 close보다 먼저 나온다.
     """
@@ -60,8 +68,15 @@ class AlarmTracker:
         self.video, self.camera_id, self.model_version = video, camera_id, model_version
         self.dwell, self.dwell_frac = float(cfg.get("dwell_sec") or 0), float(cfg.get("dwell_frac", 0.5))
         self.dwell_reset = float(cfg.get("dwell_reset_sec", 2.0))
+        self.caution = float(cfg.get("caution_sec") or 0)
+        self.caution_bridge = float(cfg.get("caution_bridge_sec", 2.0))
         # zone_id → {"runs": {key: (길이, 첫 구간 시작, 최대 확률)}, "prev_start": 시각, "ev": 열린 이벤트 또는 None}
         self.state = {}
+
+    def _zone(self, z):
+        # door: [문 앞 체류 시작, 마지막 문 앞 시각], probs: (구간 끝, p_intrusion) — CAUTION 신뢰도용
+        return self.state.setdefault(z, {"runs": {}, "prev_start": None, "ev": None, "recent": deque(),
+                                         "door": [None, None], "probs": deque()})
 
     def _close(self, st, out):
         ev = st["ev"]
@@ -79,7 +94,7 @@ class AlarmTracker:
         z = r["zone_id"]
         if not z:
             return out
-        st = self.state.setdefault(z, {"runs": {}, "prev_start": None, "ev": None, "recent": deque()})
+        st = self._zone(z)
         t0, t1 = r["start_sec"], r["end_sec"]
         contiguous = st["prev_start"] is not None and t0 - st["prev_start"] <= self.tol
         st["prev_start"] = t0
@@ -100,6 +115,11 @@ class AlarmTracker:
             while rec and rec[0][0] < t1 - self.dwell:
                 rec.popleft()
 
+        if self.caution > 0:
+            st["probs"].append((t1, r["p_intrusion"]))
+            while st["probs"] and st["probs"][0][0] < t1 - self.max_len:
+                st["probs"].popleft()
+
         # 클래스별 연속 감지 길이
         for key, _ in CLASS_ACTION:
             n, first, mx = st["runs"].get(key, (0, None, 0.0))
@@ -107,6 +127,18 @@ class AlarmTracker:
                 st["runs"][key] = (n + 1, first, max(mx, r[key])) if (contiguous and n > 0) else (1, t0, r[key])
             else:
                 st["runs"][key] = (0, None, 0.0)
+
+        if ev is not None and ev["level"] == "CAUTION":
+            # 열린 CAUTION: SUSPECT 조건을 채우면 같은 이벤트를 올린다. 못 채우면 구간은 병합하지 않음(문 앞 체류로만 이어짐)
+            ev["max_prob"] = max(ev["max_prob"], r["p_intrusion"])
+            cond = self._ready(st, r, hits)
+            if cond is not None:
+                key, act, _start, prob, n = cond
+                ev.update(level="SUSPECT", action=act, _key=key, max_prob=max(ev["max_prob"], prob),
+                          n_windows=ev["n_windows"] + n, end_sec=max(ev["end_sec"], t1),
+                          _last_hit=max(ev["_last_hit"], t1))
+                out.append(("upgrade", public(ev)))
+            return out
 
         if ev is not None:
             if any(hits.values()):
@@ -122,33 +154,69 @@ class AlarmTracker:
                 ev["max_prob"] = max(ev["max_prob"], r[ev["_key"]])
             return out
 
-        if self.dwell > 0:
-            return out + self._open_dwell(st, z, r, hits)
-
-        # 새 이벤트: k구간 연속 (먼저 채운 클래스, 같이 채우면 확률 높은 쪽)
-        ready = [(r[key], key, act) for key, act in CLASS_ACTION if st["runs"][key][0] >= self.k]
-        if ready:
-            _, key, act = max(ready)
-            n, first, mx = st["runs"][key]
+        cond = self._ready(st, r, hits)
+        if cond is not None:
+            key, act, first, mx, n = cond
             self._open(st, new_event(self.video, z, act, key, first, t1, mx, n, self.camera_id, self.model_version),
                        out)
         return out
 
-    def _open_dwell(self, st, z, r, hits):
-        """체류 규칙으로 새 이벤트를 열지 판단 (열린 이벤트가 없을 때만 불림)"""
-        out, rec = [], st["recent"]
+    def _ready(self, st, r, hits):
+        """SUSPECT 조건을 채웠으면 (클래스 키, action, started 초, 최대 확률, 구간 수), 아니면 None"""
+        if self.dwell > 0:
+            return self._ready_dwell(st, r, hits)
+        # k구간 연속 (먼저 채운 클래스, 같이 채우면 확률 높은 쪽)
+        ready = [(r[key], key, act) for key, act in CLASS_ACTION if st["runs"][key][0] >= self.k]
+        if not ready:
+            return None
+        _, key, act = max(ready)
+        n, first, mx = st["runs"][key]
+        return key, act, first, mx, n
+
+    def _ready_dwell(self, st, r, hits):
+        """체류 규칙 (열린 SUSPECT 이벤트가 없을 때만 불림)"""
+        rec = st["recent"]
         if len(rec) < 2 or rec[-1][0] - rec[0][0] < 0.9 * self.dwell:
-            return out  # 아직 dwell_sec만큼 지켜보지 못함
+            return None  # 아직 dwell_sec만큼 지켜보지 못함
         ready = []
         for key, act in CLASS_ACTION:
             hit_rows = [x for x in rec if x[2][key]]
             if hits[key] and len(hit_rows) / len(rec) >= self.dwell_frac:
                 ready.append((r[key], key, act, hit_rows))
-        if ready:
-            _, key, act, hit_rows = max(ready, key=lambda x: x[0])
-            self._open(st, new_event(self.video, z, act, key, hit_rows[0][1], r["end_sec"],
-                                     max(x[3][key] for x in hit_rows), len(hit_rows), self.camera_id,
-                                     self.model_version), out)
+        if not ready:
+            return None
+        _, key, act, hit_rows = max(ready, key=lambda x: x[0])
+        return key, act, hit_rows[0][1], max(x[3][key] for x in hit_rows), len(hit_rows)
+
+    def feed_presence(self, t, z, in_door):
+        """실시간 프레임 하나: t(영상 초), z(사람이 들어간 영역 id, 없으면 ""), in_door(발 위치가 문 앞인지).
+        caution_sec가 0이면 아무것도 하지 않는다. 시간순으로, feed와 섞어서 부른다"""
+        out = []
+        if self.caution <= 0 or not z:
+            return out
+        st = self._zone(z)
+        ev = st["ev"]
+        if ev is not None and t - ev["_last_hit"] > self.gap:
+            self._close(st, out)
+            ev = None
+        if not in_door:
+            return out
+        d = st["door"]
+        if d[1] is None or t - d[1] > self.caution_bridge:
+            d[0] = t  # 새 체류
+        d[1] = t
+        if ev is not None:
+            if ev["level"] == "CAUTION":
+                if t - ev["start_sec"] > self.max_len:  # 최대 길이: 닫고 체류를 다시 센다
+                    self._close(st, out)
+                    d[0] = t
+                else:
+                    ev["end_sec"] = ev["_last_hit"] = t
+            return out  # SUSPECT가 열려 있으면 CAUTION은 따로 열지 않음
+        if t - d[0] >= self.caution:
+            prob = max((p for e, p in st["probs"] if e >= d[0]), default=0.0)
+            self._open(st, new_event(self.video, z, "LOITERING", None, d[0], t, prob, 0, self.camera_id,
+                                     self.model_version, level="CAUTION"), out)
         return out
 
     def tick(self, earliest_next_start):
