@@ -84,12 +84,18 @@ class DwellTest(unittest.TestCase):
         self.assertGreaterEqual(d[0]["alert_sec"], 12.5 + 0.9 * 14)
 
     def test_short_gap_keeps_the_visit(self):
-        """2초 이하로 잠깐 안 잡히면 같은 방문으로 이어서 본다"""
+        """이벤트가 열리기 전 약 1.6초 안 잡힘(구간 시작 간격 2.13초)은 같은 방문으로 이어서 본다 (#96 재리뷰)"""
         cfg = dict(th=0.5, dwell_sec=14, dwell_frac=0.4)
-        rs = [r for r in rows(60, lambda t, i: t >= 5) if not (20 < r["start_sec"] < 21.5)]
         full = events(rows(60, lambda t, i: t >= 5), **cfg)
-        self.assertEqual([e["start_sec"] for e in events(rs, **cfg)], [e["start_sec"] for e in full])
-
+        self.assertGreater(full[0]["alert_sec"], 10.5)  # 공백이 이벤트 열리기 전에 있어야 의미가 있음
+        short = [r for r in rows(60, lambda t, i: t >= 5) if not (9 < r["start_sec"] < 10.5)]
+        self.assertEqual([(e["start_sec"], e["alert_sec"]) for e in events(short, **cfg)],
+                         [(e["start_sec"], e["alert_sec"]) for e in full])
+        # 같은 자리에서 2초 넘게 안 잡히면 새 방문으로 보고 다시 지켜봄 → 경보가 늦어짐
+        long_ = [r for r in rows(60, lambda t, i: t >= 5) if not (9 < r["start_sec"] < 12)]
+        ev = events(long_, **cfg)
+        self.assertGreaterEqual(ev[0]["start_sec"], 12)
+        self.assertGreater(ev[0]["alert_sec"], full[0]["alert_sec"])
 
 if __name__ == "__main__":
     unittest.main()

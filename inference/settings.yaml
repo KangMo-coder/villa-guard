@@ -39,4 +39,4 @@ alarm:                    # AI-5 경보 규칙 초깃값 (contracts 2장, D-05).
   gap_tol_sec: 0.8        # 이웃 구간 시작 간격이 이보다 크면 연속이 끊긴 것으로 봄 (stride 0.53초)
   dwell_sec: 0            # 0이면 위 k구간 연속 규칙. 0보다 크면 체류 규칙: 최근 dwell_sec초 구간 중
   dwell_frac: 0.5         #   dwell_frac 이상이 감지일 때 이벤트 (AI-17 후보, COM-5 검증 뒤 기본값 결정)
-  dwell_reset_sec: 2.0    #   사람이 이 시간 넘게 안 잡히면 체류 기록을 비움 (다른 방문)
+  dwell_reset_sec: 2.0    #   사람이 실제로 이 시간 넘게 안 잡히면(구간 간격 - stride) 체류 기록을 비움 (다른 방문)
