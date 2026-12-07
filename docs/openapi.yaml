@@ -675,7 +675,7 @@ paths:
         - 응답은 이력으로 쌓이고 가장 최근 응답이 현재 응답입니다. 신고 전까지 바꿀 수 있습니다(D-06)
         - 응답이 생기면 확인 완료(`confirmed: true`)가 됩니다(D-08)
         - 오탐 신고가 접수된 이벤트는 응답이 잠겨 `409 RESPONSE_LOCKED`입니다. 잠금은 이벤트 단위라 영역에 세대가 여러 개면 다른 세대가 신고해도 잠깁니다
-        - `SUSPICIOUS`로 저장되면 이벤트당 1회 운영자 텔레그램 알림이 나갑니다(D-10, Should, 서호진 알림 모듈 호출). **후속 작업이며 아직 발송하지 않습니다**
+        - `SUSPICIOUS`로 저장되면 이벤트당 1회 운영자 텔레그램 알림이 나갑니다(D-10, Should, OperatorAlertService). 운영자 수신처 설정(`TELEGRAM_OPERATOR_CHAT_ID`)이 비어 있으면 보내지 않습니다
       operationId: createResponse
       security:
         - bearerAuth: []
