@@ -349,7 +349,32 @@ def load_windows(path, video):
     return sorted(rows, key=lambda r: r["start_sec"])
 
 
-def run_replay(args, settings, sink, tracker_factory, clock, heartbeat, log, stop):
+def replay_zone(rows, cfg, override, log):
+    """재생 모드 영역: windows.csv의 zone_id는 그 windows를 만든 실행의 영역(예: com5-P1-door)이라
+    시연 카메라의 영역과 다를 수 있다. 카메라 설정(contracts 3.4)에 없는 영역이면
+      --replay-zone이 있으면 그 값, 없으면 카메라의 세대 전용 영역이 하나일 때 그 영역으로 바꾼다."""
+    ids = [z["zone_id"] for z in (cfg or {}).get("zones", [])]
+    src = sorted({r["zone_id"] for r in rows if r.get("zone_id")})
+    if override:
+        target = override
+    elif not ids or all(z in ids for z in src):
+        return rows  # 카메라 설정을 모르거나 이미 맞음
+    else:
+        private = [z["zone_id"] for z in cfg["zones"] if z.get("type", "PRIVATE") == "PRIVATE"]
+        cand = private if len(private) == 1 else (ids if len(ids) == 1 else [])
+        if not cand:
+            raise SystemExit(f"windows.csv 영역 {src}가 카메라 영역 {ids}에 없어요. --replay-zone으로 보낼 영역을 정해 주세요")
+        target = cand[0]
+    if ids and target not in ids:
+        raise SystemExit(f"--replay-zone {target}이 카메라 영역 {ids}에 없어요")
+    log(f"[재생] 영역 {src} → {target} (카메라 {ids or '설정 없음'})")
+    for r in rows:
+        if r.get("zone_id"):
+            r["zone_id"] = target
+    return rows
+
+
+def run_replay(args, settings, sink, tracker_factory, clock, heartbeat, log, stop, cfg=None):
     """windows.csv 재생: 구간이 실제로 나왔을 시각(구간 끝)에 맞춰 경보에 넣는다"""
     video = args.replay_video or (os.path.basename(args.video) if args.video else None)
     if not video:
@@ -357,6 +382,7 @@ def run_replay(args, settings, sink, tracker_factory, clock, heartbeat, log, sto
     rows = load_windows(args.replay_windows, video)
     if not rows:
         raise SystemExit(f"{args.replay_windows}에 {video} 구간이 없어요")
+    rows = replay_zone(rows, cfg, args.replay_zone, log)
     version = rows[0].get("model_version", "replay")
     tracker = tracker_factory(video, version)
     win_sec = settings["window"]["size"] / settings["video"]["target_fps"]
@@ -395,6 +421,8 @@ def main(argv=None):
     ap.add_argument("--camera-config", default="", help="백엔드 설정을 못 읽을 때 쓸 로컬 설정 (contracts 3.4 형식)")
     ap.add_argument("--video", default="", help="실시간 모드 영상 (재생 모드에서는 클립 자르기용)")
     ap.add_argument("--replay-windows", default="", help="재생 모드: AI-6 windows.csv")
+    ap.add_argument("--replay-zone", default="",
+                    help="재생 모드: 보낼 영역 id (기본: windows.csv 영역이 카메라에 없으면 카메라의 세대 전용 영역 하나)")
     ap.add_argument("--replay-video", default="", help="재생 모드: windows.csv의 video 이름 (기본: --video 파일 이름)")
     ap.add_argument("--settings", default=os.path.join(HERE, "settings.yaml"))
     ap.add_argument("--model", default="", help="모델 체크포인트 (settings.yaml 대신)")
@@ -453,7 +481,7 @@ def main(argv=None):
     stop = threading.Event()
     try:
         if args.replay_windows:
-            run_replay(args, settings, sink, tracker_factory, clock, heartbeat, log, stop)
+            run_replay(args, settings, sink, tracker_factory, clock, heartbeat, log, stop, cfg=cfg_src.cfg)
         else:
             run_live(args, settings, cfg_src, sink, tracker_factory, clock, heartbeat, log, stop)
     finally:

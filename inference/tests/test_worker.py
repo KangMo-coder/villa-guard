@@ -235,6 +235,23 @@ class BackendTest(unittest.TestCase):
         self.assertEqual(starts, ["2026-11-07T10:00:10+09:00", "2026-11-07T10:01:10+09:00"])
         self.assertTrue(all(st < 400 for _, _, st, _ in self.state.log))
 
+    def test_replay_maps_zone_to_camera(self):
+        """windows.csv 영역(com5-P1-door)이 카메라에 없으면 카메라의 세대 전용 영역으로 보낸다"""
+        rows = synth_rows("demo.mp4", 60, [(10, 20)], zone="com5-P1-door")
+        path = os.path.join(self.tmp, "windows.csv")
+        write_windows(path, rows)
+        sink = self.run_worker(["--replay-windows", path, "--replay-video", "demo.mp4"])
+        self.assertEqual((sink.n_open, sink.n_close), (1, 1))
+        self.assertEqual([ev["zone_id"] for ev in self.state.events.values()], [ZONE])
+        self.assertTrue(all(st < 400 for _, _, st, _ in self.state.log))
+
+    def test_replay_zone_override_must_exist(self):
+        rows = synth_rows("demo.mp4", 30, [(5, 10)])
+        path = os.path.join(self.tmp, "windows.csv")
+        write_windows(path, rows)
+        with self.assertRaises(SystemExit):
+            self.run_worker(["--replay-windows", path, "--replay-video", "demo.mp4", "--replay-zone", "zone-x"])
+
     @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg 없음")
     def test_replay_with_clip_upload(self):
         video = os.path.join(self.tmp, "demo.mp4")
