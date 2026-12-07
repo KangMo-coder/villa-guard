@@ -16,6 +16,7 @@
     체류 시간으로 가른다 (AI-17 분석: 모델이 '정지 = 침입'에 가깝게 반응). started_at = 그 기간 첫 감지 구간의 시작.
     기간은 구간 끝 시각 기준이라 실제로 보는 영상은 dwell_sec + 구간 길이(48프레임 = 3.2초), 14초면 약 17초.
     사람이 dwell_reset_sec(기본 2초, #89 손목 초기화와 같은 값) 넘게 안 잡히면 다른 방문으로 보고 기록을 비운다.
+    안 잡힌 시간 = 이웃 구간 시작 간격 - 평소 구간 간격(stride, 지금까지 본 가장 작은 간격).
 
   - 주의(선택, caution_sec > 0, AI-16): 실시간 워커가 프레임마다 feed_presence로 '문 앞'(발 위치가 도어락에서
     몸통 × door_k 안) 여부를 넣는다. 문 앞 체류가 caution_sec를 넘으면 CAUTION·LOITERING 이벤트를 연다
@@ -109,8 +110,12 @@ class AlarmTracker:
         # 체류 규칙용: 최근 dwell_sec초 구간 (끝 시각, 시작 시각, 클래스별 감지, 확률)
         if self.dwell > 0:
             rec = st["recent"]
-            if rec and t0 - rec[-1][1] > self.dwell_reset:  # 사람이 안 잡힌 공백 → 다른 방문으로 보고 다시 지켜봄
-                rec.clear()
+            if rec:
+                gap = t0 - rec[-1][1]
+                if 0 < gap <= self.dwell_reset:  # 평소 구간 간격(stride) 추정. 공백 자체는 stride 로 쓰지 않음
+                    st["step"] = min(st.get("step") or gap, gap)
+                if gap - (st.get("step") or 0.0) > self.dwell_reset:  # 실제로 안 잡힌 시간 → 다른 방문으로 보고 다시 지켜봄
+                    rec.clear()
             rec.append((t1, t0, hits, {key: r[key] for key, _ in CLASS_ACTION}))
             while rec and rec[0][0] < t1 - self.dwell:
                 rec.popleft()
