@@ -54,6 +54,8 @@ planned = [
     ("post",  "/api/me/telegram",                       "서호진 Must (U07)"),
     ("get",   "/api/me/telegram",                       "서호진 Must (U07)"),
     ("delete","/api/me/telegram",                       "서호진 Must (U07)"),
+    ("get",   "/api/me/settings",                       "서호진 Should (U07)"),
+    ("patch", "/api/me/settings",                       "서호진 Should (U07)"),
     ("post",  "/api/cameras/{camera_id}/heartbeat",     "서호진 Should"),
     # 남주연 Must
     ("get",   "/api/events/{event_id}",                 "남주연 Must (U04)"),
