@@ -66,6 +66,12 @@ class NotificationDispatchDbTest extends MySqlTestSupport {
 
 	private static final String TOKEN = "123456:test-only-token-abcdefghij";
 
+	/** 운영자 알림 수신처 (테스트 값, 운영자 알림 행에 복사된 설정값) */
+	private static final long OPERATOR_CHAT = -100900000001L;
+
+	/** 카메라 중단 알림 행 표시. 이벤트가 없어 PREFIX로 지울 수 없으므로 이 키로 지운다 */
+	private static final String CAMERA_DOWN_KEY = "test-dispatch-camera-down";
+
 	@TestConfiguration
 	static class FixedClock {
 
@@ -112,7 +118,8 @@ class NotificationDispatchDbTest extends MySqlTestSupport {
 
 	@AfterEach
 	void cleanUp() {
-		this.jdbc.update("DELETE FROM notification WHERE event_id LIKE ?", PREFIX + "%");
+		this.jdbc.update("DELETE FROM notification WHERE event_id LIKE ? OR dedup_key = ?", PREFIX + "%",
+				CAMERA_DOWN_KEY);
 		this.jdbc.update("DELETE FROM event WHERE id LIKE ?", PREFIX + "%");
 		this.jdbc.update("""
 				UPDATE users SET telegram_chat_id = NULL, telegram_linked_at = NULL
@@ -151,6 +158,16 @@ class NotificationDispatchDbTest extends MySqlTestSupport {
 				INSERT INTO notification (type, level, event_id, recipient_user_id, chat_id, next_attempt_at, dedup_key, created_at)
 				VALUES ('RESIDENT_INTRUSION', ?, ?, ?, ?, ?, ?, ?)""", level, eventId, userId, CHATS.get(userId),
 				nextAttemptAt, dedupKey, createdAt);
+		return this.jdbc.queryForObject("SELECT id FROM notification WHERE dedup_key = ?", Long.class, dedupKey);
+	}
+
+	/** PENDING 운영자 실제 의심 응답 알림 행 (BE-16). 수신 사용자·등급 없음, chat_id는 만들 때의 설정값 */
+	private long operatorPending(String eventId, LocalDateTime nextAttemptAt) {
+		String dedupKey = "OPERATOR_SUSPICIOUS:" + eventId;
+		this.jdbc.update("""
+				INSERT INTO notification (type, event_id, chat_id, next_attempt_at, dedup_key, created_at)
+				VALUES ('OPERATOR_SUSPICIOUS', ?, ?, ?, ?, ?)""", eventId, OPERATOR_CHAT, nextAttemptAt, dedupKey,
+				NOW_SECONDS.minusMinutes(1));
 		return this.jdbc.queryForObject("SELECT id FROM notification WHERE dedup_key = ?", Long.class, dedupKey);
 	}
 
@@ -470,6 +487,80 @@ class NotificationDispatchDbTest extends MySqlTestSupport {
 		newDispatcher().runOnce();
 
 		assertThat(row(id)).containsEntry("status", "SENT");
+	}
+
+	@Test
+	@DisplayName("운영자 알림: 행의 chat_id(설정값)로 보내고 문구·운영자 웹 링크가 맞으면 SENT, 횟수 1")
+	void operatorAlertIsSent() {
+		String eventId = event(Duration.ofMinutes(10));
+		long id = operatorPending(eventId, NOW_SECONDS.minusSeconds(1));
+
+		newDispatcher().runOnce();
+
+		then(this.client).should().sendMessage(OPERATOR_CHAT, """
+				주민 실제 의심 응답
+				201호 현관 · 23시 35분 감지
+				주민이 '실제 의심 상황이에요'로 응답했어요
+				운영자 웹: http://localhost:5173/admin/?event=%s""".formatted(eventId));
+		assertThat(row(id)).containsEntry("status", "SENT")
+			.containsEntry("sent_at", NOW_SECONDS)
+			.containsEntry("attempt_count", 1)
+			.containsEntry("chat_id", OPERATOR_CHAT);
+	}
+
+	@Test
+	@DisplayName("주민 알림과 운영자 알림이 한 묶음에 섞여도 각자의 수신처로 모두 보낸다")
+	void residentAndOperatorInOneBatch() {
+		String eventId = event(Duration.ofSeconds(30));
+		long resident = pending(eventId, 3L, NOW_SECONDS.minusSeconds(2));
+		long operator = operatorPending(eventId, NOW_SECONDS.minusSeconds(1));
+
+		newDispatcher().runOnce();
+
+		InOrder order = inOrder(this.client);
+		order.verify(this.client).sendMessage(eq(920100003L), contains("침입 의심 감지"));
+		order.verify(this.client).sendMessage(eq(OPERATOR_CHAT), contains("주민 실제 의심 응답"));
+		assertThat(row(resident)).containsEntry("status", "SENT");
+		assertThat(row(operator)).containsEntry("status", "SENT");
+	}
+
+	@Test
+	@DisplayName("운영자 알림도 감지 시각부터 24시간이 넘으면 보내지 않고 FAILED (주민 알림과 같은 규칙)")
+	void staleOperatorAlertIsFailed() {
+		long id = operatorPending(event(Duration.ofHours(24).plusSeconds(1)), NOW_SECONDS.minusSeconds(1));
+
+		newDispatcher().runOnce();
+
+		then(this.client).should(never()).sendMessage(anyLong(), anyString());
+		assertThat(row(id)).containsEntry("status", "FAILED")
+			.containsEntry("last_error", NotificationSendService.STALE_ERROR)
+			.containsEntry("attempt_count", 0);
+	}
+
+	@Test
+	@DisplayName("운영자 알림의 일시적 실패도 PENDING으로 남고 쉬는 시각(30초) + 1초 뒤로 미룬다")
+	void operatorAlertOutageIsRetried() {
+		long id = operatorPending(event(Duration.ofSeconds(30)), NOW_SECONDS.minusSeconds(1));
+		willThrow(new TelegramApiException(Kind.TRANSIENT, 502, null, "텔레그램 sendMessage 실패 (502): HTTP 502"))
+			.given(this.client)
+			.sendMessage(anyLong(), anyString());
+
+		newDispatcher().runOnce();
+
+		assertThat(row(id)).containsEntry("status", "PENDING")
+			.containsEntry("attempt_count", 1)
+			.containsEntry("next_attempt_at", NOW_SECONDS.plusSeconds(31));
+	}
+
+	@Test
+	@DisplayName("카메라 중단 알림 행은 가져가지 않는다 (아직 발송 대상 아님)")
+	void cameraDownIsNotClaimed() {
+		this.jdbc.update("""
+				INSERT INTO notification (type, camera_id, chat_id, next_attempt_at, dedup_key)
+				VALUES ('OPERATOR_CAMERA_DOWN', 'cam-01', ?, ?, ?)""", OPERATOR_CHAT, NOW_SECONDS.minusSeconds(1),
+				CAMERA_DOWN_KEY);
+
+		assertThat(this.service.claim(20).isEmpty()).isTrue();
 	}
 
 	@Test

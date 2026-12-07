@@ -10,6 +10,7 @@ import com.villaguard.event.ResidentEventAccess;
 import com.villaguard.event.ResponseType;
 import com.villaguard.event.UserResponse;
 import com.villaguard.event.UserResponseRepository;
+import com.villaguard.notification.OperatorAlertService;
 import com.villaguard.security.AuthUser;
 import com.villaguard.user.User;
 import com.villaguard.user.UserRepository;
@@ -34,7 +35,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 그래도 uk_fp_report_event 위반이 나면(이벤트 잠금을 거치지 않은 저장이 생기는 경우 등) 409로 바꾼다. 이 예외는 트랜잭션을
  * 롤백 전용으로 만들기 때문에 트랜잭션이 끝난 바깥(TransactionTemplate 밖)에서 바꾼다. NORMAL 응답도 함께 롤백된다.
  * <p>
- * '실제 의심' 응답 시 운영자 텔레그램 알림(D-10, Should)은 이 PR에 넣지 않았다(서호진 알림 모듈 후속).
+ * 응답을 저장한 같은 트랜잭션에서 OperatorAlertService에 알린다. '실제 의심' 응답의 운영자 알림 작업(D-10, 이벤트당 1회)은
+ * 이벤트 행을 잠근 채 만들어서 동시에 응답해도 1건이다.
  */
 @Service
 public class EventResponseService {
@@ -49,16 +51,20 @@ public class EventResponseService {
 
 	private final ResidentEventAccess residentEventAccess;
 
+	private final OperatorAlertService operatorAlertService;
+
 	private final TransactionTemplate transactionTemplate;
 
 	public EventResponseService(EventRepository eventRepository, UserResponseRepository userResponseRepository,
 			FpReportRepository fpReportRepository, UserRepository userRepository,
-			ResidentEventAccess residentEventAccess, PlatformTransactionManager transactionManager) {
+			ResidentEventAccess residentEventAccess, OperatorAlertService operatorAlertService,
+			PlatformTransactionManager transactionManager) {
 		this.eventRepository = eventRepository;
 		this.userResponseRepository = userResponseRepository;
 		this.fpReportRepository = fpReportRepository;
 		this.userRepository = userRepository;
 		this.residentEventAccess = residentEventAccess;
+		this.operatorAlertService = operatorAlertService;
 		this.transactionTemplate = new TransactionTemplate(transactionManager);
 	}
 
@@ -78,6 +84,7 @@ public class EventResponseService {
 			}
 			UserResponse saved = this.userResponseRepository
 				.saveAndFlush(new UserResponse(event, userOf(resident), request.response()));
+			this.operatorAlertService.onResponseSaved(event, request.response());
 			return ResponseResult.of(saved);
 		});
 	}

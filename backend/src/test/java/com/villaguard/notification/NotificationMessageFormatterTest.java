@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 /**
- * 주민 침입 알림 문구 (D-05, D-10 v2.13, 화면 명세 8.3 표시명). 일반 텍스트(parse_mode 없음).
+ * 주민 침입 알림 문구 (D-05, D-10 v2.13, 화면 명세 8.3 표시명)와 운영자 실제 의심 응답 알림 문구(BE-16). 일반 텍스트(parse_mode 없음).
  * 경과 = 보내기 직전 시각 − started_at. 보내는 시각을 인자로 고정한다.
  */
 class NotificationMessageFormatterTest {
@@ -26,8 +26,14 @@ class NotificationMessageFormatterTest {
 	private final NotificationMessageFormatter formatter = new NotificationMessageFormatter(FRONT_URL);
 
 	private static DispatchItem item(EventLevel level, EventAction action, LocalDateTime startedAt) {
-		return new DispatchItem(1L, LocalDateTime.of(2026, 11, 5, 23, 43, 0), 920100003L, 0, EVENT_ID, level, action,
-				"201호 현관", startedAt);
+		return new DispatchItem(1L, NotificationType.RESIDENT_INTRUSION, LocalDateTime.of(2026, 11, 5, 23, 43, 0),
+				920100003L, 0, EVENT_ID, level, action, "201호 현관", startedAt);
+	}
+
+	/** 운영자 실제 의심 응답 알림. 등급은 행에 없어 이벤트 등급이 들어오지만 문구에는 쓰지 않는다 */
+	private static DispatchItem operatorItem(LocalDateTime startedAt) {
+		return new DispatchItem(2L, NotificationType.OPERATOR_SUSPICIOUS, LocalDateTime.of(2026, 11, 5, 23, 43, 0),
+				-100900000001L, 0, EVENT_ID, EventLevel.CAUTION, EventAction.LOITERING, "201호 현관", startedAt);
 	}
 
 	private String format(LocalDateTime startedAt, LocalDateTime sendAt) {
@@ -105,6 +111,51 @@ class NotificationMessageFormatterTest {
 	void unknownLabel() {
 		assertThat(DisplayNames.action(null)).isEqualTo("확인 중");
 		assertThat(DisplayNames.level(null)).isEqualTo("확인 중");
+	}
+
+	@Nested
+	@DisplayName("운영자 실제 의심 응답 알림 (BE-16)")
+	class OperatorSuspicious {
+
+		@Test
+		@DisplayName("제목·영역과 감지 시각·응답 문장·운영자 웹 링크(?event=). 등급·행동 줄은 없음")
+		void text() {
+			assertThat(NotificationMessageFormatterTest.this.formatter.format(operatorItem(STARTED_AT),
+					STARTED_AT.plusSeconds(28)))
+				.isEqualTo("""
+						주민 실제 의심 응답
+						201호 현관 · 23시 41분 감지
+						주민이 '실제 의심 상황이에요'로 응답했어요
+						운영자 웹: http://10.0.0.5:5173/admin/?event=e0000000-0000-4000-8000-000000000001""");
+		}
+
+		@Test
+		@DisplayName("감지 뒤 오래 지나 응답해도 경과(N분 전)는 붙이지 않는다")
+		void noElapsed() {
+			assertThat(NotificationMessageFormatterTest.this.formatter.format(operatorItem(STARTED_AT),
+					STARTED_AT.plusMinutes(5)).split("\n")[1])
+				.isEqualTo("201호 현관 · 23시 41분 감지");
+		}
+
+		@Test
+		@DisplayName("감지 날짜·연도가 보내는 날과 다르면 주민 알림처럼 날짜·연도를 붙인다")
+		void dateAndYear() {
+			assertThat(NotificationMessageFormatterTest.this.formatter.format(operatorItem(STARTED_AT),
+					LocalDateTime.of(2026, 11, 6, 9, 0, 0)).split("\n")[1])
+				.isEqualTo("201호 현관 · 11월 5일 23시 41분 감지");
+			assertThat(NotificationMessageFormatterTest.this.formatter.format(
+					operatorItem(LocalDateTime.of(2026, 12, 31, 23, 50, 0)), LocalDateTime.of(2027, 1, 1, 0, 10, 0))
+				.split("\n")[1])
+				.isEqualTo("201호 현관 · 2026년 12월 31일 23시 50분 감지");
+		}
+
+		@Test
+		@DisplayName("DispatchItem.toString에 운영자 chat_id가 나오지 않는다")
+		void hidesChatId() {
+			assertThat(operatorItem(STARTED_AT).toString()).doesNotContain("100900000001")
+				.contains("type=OPERATOR_SUSPICIOUS");
+		}
+
 	}
 
 	@Nested

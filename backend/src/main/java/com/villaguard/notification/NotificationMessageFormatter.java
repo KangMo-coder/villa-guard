@@ -9,7 +9,9 @@ import com.villaguard.event.EventAction;
 import com.villaguard.event.EventLevel;
 
 /**
- * 주민 침입 알림 문구 (D-05, D-10 v2.13, 화면 명세 8.3, contracts 5장). parse_mode 없는 일반 텍스트.
+ * 텔레그램 알림 문구. parse_mode 없는 일반 텍스트.
+ * <p>
+ * 주민 침입 알림 (D-05, D-10 v2.13, 화면 명세 8.3, contracts 5장)
  * <pre>
  * 침입 의심 감지
  * 23시 41분 감지 (3분 전)
@@ -23,6 +25,15 @@ import com.villaguard.event.EventLevel;
  * <li>분은 버림. 60분 이상은 "1시간 20분 전", 24시간이 넘어도 시간으로 센다("26시간 10분 전")</li>
  * <li>감지 날짜가 보내는 날과 다르면 날짜를, 연도가 다르면 연도도 붙인다. 시각은 모두 KST</li>
  * </ul>
+ * 운영자 실제 의심 응답 알림(BE-16, D-10). 문구는 문서에 정해진 것이 없어 BE-16 PR에서 정했다.
+ * <pre>
+ * 주민 실제 의심 응답
+ * 201호 현관 · 23시 41분 감지      ← 날짜·연도는 주민 알림과 같은 규칙, 경과는 붙이지 않는다
+ * 주민이 '실제 의심 상황이에요'로 응답했어요
+ * 운영자 웹: {FRONT_URL}/admin/?event={event_id}
+ * </pre>
+ * 경과를 붙이지 않는 이유: 응답은 감지 뒤 언제든 올 수 있어서, 감지 시각 기준 경과("2시간 전")가 붙으면
+ * 응답이 오래된 것처럼 읽힌다. 운영자 웹 링크의 ?event=는 운영자 웹이 읽게 되면 그 이벤트가 바로 열린다.
  */
 public class NotificationMessageFormatter {
 
@@ -32,9 +43,15 @@ public class NotificationMessageFormatter {
 	/** CAUTION 알림 제목 (화면 명세 8.3) */
 	static final String CAUTION_TITLE = "주의 상황 감지";
 
+	/** 운영자 실제 의심 응답 알림 제목 (BE-16) */
+	static final String OPERATOR_SUSPICIOUS_TITLE = "주민 실제 의심 응답";
+
+	/** 운영자 실제 의심 응답 알림 본문 (U04 응답 버튼 문구) */
+	static final String OPERATOR_SUSPICIOUS_BODY = "주민이 '실제 의심 상황이에요'로 응답했어요";
+
 	private final String frontUrl;
 
-	/** @param frontUrl 주민 웹 주소, 끝의 / 없이 (TelegramProperties.frontUrl) */
+	/** @param frontUrl 주민 웹 주소, 끝의 / 없이 (TelegramProperties.frontUrl). 운영자 웹은 그 아래 /admin/ */
 	public NotificationMessageFormatter(String frontUrl) {
 		this.frontUrl = frontUrl;
 	}
@@ -44,6 +61,9 @@ public class NotificationMessageFormatter {
 	 * @param sendAt 보내기 직전 시각 (KST)
 	 */
 	public String format(DispatchItem item, LocalDateTime sendAt) {
+		if (item.type() == NotificationType.OPERATOR_SUSPICIOUS) {
+			return formatOperatorSuspicious(item, sendAt);
+		}
 		List<String> lines = new ArrayList<>();
 		lines.add(title(item.level()));
 		lines.add(detectedAt(item.startedAt(), sendAt));
@@ -60,7 +80,25 @@ public class NotificationMessageFormatter {
 		return (level == EventLevel.CAUTION) ? CAUTION_TITLE : SUSPECT_TITLE;
 	}
 
+	/** 운영자 실제 의심 응답 알림. 감지 시각만 쓰고 경과는 붙이지 않는다 */
+	private String formatOperatorSuspicious(DispatchItem item, LocalDateTime sendAt) {
+		return String.join("\n", OPERATOR_SUSPICIOUS_TITLE,
+				item.zoneName() + " · " + detectedTime(item.startedAt(), sendAt), OPERATOR_SUSPICIOUS_BODY,
+				"운영자 웹: " + this.frontUrl + "/admin/?event=" + item.eventId());
+	}
+
+	/** 감지 시각 + 경과 (주민 알림) */
 	private static String detectedAt(LocalDateTime startedAt, LocalDateTime sendAt) {
+		StringBuilder text = new StringBuilder(detectedTime(startedAt, sendAt));
+		Duration elapsed = Duration.between(startedAt, sendAt);
+		if (!elapsed.isNegative() && elapsed.compareTo(Duration.ofMinutes(1)) >= 0) {
+			text.append(" (").append(elapsedText(elapsed)).append(" 전)");
+		}
+		return text.toString();
+	}
+
+	/** "23시 41분 감지". 감지 날짜가 보내는 날과 다르면 날짜를, 연도가 다르면 연도도 붙인다 */
+	private static String detectedTime(LocalDateTime startedAt, LocalDateTime sendAt) {
 		StringBuilder text = new StringBuilder();
 		if (startedAt.getYear() != sendAt.getYear()) {
 			text.append(startedAt.getYear()).append("년 ");
@@ -69,10 +107,6 @@ public class NotificationMessageFormatter {
 			text.append(startedAt.getMonthValue()).append("월 ").append(startedAt.getDayOfMonth()).append("일 ");
 		}
 		text.append(startedAt.getHour()).append("시 ").append(startedAt.getMinute()).append("분 감지");
-		Duration elapsed = Duration.between(startedAt, sendAt);
-		if (!elapsed.isNegative() && elapsed.compareTo(Duration.ofMinutes(1)) >= 0) {
-			text.append(" (").append(elapsedText(elapsed)).append(" 전)");
-		}
 		return text.toString();
 	}
 
