@@ -177,6 +177,7 @@ com.villaguard
 ├─ operator      운영자 API: 신고 목록(A08), 판정, 감시영역(A06), 카메라·세대 조회, 이벤트 조회·확인(A07)
 ├─ clip          클립 저장소(로컬·S3), 워커 클립 업로드 API, 재생 URL 발급, 로컬 재생 API(BE-9)
 ├─ telegram      텔레그램 연결 코드 엔티티
+├─ settings      주민 주의 알림 설정 API(U07 /api/me/settings)
 ├─ security      보안 체인, JWT 발급·검증, token_version 확인, 워커 키 필터, 401·403 응답
 ├─ config        설정값(app.jwt, app.worker)
 └─ common        공통 오류 응답, /health, 시각 규칙(time.KstTime), JPA 공통(jpa.AssignedIdEntity)
@@ -278,3 +279,17 @@ contracts 1.2·api-conventions 4장: API 시각은 ISO 8601 한국 시간 초 �
 - CAUTION 알림을 받을지(`caution_alert_enabled`)는 **알림 작업을 만든 시점(이벤트 수신 때)** 기준입니다. 그 뒤에 설정을 끄더라도 이미 만든 알림은 보냅니다.
 - 감지 시각부터 24시간이 넘도록 못 보낸 알림은 보내지 않습니다(장애가 그만큼 길었거나 워커 장애로 이벤트가 늦게 도착한 경우, D-10 v2.14). 24시간은 `NotificationSendService.STALE_AFTER` 상수입니다. 못 보낸 알림 건수 안내는 Should로 남겨 둡니다.
 - 알림 제목은 알림 행을 만든 시점의 등급(`notification.level`, V2)으로 정합니다. 그래서 상향 전에 만든 CAUTION 알림이 상향 뒤에 나가도 '주의 상황 감지'입니다. `notification.level`이 NULL인 행(V2를 모르는 이전 버전 앱이 만든 행)은 이벤트 등급(`event.level`)을 씁니다. 5분 재발송 제한도 같은 규칙으로 비교합니다. 행동 줄은 이벤트의 지금 `action`이라 상향 뒤에 나가는 CAUTION 알림에는 바뀐 행동이 보입니다.
+
+## 주의 알림 설정 (U07, BE-14)
+
+`GET`·`PATCH /api/me/settings`로 주민이 주의(CAUTION) 알림 수신 여부(`users.caution_alert_enabled`, 기본 꺼짐, D-10)를 보고 바꿉니다. 코드는 `settings` 패키지, 명세는 openapi `getMySettings`·`updateMySettings`입니다.
+
+| 요청 | 먼저 잠그는 행 | 이유 |
+|---|---|---|
+| `GET /api/me/settings` | 없음 (읽기 전용) | |
+| `PATCH /api/me/settings` (READ COMMITTED) | 사용자 행 `SELECT ... FOR UPDATE` → 값 변경 | Hibernate는 바뀐 엔티티의 모든 컬럼을 UPDATE하므로, 잠그지 않으면 그사이 커밋된 텔레그램 연결·해제(`chat_id`)를 읽은 때의 값으로 덮어쓸 수 있음. 텔레그램 연결 처리와 같은 방식 |
+
+- 바꾼 값은 다음에 들어오는 CAUTION 이벤트의 알림 대상 결정(`NotificationRepository.findResidentRecipients`)부터 쓰입니다. SUSPECT 이벤트와 등급 상향 알림은 이 값과 관계없이 보내고, 텔레그램이 연결되지 않았으면 켜도 알림이 가지 않습니다.
+- 요청은 신고 API의 `training_consent`처럼 `Boolean` + `@NotNull`로 받습니다. 필드가 없거나 `null`이면 `400` + `errors[caution_alert_enabled]`, boolean으로 읽을 수 없는 값(`"yes"` 등)은 JSON 변환 단계에서 `errors` 없는 `400`입니다. Jackson 기본 설정이라 `"true"`·`1` 같은 값은 boolean으로 바뀌어 통과합니다.
+- 세대는 확인하지 않습니다. 사용자 단위 값이고, 주민은 DB CHECK(`ck_users_role_unit`)로 세대가 항상 있습니다. 역할(RESIDENT)은 `SecurityConfig`가 `/api/me/**`에서 확인합니다.
+- 테스트: `AlertSettingsControllerTest`(응답 형식·검증·권한), `AlertSettingsApiDbTest`(저장, 텔레그램 연결 유지, 동시 연결과의 잠금, 켜고 끈 뒤 CAUTION 이벤트의 알림 작업)

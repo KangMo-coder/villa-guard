@@ -335,6 +335,87 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
 
+  /api/me/settings:
+    get:
+      tags: [주민]
+      summary: U07 주의 알림 설정 조회
+      description: |
+        로그인한 주민의 주의(CAUTION) 알림 수신 여부입니다. 설정은 사용자 단위로 저장합니다(`users.caution_alert_enabled`).
+        - 기본값은 꺼짐입니다(D-10)
+        - 켜면 내 세대 전용 영역의 CAUTION 이벤트도 텔레그램으로 알립니다(BE-4 알림 대상 결정). 바꾼 값은 다음에 들어오는 이벤트부터 적용되고, 끄기 전에 이미 만든 알림은 그대로 보냅니다
+        - 침입 의심(SUSPECT) 이벤트와 CAUTION → SUSPECT 상향 알림은 이 설정과 관계없이 보냅니다
+        - 텔레그램이 연결되지 않았으면 켜도 알림이 가지 않습니다. 연결은 `/api/me/telegram`에서 합니다
+        허용 역할: RESIDENT. 운영자가 호출하면 `403 FORBIDDEN`입니다.
+      operationId: getMySettings
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 주의 알림 설정
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertSettings'
+              example:
+                caution_alert_enabled: false
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    patch:
+      tags: [주민]
+      summary: U07 주의 알림 켜기·끄기
+      description: |
+        주의(CAUTION) 알림 수신 여부를 바꾸고 바뀐 설정을 돌려줍니다. 알림 규칙은 `GET /api/me/settings` 설명과 같습니다.
+        - `caution_alert_enabled`는 필수입니다. 지금 설정 항목은 이것 하나입니다
+        - 지금 값과 같은 값을 보내도 `200`과 같은 설정을 돌려줍니다(재시도 안전)
+        - 400: 필드가 없거나 `null`이면 `errors`에 `caution_alert_enabled`가 붙습니다. boolean으로 읽을 수 없는 값(`"yes"`, 객체 등)이나 JSON이 아닌 본문은 `errors` 없이 `400 INVALID_REQUEST`입니다(다른 API의 JSON 변환 오류와 같음)
+        허용 역할: RESIDENT. 운영자가 호출하면 `403 FORBIDDEN`입니다.
+      operationId: updateMySettings
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AlertSettingsUpdate'
+            example:
+              caution_alert_enabled: true
+      responses:
+        '200':
+          description: 바뀐 주의 알림 설정
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertSettings'
+              example:
+                caution_alert_enabled: true
+        '400':
+          description: 입력값 오류 (`INVALID_REQUEST`). 경우는 위 설명
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                missing:
+                  summary: 필드 없음 또는 null
+                  value:
+                    code: INVALID_REQUEST
+                    message: 입력값을 확인해 주세요.
+                    errors:
+                      - field: caution_alert_enabled
+                        reason: 주의 알림 수신 여부를 선택해 주세요.
+                unreadable:
+                  summary: boolean으로 읽을 수 없는 값 (errors 없음)
+                  value:
+                    code: INVALID_REQUEST
+                    message: 입력값을 확인해 주세요.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
   /api/events:
     post:
       tags: [워커]
@@ -1674,6 +1755,24 @@ components:
           type: [string, 'null']
           format: date-time
           description: 대기 중인 코드의 만료 시각. `PENDING`일 때만 값이 있음
+
+    AlertSettings:
+      type: object
+      description: U07 주의 알림 설정 (GET·PATCH `/api/me/settings` 응답)
+      required: [caution_alert_enabled]
+      properties:
+        caution_alert_enabled:
+          type: boolean
+          description: 주의(CAUTION) 이벤트 알림 수신 여부. 기본 `false`(D-10). SUSPECT 알림은 이 값과 관계없이 보냄
+
+    AlertSettingsUpdate:
+      type: object
+      description: U07 주의 알림 설정 변경 요청 (`PATCH /api/me/settings`)
+      required: [caution_alert_enabled]
+      properties:
+        caution_alert_enabled:
+          type: boolean
+          description: 켜려면 `true`, 끄려면 `false`. 필수
 
     WorkerEventCreate:
       type: object

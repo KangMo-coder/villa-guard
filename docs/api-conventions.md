@@ -223,7 +223,7 @@ ErrorResponse:
 | Must | U07 | `DELETE /api/me/telegram` | 연결 해제 (추가) | BE-9 |
 | Must | U03 | `GET /api/me/events` | 내 세대 이벤트 목록·필터. 열람·응답·신고·검토 상태 포함 | BE-12 (#78) · 서호진 |
 | Should | 워커 | `POST /api/cameras/{camera_id}/heartbeat` | contracts 3.5 그대로. 카메라 끊김 알림의 입력 | BE-9 |
-| Should | U07 | `GET /api/me/settings`, `PATCH /api/me/settings` | 주의 알림 설정 (추가) | BE-4 알림 정책 |
+| Should | U07 | `GET /api/me/settings`, `PATCH /api/me/settings` | 주의 알림 설정 (추가) | BE-14 (#90) |
 | Should | U02 | `GET /api/me/home` | 내 세대 현황(카메라 수신 상태, 미확인 수, 최근 이벤트) (추가) | 작업 명세 미배정 · 서호진 |
 | Should | U04·A07 | 필드 `repeat_analysis` | 반복 이벤트 분석 결과 (아래 참고) | BE-11 |
 | Could | A02 | `GET /api/operator/dashboard` | 전체 현황(카메라 수신 상태, 미열람·검토 대기·미매핑 수) (추가) | 작업 명세 미배정 · 서호진 |
