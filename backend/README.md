@@ -173,7 +173,7 @@ com.villaguard
 ├─ user          건물·세대·사용자 엔티티, /api/me
 ├─ camera        카메라·감시영역·영역-세대 매핑 엔티티, 저장소(카메라 확인, 영역 행 잠금), 워커 카메라 설정 API
 ├─ event         이벤트·열람·응답·신고·판정 엔티티, 워커 이벤트 API(POST·PATCH /api/events)와 수신 서비스
-├─ notification  알림 작업(Outbox) 엔티티, 주민 알림 대상·5분 재발송 제한 판단
+├─ notification  알림 작업(Outbox) 엔티티, 주민 알림 대상·5분 재발송 제한 판단, 실제 의심 응답 운영자 알림 생성, 발송 작업자
 ├─ operator      운영자 API: 신고 목록(A08), 판정, 감시영역(A06), 카메라·세대 조회, 이벤트 조회·확인(A07)
 ├─ clip          클립 저장소(로컬·S3), 워커 클립 업로드 API, 재생 URL 발급, 로컬 재생 API(BE-9)
 ├─ telegram      텔레그램 연결 코드 엔티티
@@ -251,12 +251,12 @@ contracts 1.2·api-conventions 4장: API 시각은 ISO 8601 한국 시간 초 �
 
 ### 발송 작업자
 
-- `NotificationDispatcher`가 1초마다 `PENDING`이고 보낼 시각이 된 주민 알림(`RESIDENT_INTRUSION`)을 최대 20개 가져와 보냅니다. 오래된 `PENDING`도 보냅니다(D-10 v2.13). 이벤트 감지 시각(`started_at`)부터 24시간이 넘은 것만 보내지 않고 `FAILED`로 정리합니다(D-10 v2.14). 텔레그램이 꺼져 있으면 만들지 않고, 테스트는 `app.telegram.dispatcher-enabled: false`로 끕니다.
+- `NotificationDispatcher`가 1초마다 `PENDING`이고 보낼 시각이 된 알림을 최대 20개 가져와 보냅니다. 주민 알림(`RESIDENT_INTRUSION`)과 운영자 실제 의심 응답 알림(`OPERATOR_SUSPICIOUS`, BE-16, 아래 "운영자 알림" 절)이고, 카메라 중단·복구 알림은 아직 가져가지 않습니다. 오래된 `PENDING`도 보냅니다(D-10 v2.13). 이벤트 감지 시각(`started_at`)부터 24시간이 넘은 것만 보내지 않고 `FAILED`로 정리합니다(D-10 v2.14). 텔레그램이 꺼져 있으면 만들지 않고, 테스트는 `app.telegram.dispatcher-enabled: false`로 끕니다.
 
 | 단계 | 트랜잭션 (READ COMMITTED) | 내용 |
 |---|---|---|
 | 가져오기 | `SELECT ... FOR UPDATE SKIP LOCKED LIMIT 20` → `next_attempt_at` = 지금 + 2분(예약) → 커밋 | 다른 작업자가 잠근 행은 건너뜀. 예약한 행은 2분 동안 다시 안 잡힘 |
-| 발송 직전 확인 | 행마다. 이벤트 `started_at`과 `users.telegram_chat_id`를 다시 읽음 | 감지 후 24시간이 넘었으면 `FAILED`("감지 후 24시간 안에 보내지 못함"), 해제(NULL)면 `FAILED`("텔레그램 연결 해제됨"), 바뀌었으면 행의 `chat_id`를 현재 값으로. 둘 다 보내지 않았으므로 `attempt_count`는 그대로 |
+| 발송 직전 확인 | 행마다. 이벤트 `started_at`과, 주민 알림이면 `users.telegram_chat_id`를 다시 읽음 | 감지 후 24시간이 넘었으면 `FAILED`("감지 후 24시간 안에 보내지 못함", 운영자 알림도 같음). 주민 알림은 해제(NULL)면 `FAILED`("텔레그램 연결 해제됨"), 바뀌었으면 행의 `chat_id`를 현재 값으로. 운영자 알림은 행의 `chat_id`(만들 때의 설정값)로 보냄. `FAILED`는 보내지 않았으므로 `attempt_count`는 그대로 |
 | 보내기 | 트랜잭션 밖 | 문구는 보내기 직전 시각으로 만듦. 50ms 간격, 같은 채팅은 1초 간격 |
 | 결과 기록 | 행마다. `PENDING`이고 `next_attempt_at` = 예약 시각인 행만 | 예약이 풀려 다른 작업자가 다시 잡은 행이면 0행이라 덮어쓰지 않음 |
 
@@ -293,3 +293,38 @@ contracts 1.2·api-conventions 4장: API 시각은 ISO 8601 한국 시간 초 �
 - 요청은 신고 API의 `training_consent`처럼 `Boolean` + `@NotNull`로 받습니다. 필드가 없거나 `null`이면 `400` + `errors[caution_alert_enabled]`, boolean으로 읽을 수 없는 값(`"yes"` 등)은 JSON 변환 단계에서 `errors` 없는 `400`입니다. Jackson 기본 설정이라 `"true"`·`1` 같은 값은 boolean으로 바뀌어 통과합니다.
 - 세대는 확인하지 않습니다. 사용자 단위 값이고, 주민은 DB CHECK(`ck_users_role_unit`)로 세대가 항상 있습니다. 역할(RESIDENT)은 `SecurityConfig`가 `/api/me/**`에서 확인합니다.
 - 테스트: `AlertSettingsControllerTest`(응답 형식·검증·권한), `AlertSettingsApiDbTest`(저장, 텔레그램 연결 유지, 동시 연결과의 잠금, 켜고 끈 뒤 CAUTION 이벤트의 알림 작업)
+
+## 운영자 알림 (BE-16)
+
+주민이 U04에서 '실제 의심 상황이에요'(`SUSPICIOUS`)로 응답하면 운영자 텔레그램으로 알립니다. 같은 이벤트에서는 한 번만 보냅니다(D-06, D-10, architecture.md 흐름 B 4번). 코드는 `notification/OperatorAlertService`이고, 응답 저장(`EventResponseService.respond`)이 응답을 저장한 뒤 부릅니다. API 명세는 바뀌지 않습니다(api-conventions 8.1, 서버 내부 작업).
+
+| 단계 | 내용 |
+|---|---|
+| 만들기 | 응답 저장과 같은 트랜잭션에서 `notification` 행(`OPERATOR_SUSPICIOUS`, PENDING)을 만듦. `recipient_user_id`·`level`은 NULL, `dedup_key`는 `OPERATOR_SUSPICIOUS:<event_id>` (tables.md 3.13) |
+| 보내기 | 주민 알림과 같은 발송 작업자(위 "발송 작업자" 절). 재시도·장애 시 쉬기·같은 채팅 1초 간격·24시간 정리가 같음 |
+
+- **언제 만드나**: 저장한 응답이 `SUSPICIOUS`일 때만입니다. 처음이든 '잘 모르겠어요'에서 바꿨든 같습니다. 같은 이벤트에 운영자 알림 행이 이미 있으면 만들지 않으므로, `SUSPICIOUS` → `UNSURE` → `SUSPICIOUS`, 같은 세대 다른 사용자, 다른 세대의 응답도 모두 1회입니다. 오탐 신고(NORMAL)와 신고 뒤 응답(409)은 만들지 않습니다.
+- **동시 응답**: 응답 저장은 이벤트 행을 먼저 잠급니다(`SELECT ... FOR UPDATE`). 잠금을 기다린 요청은 앞 요청이 커밋한 알림 행을 보고 만들지 않습니다. 그래서 유니크 위반을 잡지 않고 행이 있는지 먼저 확인합니다. 키가 겹쳐 응답 저장이 롤백되는 일이 없습니다(tables.md 3.13).
+- **트랜잭션**: `onResponseSaved`는 `MANDATORY`라 트랜잭션 없이 부르면 예외입니다. 응답 저장이 실패하면 알림 행도 남지 않습니다.
+- 5분 재발송 제한(D-10)은 주민 알림 규칙이라 운영자 알림에는 적용하지 않습니다. 운영자 알림 행은 주민 알림의 5분 비교에도 들어가지 않습니다.
+- 테스트: `OperatorAlertDbTest`(만들기 규칙, 응답 저장을 거치는 흐름), `OperatorAlertDisabledDbTest`(설정이 비었을 때, 트랜잭션 밖 호출), `OperatorAlertConcurrencyDbTest`(동시 응답), `NotificationDispatchDbTest`(운영자 알림 발송), `NotificationMessageFormatterTest`(문구)
+
+문서에 근거가 없어 이 작업에서 정한 규칙 (결정 문서·화면 명세에 없음):
+
+- **수신처 설정이 비면 만들지 않음**: `TELEGRAM_OPERATOR_CHAT_ID`(`app.telegram.operator-chat-id`)가 비어 있으면 행을 만들지 않습니다. 응답 저장은 그대로 성공합니다. 설정은 앱이 시작할 때 한 번 읽습니다.
+- **발송 때 행의 chat_id 사용**: 주민 알림과 달리 보내기 직전에 수신처를 다시 읽지 않고, 만들 때 복사한 설정값으로 보냅니다. 설정은 재시작해야 바뀌어서 다시 읽을 이유가 적고, 행의 `chat_id`가 실제로 보낸 수신처로 남습니다. 운영자 채팅을 바꾸고 재시작해도 그 전에 만든 `PENDING` 행은 예전 채팅으로 갑니다.
+- **문구**: 일반 텍스트(parse_mode 없음)이고, 감지 시각은 주민 알림과 같은 표기(날짜가 다르면 날짜, 연도가 다르면 연도)입니다. 경과("N분 전")는 붙이지 않습니다. 응답은 감지 뒤 언제든 올 수 있어서 감지 기준 경과가 붙으면 응답이 오래된 것처럼 읽히기 때문입니다.
+
+    ```
+    주민 실제 의심 응답
+    201호 현관 · 23시 41분 감지
+    주민이 '실제 의심 상황이에요'로 응답했어요
+    운영자 웹: {FRONT_URL}/admin/?event={event_id}
+    ```
+
+- **링크 `/admin/?event=`**: 운영자 웹은 아직 `?event=`를 읽지 않아 지금은 첫 화면(오탐 신고 목록)이 열립니다. 운영자 웹이 읽게 되면 그 이벤트가 바로 열립니다(FE 후속).
+
+한계:
+
+- **24시간 규칙**: 발송 작업자의 24시간 정리는 감지 시각(`started_at`) 기준이라 운영자 알림에도 같이 적용됩니다. 주민은 신고 전까지 언제든 응답할 수 있으므로, 감지 후 24시간이 지나서 들어온 '실제 의심' 응답은 행이 만들어지지만 처음 발송 직전 확인에서 `FAILED`("감지 후 24시간 안에 보내지 못함")가 되어 운영자에게 가지 않습니다. 이벤트당 1회라 그 뒤 다시 '실제 의심'을 보내도 새로 만들지 않습니다.
+- 예전 버전(운영자 알림을 모르는 앱)으로 되돌리면 그 앱의 발송 작업자는 `RESIDENT_INTRUSION`만 가져가서 운영자 알림 행은 `PENDING`으로 남습니다. 다시 올리면 나가고, 감지 후 24시간이 지났으면 `FAILED`입니다. 스키마 변경은 없습니다(V1에 type·CHECK가 있음).
