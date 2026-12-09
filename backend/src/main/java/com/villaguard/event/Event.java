@@ -26,7 +26,7 @@ import org.hibernate.generator.EventType;
  * <li>대상 세대는 저장하지 않고 zone → zone_unit으로 정한다 (D-05)</li>
  * <li>클립 상태는 컬럼이 없고 clip_key·clip_deleted_at으로 계산한다 ({@link #getClipStatus()})</li>
  * </ul>
- * 수신·종료(BE-4), 클립 저장(BE-9), 운영자 확인(BE-8)에서 상태를 바꾸는 메서드를 추가한다.
+ * 수신·종료(BE-4), 클립 저장(BE-9), 운영자 확인(BE-8), 클립 보관 만료(BE-19)에서 상태를 바꾸는 메서드를 추가한다.
  */
 @Entity
 @Table(name = "event")
@@ -200,6 +200,25 @@ public class Event extends AssignedIdEntity<String> {
 		this.clipSizeBytes = clipSizeBytes;
 		this.clipUploadedAt = uploadedAt;
 		this.clipDeletedAt = null;
+	}
+
+	/**
+	 * 보관 기간이 끝나 파일을 지워야 하는 클립인지 ([Should] 30일 삭제, D-11, BE-19).
+	 * 클립이 있고, 아직 지우지 않았고, 업로드 시각이 cutoff 이전이면 true.
+	 * 대상을 고른 뒤 다시 올라온 클립은 업로드 시각이 새로워져서 false가 된다.
+	 *
+	 * @param cutoff 지금 − 보관 기간
+	 */
+	public boolean isClipRetentionExpired(LocalDateTime cutoff) {
+		return this.clipKey != null && this.clipDeletedAt == null && !this.clipUploadedAt.isAfter(cutoff);
+	}
+
+	/**
+	 * 보관 기간이 끝나 저장소의 클립 파일을 지웠음을 기록한다 ([Should] 30일 삭제, D-11, BE-19).
+	 * 행과 clip_key·업로드 정보는 남긴다(tables.md 3.3 "행은 남김"). 클립 상태는 EXPIRED가 된다
+	 */
+	public void markClipDeleted(LocalDateTime deletedAt) {
+		this.clipDeletedAt = deletedAt;
 	}
 
 	/** 클립 상태 (openapi ClipStatus). 보관 만료가 업로드 여부보다 먼저다 */

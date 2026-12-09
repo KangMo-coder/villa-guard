@@ -10,6 +10,9 @@ app:
       dir: ${java.io.tmpdir}/villa-guard-test-clips
       signing-secret: test-only-clip-url-secret-0123456789abcdef
       public-base-url: http://localhost:8080
+    retention:
+      # 1시간마다 도는 삭제 작업은 끔. 클립 30일 삭제 테스트는 ClipRetentionService를 직접 부름
+      enabled: false
   telegram:
     # 텔레그램을 켠 DB 테스트(TelegramDbTestSupport)에서도 실제 Bot API로 polling·발송하지 않게 끈다
     # (발송 작업자는 NotificationDispatchDbTest가 직접 만들어 부른다)
