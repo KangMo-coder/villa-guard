@@ -15,7 +15,7 @@ function LevelBadge({ level }) {
   return <span className={`badge ${style}`}>{label(level)}</span>
 }
 
-function EventDetail({ id, onChange }) {
+function EventDetail({ id, onChange, onLinkNotFound }) {
   const [detail, setDetail] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -24,9 +24,16 @@ function EventDetail({ id, onChange }) {
   const [reload, setReload] = useState(0)
   useEffect(() => {
     const controller = new AbortController()
-    api.detail(id, controller.signal).then((result) => { setDetail(result); onChange(result) }).catch((e) => { if (e.name !== 'AbortError') setError(errorMessage(e)) })
+    api.detail(id, controller.signal).then((result) => { setDetail(result); onChange(result) }).catch((e) => {
+      if (controller.signal.aborted || e.name === 'AbortError') return
+      if (e.status === 404 && onLinkNotFound) {
+        onLinkNotFound()
+        return
+      }
+      setError(errorMessage(e))
+    })
     return () => controller.abort()
-  }, [id, reload, onChange])
+  }, [id, reload, onChange, onLinkNotFound])
   async function check() {
     setBusy(true); setError('')
     try { await api.check(id); setReload((n) => n + 1) } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
@@ -173,7 +180,7 @@ function ReportRow({ item, onSelect }) {
   )
 }
 
-export default function Events({ mode }) {
+export default function Events({ mode, eventId = null, onLinkNotFound }) {
   const reports = mode === 'reports'
   const [applied, setApplied] = useState(initialFilters)
   const [quick, setQuick] = useState('all')
@@ -185,12 +192,12 @@ export default function Events({ mode }) {
   const [indexError, setIndexError] = useState('')
   const [indexRevision, setIndexRevision] = useState(0)
   const indexChanges = useRef(null)
-  const [selected, setSelected] = useState(null)
+  const [selected, setSelected] = useState(eventId)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [moreError, setMoreError] = useState('')
-  const autoSelect = useRef(!reports)
+  const autoSelect = useRef(!reports && !eventId)
   const moreLock = useRef(false)
   const selectedReportStatus = useRef(null)
   const detailPanel = useRef(null)
@@ -491,7 +498,12 @@ export default function Events({ mode }) {
             {selected ? (
               <>
                 <div className="event-detail-actions"><button type="button" onClick={closeDetail}>목록으로</button></div>
-                <EventDetail key={selected} id={selected} onChange={syncDetail} />
+                <EventDetail
+                  key={selected}
+                  id={selected}
+                  onChange={syncDetail}
+                  onLinkNotFound={selected === eventId ? onLinkNotFound : undefined}
+                />
               </>
             ) : (
               <div className="empty">
