@@ -55,7 +55,7 @@ spring:
   task:
     scheduling:
       pool:
-        # @Scheduled 스레드: 알림 발송 작업자 + 카메라 끊김 점검 + 클립 30일 삭제(1시간마다, 짧게 끝남) (SchedulingConfig)
+        # @Scheduled 스레드: 알림 발송 작업자 + 카메라 끊김 점검 + 클립 30일 삭제(1시간마다, 보통 짧게 끝나지만 S3 장애 때는 건마다 최대 10초씩 길어질 수 있음) (SchedulingConfig)
         size: 2
 
 app:

@@ -31,6 +31,9 @@ import org.springframework.mock.web.MockMultipartFile;
  * 주기 작업은 application-test.yml에서 off로 두고 서비스를 직접 부른다. 시계는 앱의 Clock(실제 시각)이고, 테스트 이벤트의
  * 업로드 시각을 지금보다 31일·29일 앞으로 넣어 보관 기간(30일) 안팎을 만든다. 샘플 시드 이벤트의 클립은 시드를 적용한
  * 때(테스트 컨테이너 기동) 기준 하루 안이라 대상이 되지 않는다.
+ * <p>
+ * 삭제 건수 같은 DB 전체 결과는 비교하지 않고 테스트 이벤트의 파일·clip_deleted_at만 확인한다. 다른 테스트가 30일 지난
+ * 클립을 남겨도 깨지지 않게 (#109 호진님 리뷰)
  */
 @Testcontainers(disabledWithoutDocker = true)
 class ClipRetentionDbTest extends WorkerApiDbTestSupport {
@@ -43,6 +46,13 @@ class ClipRetentionDbTest extends WorkerApiDbTestSupport {
 
 	@Autowired
 	private EventRepository eventRepository;
+
+	/** 신고·응답 행을 먼저 지운다. 이벤트는 부모 클래스(WorkerApiDbTestSupport)가 이 메서드 뒤에 지운다 */
+	@AfterEach
+	void deleteTestReports() {
+		this.jdbc.update("DELETE FROM fp_report WHERE event_id LIKE ?", TEST_ID_PREFIX + "%");
+		this.jdbc.update("DELETE FROM user_response WHERE event_id LIKE ?", TEST_ID_PREFIX + "%");
+	}
 
 	@AfterEach
 	void deleteTestClips() throws IOException {
@@ -78,6 +88,15 @@ class ClipRetentionDbTest extends WorkerApiDbTestSupport {
 		}
 	}
 
+	/** resident201(user 3)의 NORMAL 응답과 오탐 신고를 넣는다 (ResidentEventFixture.report와 같은 방식) */
+	private void report(String eventId, String status) {
+		this.jdbc.update("INSERT INTO user_response (event_id, user_id, response, created_at) VALUES (?, 3, 'NORMAL', NOW())",
+				eventId);
+		Long responseId = this.jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
+		this.jdbc.update("INSERT INTO fp_report (event_id, response_id, reason, status, created_at) "
+				+ "VALUES (?, ?, 'OTHER', ?, NOW())", eventId, responseId, status);
+	}
+
 	private Path fileOf(String eventId) {
 		return this.clipProperties.local().dirPath().resolve(ClipStorage.clipKey(eventId));
 	}
@@ -100,9 +119,8 @@ class ClipRetentionDbTest extends WorkerApiDbTestSupport {
 		clipUploadedAt(kept, now().minusDays(29), true);
 		LocalDateTime before = now();
 
-		ClipRetentionService.Result result = this.service.deleteExpired();
+		this.service.deleteExpired();
 
-		assertThat(result).isEqualTo(new ClipRetentionService.Result(1, 0, 0));
 		assertThat(Files.exists(fileOf(expired))).isFalse();
 		Map<String, Object> row = clipRow(expired);
 		assertThat(row.get("clip_key")).isEqualTo("clips/" + expired + ".mp4");
@@ -116,17 +134,17 @@ class ClipRetentionDbTest extends WorkerApiDbTestSupport {
 	}
 
 	@Test
-	@DisplayName("한 번 지운 클립은 다시 대상이 되지 않는다 (두 번째 실행은 0건, 삭제 시각 그대로)")
+	@DisplayName("한 번 지운 클립은 다시 대상이 되지 않는다 (두 번째 실행 뒤에도 삭제 시각 그대로, 대상 목록에 없음)")
 	void runsOnlyOnce() throws Exception {
 		String id = createEvent(953);
 		clipUploadedAt(id, now().minusDays(40), true);
 		this.service.deleteExpired();
 		Object deletedAt = clipRow(id).get("clip_deleted_at");
 
-		ClipRetentionService.Result second = this.service.deleteExpired();
+		this.service.deleteExpired();
 
-		assertThat(second.total()).isZero();
 		assertThat(clipRow(id).get("clip_deleted_at")).isEqualTo(deletedAt);
+		assertThat(this.service.previewExpired().sampleIds()).doesNotContain(id);
 	}
 
 	@Test
@@ -134,9 +152,8 @@ class ClipRetentionDbTest extends WorkerApiDbTestSupport {
 	void eventWithoutClipIsIgnored() throws Exception {
 		String id = createEvent(954);
 
-		ClipRetentionService.Result result = this.service.deleteExpired();
+		this.service.deleteExpired();
 
-		assertThat(result.total()).isZero();
 		Map<String, Object> row = clipRow(id);
 		assertThat(row.get("clip_key")).isNull();
 		assertThat(row.get("clip_deleted_at")).isNull();
@@ -148,9 +165,8 @@ class ClipRetentionDbTest extends WorkerApiDbTestSupport {
 		String id = createEvent(955);
 		clipUploadedAt(id, now().minusDays(31), false);
 
-		ClipRetentionService.Result result = this.service.deleteExpired();
+		this.service.deleteExpired();
 
-		assertThat(result.deleted()).isEqualTo(1);
 		assertThat(clipRow(id).get("clip_deleted_at")).isNotNull();
 	}
 
@@ -166,9 +182,8 @@ class ClipRetentionDbTest extends WorkerApiDbTestSupport {
 			.param("clip_started_at", "2026-10-01T09:59:55+09:00")
 			.param("clip_ended_at", "2026-10-01T10:00:30+09:00")
 			.header(WorkerApiKeyFilter.HEADER, WORKER_KEY)).andExpect(status().isCreated());
-		ClipRetentionService.Result result = this.service.deleteExpired();
+		this.service.deleteExpired();
 
-		assertThat(result.total()).isZero();
 		assertThat(Files.exists(fileOf(id))).isTrue();
 		assertThat(clipRow(id).get("clip_deleted_at")).isNull();
 		assertThat(this.eventRepository.findById(id).orElseThrow().getClipStatus()).isEqualTo(ClipStatus.READY);
@@ -184,11 +199,31 @@ class ClipRetentionDbTest extends WorkerApiDbTestSupport {
 
 		ClipRetentionService.Preview preview = this.service.previewExpired();
 
-		assertThat(preview.count()).isEqualTo(1);
-		assertThat(preview.sampleIds()).containsExactly(expired);
+		assertThat(preview.count()).isGreaterThanOrEqualTo(1);
+		assertThat(preview.sampleIds()).contains(expired).doesNotContain(kept);
 		assertThat(Files.exists(fileOf(expired))).isTrue();
 		assertThat(clipRow(expired).get("clip_deleted_at")).isNull();
 		assertThat(this.eventRepository.findById(expired).orElseThrow().getClipStatus()).isEqualTo(ClipStatus.READY);
+	}
+
+	@Test
+	@DisplayName("확인 모드: 삭제 대상 중 판정 대기(PENDING) 신고가 걸린 건수를 센다. 판정이 끝난 신고·대상이 아닌 이벤트의 신고는 빼고")
+	void previewCountsPendingReports() throws Exception {
+		String pending = createEvent(961);
+		String reviewed = createEvent(962);
+		String recent = createEvent(963);
+		clipUploadedAt(pending, now().minusDays(31), false);
+		clipUploadedAt(reviewed, now().minusDays(31), false);
+		clipUploadedAt(recent, now().minusDays(29), false);
+		long before = this.service.previewExpired().pendingReports();
+		report(pending, "PENDING");
+		report(reviewed, "REVIEWED");
+		report(recent, "PENDING");
+
+		ClipRetentionService.Preview preview = this.service.previewExpired();
+
+		// 다른 테스트가 남긴 행에 흔들리지 않게 늘어난 만큼만 본다
+		assertThat(preview.pendingReports() - before).isEqualTo(1);
 	}
 
 }

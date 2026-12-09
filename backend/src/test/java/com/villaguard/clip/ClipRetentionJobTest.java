@@ -47,13 +47,13 @@ class ClipRetentionJobTest {
 	@DisplayName("dry-run: 대상만 세서 로그로 남기고 지우지 않는다 (0건이어도 남김)")
 	void dryRunOnlyPreviews(CapturedOutput output) {
 		given(this.service.previewExpired()).willReturn(
-				new ClipRetentionService.Preview(3, LocalDateTime.of(2026, 11, 9, 15, 0), List.of("ev-1", "ev-2", "ev-3")));
+				new ClipRetentionService.Preview(3, 1, LocalDateTime.of(2026, 11, 9, 15, 0), List.of("ev-1", "ev-2", "ev-3")));
 
 		job(Mode.DRY_RUN).run();
 
 		verify(this.service).previewExpired();
 		verify(this.service, never()).deleteExpired();
-		assertThat(output).contains("[확인 모드] 클립 보관 만료 대상 3건 (2026-11-09T15:00 이전 업로드)")
+		assertThat(output).contains("[확인 모드] 클립 보관 만료 대상 3건 (2026-11-09T15:00 이전 업로드, 판정 대기 신고 1건)")
 			.contains("event_id=[ev-1, ev-2, ev-3]")
 			.contains("지우지 않음");
 	}

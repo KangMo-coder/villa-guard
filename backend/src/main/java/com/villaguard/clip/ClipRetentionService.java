@@ -9,6 +9,8 @@ import java.util.List;
 
 import com.villaguard.event.Event;
 import com.villaguard.event.EventRepository;
+import com.villaguard.event.FpReportRepository;
+import com.villaguard.event.ReportStatus;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -27,7 +29,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * <li>한 건씩 짧은 트랜잭션: 이벤트 행을 잠그고(FOR UPDATE, 업로드·판정·응답과 같은 방식) 조건을 다시 확인한 뒤
  * 저장소 파일을 지우고 clip_deleted_at을 기록한다. 대상을 고른 뒤 다시 올라온 클립은 업로드 시각이 새로워져 건너뛴다</li>
  * <li>파일을 먼저 지우고 기록한다. 기록이 실패하면 다음 실행에서 다시 대상이 되고, 없는 파일 삭제는 오류가 아니라서 안전하다.
- * 반대로 기록을 먼저 하면 파일 삭제가 실패했을 때 파일이 남은 채 다시는 대상이 되지 않는다(개인정보, architecture 339줄)</li>
+ * 반대로 기록을 먼저 하면 파일 삭제가 실패했을 때 파일이 남은 채 다시는 대상이 되지 않는다(D-11 개인정보, architecture 9장)</li>
  * <li>저장소 오류는 그 건만 롤백하고 다음 건으로 넘어간다. 다음 실행에서 다시 시도한다</li>
  * </ol>
  * 이벤트 행과 clip_key는 남긴다(tables.md 3.3 "행은 남김"). 클립 상태는 EXPIRED가 되어 재생 URL이 나가지 않고 내보내기에서도 빠진다.
@@ -46,6 +48,8 @@ public class ClipRetentionService {
 
 	private final EventRepository eventRepository;
 
+	private final FpReportRepository fpReportRepository;
+
 	private final ClipStorage storage;
 
 	private final ClipRetentionProperties properties;
@@ -54,10 +58,12 @@ public class ClipRetentionService {
 
 	private final TransactionTemplate transactionTemplate;
 
-	public ClipRetentionService(EventRepository eventRepository, ClipStorage storage,
-			ClipRetentionProperties properties, Clock clock, PlatformTransactionManager transactionManager) {
+	public ClipRetentionService(EventRepository eventRepository, FpReportRepository fpReportRepository,
+			ClipStorage storage, ClipRetentionProperties properties, Clock clock,
+			PlatformTransactionManager transactionManager) {
 		properties.validate();
 		this.eventRepository = eventRepository;
+		this.fpReportRepository = fpReportRepository;
 		this.storage = storage;
 		this.properties = properties;
 		this.clock = clock;
@@ -65,15 +71,20 @@ public class ClipRetentionService {
 	}
 
 	/**
-	 * 확인 모드: 보관 기간이 지난 클립이 몇 건인지와 오래된 순 앞 10건의 이벤트 id만 돌려준다.
-	 * 파일 삭제·clip_deleted_at 기록·행 잠금은 하지 않는다 (12/8 원모님 요청, S3 삭제는 되돌릴 수 없어서 먼저 확인).
+	 * 확인 모드: 보관 기간이 지난 클립이 몇 건인지, 그중 아직 판정되지 않은 오탐 신고가 걸린 건수, 오래된 순 앞 10건의
+	 * 이벤트 id만 돌려준다. 파일 삭제·clip_deleted_at 기록·행 잠금은 하지 않는다 (12/8 원모님 요청, S3 삭제는 되돌릴 수 없어서 먼저 확인).
+	 * 판정 대기 신고 건수는 지워지면 운영자도 클립을 볼 수 없어서(#109 원모님 리뷰) 켜기 전에 먼저 판정하도록 알려 주려는 것
 	 */
 	public Preview previewExpired() {
 		LocalDateTime cutoff = cutoff(now());
 		long count = this.eventRepository.countClipRetentionTargets(cutoff);
-		List<String> sampleIds = (count == 0) ? List.of()
-				: this.eventRepository.findClipRetentionTargetIds(cutoff, PageRequest.of(0, PREVIEW_SAMPLE_SIZE));
-		return new Preview(count, cutoff, sampleIds);
+		if (count == 0) {
+			return new Preview(0, 0, cutoff, List.of());
+		}
+		long pendingReports = this.fpReportRepository.countOnClipRetentionTargets(ReportStatus.PENDING, cutoff);
+		List<String> sampleIds = this.eventRepository.findClipRetentionTargetIds(cutoff,
+				PageRequest.of(0, PREVIEW_SAMPLE_SIZE));
+		return new Preview(count, pendingReports, cutoff, sampleIds);
 	}
 
 	/**
@@ -151,10 +162,11 @@ public class ClipRetentionService {
 	 * 확인 모드 결과.
 	 *
 	 * @param count 지금 삭제 대상인 클립 건수 (실제 삭제 모드면 한 번에 batch-size개씩 지움)
+	 * @param pendingReports 그중 아직 판정되지 않은(PENDING) 오탐 신고가 걸린 건수. 지워지면 운영자도 클립을 볼 수 없음
 	 * @param cutoff 이 시각 이하에 업로드한 클립이 대상
 	 * @param sampleIds 오래된 순 앞 10건의 이벤트 id
 	 */
-	public record Preview(long count, LocalDateTime cutoff, List<String> sampleIds) {
+	public record Preview(long count, long pendingReports, LocalDateTime cutoff, List<String> sampleIds) {
 
 	}
 

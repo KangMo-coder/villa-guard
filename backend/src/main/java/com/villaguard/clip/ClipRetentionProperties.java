@@ -11,7 +11,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * 실제 삭제(DELETE)로 바꾼다 (12/8 원모님 요청).
  *
  * @param mode 작업 모드. 환경 변수 CLIP_RETENTION_MODE = off(기본) · dry-run · delete. 값이 비어 있으면 off, 다른 값이면 기동하지 않는다
- * @param period 보관 기간. 클립 업로드 시각(clip_uploaded_at)부터 센다. 기본 30일(architecture 95줄 "30일, 잠정")
+ * @param period 보관 기간. 클립 업로드 시각(clip_uploaded_at)부터 센다. 기본 30일(D-11, architecture 3장 클립 저장소 "30일, 잠정")
  * @param batchSize 한 번 돌 때 지우는 최대 건수. 남은 것은 다음 실행(1시간 뒤)에 지운다
  */
 @ConfigurationProperties("app.clip.retention")
