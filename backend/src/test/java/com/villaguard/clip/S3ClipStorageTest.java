@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 
@@ -118,7 +119,7 @@ class S3ClipStorageTest {
 	}
 
 	@Test
-	@DisplayName("삭제: 버킷·키로 DeleteObject")
+	@DisplayName("삭제: 버킷·키로 DeleteObject, 요청 시간 제한 10초 (잠금을 오래 쥐지 않게, BE-19)")
 	void delete() {
 		this.storage.delete(KEY);
 
@@ -126,6 +127,8 @@ class S3ClipStorageTest {
 		verify(this.client).deleteObject(request.capture());
 		assertThat(request.getValue().bucket()).isEqualTo(BUCKET);
 		assertThat(request.getValue().key()).isEqualTo(KEY);
+		assertThat(request.getValue().overrideConfiguration().orElseThrow().apiCallTimeout())
+			.contains(Duration.ofSeconds(10));
 	}
 
 	@Test

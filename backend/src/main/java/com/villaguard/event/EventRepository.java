@@ -2,6 +2,7 @@ package com.villaguard.event;
 
 import java.time.LocalDateTime;
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 import com.villaguard.camera.ZoneType;
@@ -92,5 +93,21 @@ public interface EventRepository extends JpaRepository<Event, String> {
 			@Param("to") LocalDateTime to, @Param("levels") Collection<EventLevel> levels,
 			@Param("actions") Collection<EventAction> actions, @Param("viewed") Boolean viewed,
 			@Param("viewerId") Long viewerId, Pageable pageable);
+
+	/**
+	 * [Should] 클립 30일 삭제 대상 id (D-11, BE-19). 업로드 시각이 cutoff 이전이고 아직 지우지 않은 클립을 오래된 순으로.
+	 * clip_key와 clip_uploaded_at은 함께만 있어서(ck_event_clip_pair) 업로드 시각 조건이 곧 "클립 있음"이다.
+	 * 인덱스: idx_event_clip_retention (clip_deleted_at, clip_uploaded_at). 개수는 Pageable로 자른다(count 쿼리 없음)
+	 */
+	@Query("""
+			select e.id from Event e
+			where e.clipDeletedAt is null and e.clipUploadedAt <= :cutoff
+			order by e.clipUploadedAt
+			""")
+	List<String> findClipRetentionTargetIds(@Param("cutoff") LocalDateTime cutoff, Pageable pageable);
+
+	/** [Should] 클립 30일 삭제 대상 건수 (BE-19 확인 모드 로그용). 조건은 {@link #findClipRetentionTargetIds}와 같다 */
+	@Query("select count(e) from Event e where e.clipDeletedAt is null and e.clipUploadedAt <= :cutoff")
+	long countClipRetentionTargets(@Param("cutoff") LocalDateTime cutoff);
 
 }
