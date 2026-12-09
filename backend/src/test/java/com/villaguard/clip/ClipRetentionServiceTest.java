@@ -61,7 +61,7 @@ class ClipRetentionServiceTest {
 		this.storage = mock(ClipStorage.class);
 		Clock clock = Clock.fixed(NOW.atZone(KstTime.ZONE).toInstant(), KstTime.ZONE);
 		this.service = new ClipRetentionService(this.eventRepository, this.storage,
-				new ClipRetentionProperties(null, null), clock, mock(PlatformTransactionManager.class));
+				new ClipRetentionProperties(null, null, null), clock, mock(PlatformTransactionManager.class));
 	}
 
 	/** 클립을 uploadedAt에 올린 이벤트 */
@@ -183,7 +183,7 @@ class ClipRetentionServiceTest {
 	@DisplayName("보관 기간·건수 설정을 그대로 쓴다")
 	void customPeriodAndBatchSize() {
 		ClipRetentionService custom = new ClipRetentionService(this.eventRepository, this.storage,
-				new ClipRetentionProperties(Duration.ofDays(7), 5),
+				new ClipRetentionProperties(null, Duration.ofDays(7), 5),
 				Clock.fixed(NOW.atZone(KstTime.ZONE).toInstant(), KstTime.ZONE), mock(PlatformTransactionManager.class));
 		given(this.eventRepository.findClipRetentionTargetIds(any(), any())).willReturn(List.of());
 
@@ -191,6 +191,34 @@ class ClipRetentionServiceTest {
 
 		verify(this.eventRepository).findClipRetentionTargetIds(NOW_SECONDS.minusDays(7), PageRequest.of(0, 5));
 		verify(this.eventRepository, never()).findByIdForUpdate(anyString());
+	}
+
+	@Test
+	@DisplayName("확인 모드: 대상 건수와 앞 10건 id만 돌려주고, 행을 잠그거나 파일을 지우거나 기록하지 않는다")
+	void previewDoesNotDelete() throws IOException {
+		given(this.eventRepository.countClipRetentionTargets(CUTOFF)).willReturn(250L);
+		given(this.eventRepository.findClipRetentionTargetIds(CUTOFF, PageRequest.of(0, 10)))
+			.willReturn(List.of(ID_1, ID_2));
+
+		ClipRetentionService.Preview preview = this.service.previewExpired();
+
+		assertThat(preview.count()).isEqualTo(250L);
+		assertThat(preview.cutoff()).isEqualTo(CUTOFF);
+		assertThat(preview.sampleIds()).containsExactly(ID_1, ID_2);
+		verify(this.eventRepository, never()).findByIdForUpdate(anyString());
+		verify(this.storage, never()).delete(anyString());
+	}
+
+	@Test
+	@DisplayName("확인 모드: 대상이 없으면 id 조회도 하지 않는다")
+	void previewEmpty() {
+		given(this.eventRepository.countClipRetentionTargets(any())).willReturn(0L);
+
+		ClipRetentionService.Preview preview = this.service.previewExpired();
+
+		assertThat(preview.count()).isZero();
+		assertThat(preview.sampleIds()).isEmpty();
+		verify(this.eventRepository, never()).findClipRetentionTargetIds(any(), any());
 	}
 
 }

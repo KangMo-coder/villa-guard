@@ -28,7 +28,7 @@ import org.springframework.mock.web.MockMultipartFile;
 /**
  * 클립 30일 삭제를 실제 MySQL·로컬 저장소까지 통과시켜 확인한다 (BE-19, D-11).
  * <p>
- * 주기 작업은 application-test.yml에서 꺼 두고 서비스를 직접 부른다. 시계는 앱의 Clock(실제 시각)이고, 테스트 이벤트의
+ * 주기 작업은 application-test.yml에서 off로 두고 서비스를 직접 부른다. 시계는 앱의 Clock(실제 시각)이고, 테스트 이벤트의
  * 업로드 시각을 지금보다 31일·29일 앞으로 넣어 보관 기간(30일) 안팎을 만든다. 샘플 시드 이벤트의 클립은 시드를 적용한
  * 때(테스트 컨테이너 기동) 기준 하루 안이라 대상이 되지 않는다.
  */
@@ -172,6 +172,23 @@ class ClipRetentionDbTest extends WorkerApiDbTestSupport {
 		assertThat(Files.exists(fileOf(id))).isTrue();
 		assertThat(clipRow(id).get("clip_deleted_at")).isNull();
 		assertThat(this.eventRepository.findById(id).orElseThrow().getClipStatus()).isEqualTo(ClipStatus.READY);
+	}
+
+	@Test
+	@DisplayName("확인 모드: 31일 전 업로드만 대상으로 세고, 파일과 clip_deleted_at은 그대로 둔다")
+	void previewKeepsEverything() throws Exception {
+		String expired = createEvent(957);
+		String kept = createEvent(958);
+		clipUploadedAt(expired, now().minusDays(31), true);
+		clipUploadedAt(kept, now().minusDays(29), true);
+
+		ClipRetentionService.Preview preview = this.service.previewExpired();
+
+		assertThat(preview.count()).isEqualTo(1);
+		assertThat(preview.sampleIds()).containsExactly(expired);
+		assertThat(Files.exists(fileOf(expired))).isTrue();
+		assertThat(clipRow(expired).get("clip_deleted_at")).isNull();
+		assertThat(this.eventRepository.findById(expired).orElseThrow().getClipStatus()).isEqualTo(ClipStatus.READY);
 	}
 
 }

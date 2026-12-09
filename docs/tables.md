@@ -205,7 +205,7 @@
 | clip_started_at / clip_ended_at | DATETIME | | `started_at − 5초` / `ended_at + 5초` |
 | clip_size_bytes | INT | | 50MB 초과는 업로드 단계에서 413 |
 | clip_uploaded_at | DATETIME | | `clip_key`와 함께만 존재 (CHECK). 재업로드 시 덮어씀 |
-| clip_deleted_at | DATETIME | | [Should] 30일 보관 후 파일을 지운 시각. 행과 `clip_key`는 남김 (D-11). 1시간마다 도는 작업이 `clip_uploaded_at`부터 30일이 지난 클립을 지우고 기록(BE-19). 다시 올리면 NULL로 돌아감 |
+| clip_deleted_at | DATETIME | | [Should] 30일 보관 후 파일을 지운 시각. 행과 `clip_key`는 남김 (D-11). 1시간마다 도는 작업이 `clip_uploaded_at`부터 30일이 지난 클립을 지우고 기록(BE-19, `CLIP_RETENTION_MODE=delete`일 때만. 기본 `off`). 다시 올리면 NULL로 돌아감 |
 | operator_checked_at / operator_checked_by | DATETIME / BIGINT | FK → users | 운영자 확인. 주민 확인 상태와 별도 (D-08, A07). 둘이 함께 존재 |
 | updated_at | DATETIME | NN | |
 
@@ -409,7 +409,7 @@ ORDER BY v.created_at;
 
 | 버전 | 일자 | 내용 | 작성 |
 |---|---|---|---|
-| v0.11 | 2026-12-08 | BE-19 클립 30일 삭제 반영: 3.8 `clip_deleted_at` 기록 주체·기준 시각(`clip_uploaded_at`)·`clip_key` 유지, 4장 삭제 대상 행의 작업 ID. 스키마 변경 없음 | 남주연 |
+| v0.11 | 2026-12-09 | BE-19 클립 30일 삭제 반영: 3.8 `clip_deleted_at` 기록 주체·기준 시각(`clip_uploaded_at`)·`clip_key` 유지·모드(기본 off), 4장 삭제 대상 행의 작업 ID. 스키마 변경 없음 | 남주연 |
 | v0.10 | 2026-12-03 | BE-14 U07 주의 알림 설정 반영: 3.3 `caution_alert_enabled`를 바꾸는 API(`PATCH /api/me/settings`)와 알림 대상과의 관계. 스키마 변경 없음 | 서호진 |
 | v0.9 | 2026-11-26 | BE-13 등급 상향 반영: 3.13 `level`(V2, CHECK는 V3)·`dedup_key` 등급 접미사·5분 비교는 알림 등급·사용자당 등급별 최대 1행·상향 잠금 순서·발송 문구 등급, 1.2·3.8·4장 같은 내용·level이 NULL인 행은 이벤트 등급으로 5분 비교 | 서호진 |
 | v0.8 | 2026-11-10 | BE-10 반영: 1.1 A1·A2와 2장 설계 전제를 영역–세대 N:M 기준으로(응답·확인은 세대 단위, 신고는 이벤트당 1건, #79 리뷰), 3.9 열람 기록 방식(ON DUPLICATE KEY UPDATE, 잠금 조회) | 남주연 |

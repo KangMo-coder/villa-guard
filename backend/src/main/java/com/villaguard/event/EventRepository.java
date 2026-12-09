@@ -106,4 +106,8 @@ public interface EventRepository extends JpaRepository<Event, String> {
 			""")
 	List<String> findClipRetentionTargetIds(@Param("cutoff") LocalDateTime cutoff, Pageable pageable);
 
+	/** [Should] 클립 30일 삭제 대상 건수 (BE-19 확인 모드 로그용). 조건은 {@link #findClipRetentionTargetIds}와 같다 */
+	@Query("select count(e) from Event e where e.clipDeletedAt is null and e.clipUploadedAt <= :cutoff")
+	long countClipRetentionTargets(@Param("cutoff") LocalDateTime cutoff);
+
 }

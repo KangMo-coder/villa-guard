@@ -101,7 +101,7 @@ SPRING_PROFILES_ACTIVE=local ./gradlew bootRun         # Windows PowerShell: $en
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME` | **선택.** 시연용 봇의 토큰과 사용자 이름. 둘 중 하나라도 없으면 텔레그램 꺼짐(앱은 기동, 연결 시작은 503). 아래 "텔레그램 (BE-9)" |
 | `FRONT_URL` | **선택.** 주민 웹 주소(알림 링크). 텔레그램을 켜면 필수(없으면 기동 실패) |
 | `TELEGRAM_OPERATOR_CHAT_ID` | **선택.** 운영자 알림 수신처. 비우면 운영자 알림을 만들지 않음 |
-| `CLIP_RETENTION_ENABLED` | **선택.** 클립 30일 삭제 작업(BE-19). 없으면 `true`. `false`면 작업을 만들지 않음(기존 클립을 남겨야 할 때). 키를 두고 값을 비우면 꺼짐으로 읽히므로 `true`·`false` 중 하나를 씀 |
+| `CLIP_RETENTION_MODE` | **선택.** 클립 30일 삭제 작업 모드(BE-19). `off`(기본, 없거나 비어 있어도 off) · `dry-run`(대상만 로그) · `delete`(실제 삭제). S3 삭제는 되돌릴 수 없어서 `dry-run`으로 먼저 확인하고 `delete`로 켬. 다른 값이면 기동하지 않음 |
 
 배포에서도 기동할 때 Flyway가 스키마와 기본 시드를 적용합니다(`spring.flyway.enabled: true`가 기본값). 그래서 DB에 연결되지 않으면 앱이 뜨지 않고, `DB_USER` 계정에는 `villa_guard`의 테이블 생성·변경 권한이 필요합니다(앱 계정 하나로 운영, #61 리뷰).
 
@@ -168,15 +168,25 @@ SPRING_PROFILES_ACTIVE=local ./gradlew bootRun         # Windows PowerShell: $en
 
 ### 클립 30일 삭제 (BE-19)
 
-`ClipRetentionJob`이 1시간마다(기동 5분 뒤 처음) `ClipRetentionService.deleteExpired()`를 부릅니다.
+`ClipRetentionJob`이 1시간마다(기동 5분 뒤 처음) 모드(`app.clip.retention.mode`, 환경 변수 `CLIP_RETENTION_MODE`)에 따라 돕니다. S3에서 지운 클립은 되돌릴 수 없어서 **기본은 `off`** 입니다(12/8 원모님 요청).
+
+| 모드 | 하는 일 |
+|---|---|
+| `off` (기본) | 아무것도 안 함. 값이 없거나 비어 있어도 `off` |
+| `dry-run` | `previewExpired()`: 삭제 대상 건수, 기준 시각, 오래된 순 앞 10건의 이벤트 id를 로그로 남김(0건이어도). 행 잠금·파일 삭제·`clip_deleted_at` 기록 없음 |
+| `delete` | `deleteExpired()`: 아래 순서로 실제 삭제 |
+
+켜는 순서: 서버 `.env`에 `CLIP_RETENTION_MODE=dry-run` → 재기동 → 기동 5분 뒤 첫 실행 로그 `[확인 모드] 클립 보관 만료 대상 N건 …`으로 대상 확인 → 문제없으면 `delete`로 바꾸고 재기동. 기동 로그 `클립 보관 만료 정리 모드: …`로 지금 모드를 볼 수 있음. 모르는 값(오타)이면 기동하지 않음.
+
+실제 삭제(`delete`)는 이렇게 합니다.
 
 - **대상**: `clip_uploaded_at`이 지금 − 보관 기간(`app.clip.retention.period`, 기본 `30d`) 이전이고 `clip_deleted_at`이 NULL인 클립. 오래된 순으로 한 번에 최대 100개(`batch-size`), 남은 것은 다음 실행. 인덱스 `idx_event_clip_retention`
 - **한 건씩 짧은 트랜잭션**: 이벤트 행 `SELECT ... FOR UPDATE` → 조건 다시 확인(그사이 다시 올라왔으면 건너뜀) → 저장소 파일 삭제 → `clip_deleted_at = 지금`. 행과 `clip_key`는 남기고 상태는 `EXPIRED`(재생 URL 없음, 내보내기 제외)
 - **파일 먼저, 기록 나중**: 기록이 실패해도 다음 실행에서 다시 대상이 되고 없는 파일 삭제는 오류가 아님. 반대 순서면 파일 삭제가 실패했을 때 파일이 남은 채 다시는 대상이 되지 않음
 - **실패**: 저장소 오류는 그 건만 롤백, 로그에는 이벤트 id와 요약만(업로드와 같은 규칙), 다음 실행에서 다시 시도
 - **다시 올리면**: 업로드가 `clip_uploaded_at`을 새로 쓰고 `clip_deleted_at`을 지워서 `READY`로 돌아오고 30일을 새로 셈
-- **끄기**: `CLIP_RETENTION_ENABLED=false`면 작업을 만들지 않음(서비스는 그대로). 테스트는 `application-test.yml`에서 끄고 서비스를 직접 부름
-- **로컬**: 샘플 시드를 적용한 지 30일이 지난 로컬 DB에서는 샘플 이벤트의 `READY` 클립이 앱을 켜고 5분 뒤 `EXPIRED`로 바뀜(샘플 클립은 원래 파일이 없음). 처음 상태가 필요하면 시드 안내대로 DB를 다시 만듦
+- **테스트**: `application-test.yml`은 `mode: "off"`이고, 테스트는 서비스를 직접 부름
+- **로컬**: 기본 `off`라 로컬 샘플 데이터는 그대로. `delete`로 켜면 샘플 시드를 적용한 지 30일이 지난 로컬 DB에서는 샘플 이벤트의 `READY` 클립이 `EXPIRED`로 바뀜(샘플 클립은 원래 파일이 없음)
 - **한계**: 업로드는 파일을 트랜잭션 밖에서 먼저 저장하므로, 30일 지난 이벤트에 클립이 다시 올라오는 순간과 삭제가 겹치면 새 파일이 지워지고 상태는 `READY`로 남을 수 있음. 워커가 30일 지난 클립을 다시 보내는 경우는 없어서 막지 않음
 
 ## 패키지

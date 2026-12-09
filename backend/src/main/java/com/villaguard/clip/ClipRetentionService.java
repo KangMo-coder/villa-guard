@@ -18,7 +18,10 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * [Should] 클립 30일 삭제 (D-11, BE-19, tables.md 3.3 clip_deleted_at). 주기 작업({@link ClipRetentionJob})이 부른다.
+ * [Should] 클립 30일 삭제 (D-11, BE-19, tables.md 3.8 clip_deleted_at). 주기 작업({@link ClipRetentionJob})이
+ * 모드에 따라 부른다. 확인 모드(dry-run)는 {@link #previewExpired()}로 대상만 세고, 실제 삭제(delete)는 {@link #deleteExpired()}.
+ * <p>
+ * 실제 삭제 순서:
  * <ol>
  * <li>대상 고르기: 업로드 시각(clip_uploaded_at)이 지금 − 보관 기간 이전이고 아직 지우지 않은 클립을 오래된 순으로 최대 batch-size개</li>
  * <li>한 건씩 짧은 트랜잭션: 이벤트 행을 잠그고(FOR UPDATE, 업로드·판정·응답과 같은 방식) 조건을 다시 확인한 뒤
@@ -37,6 +40,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class ClipRetentionService {
 
 	private static final Logger log = LoggerFactory.getLogger(ClipRetentionService.class);
+
+	/** 확인 모드 로그에 보여 줄 이벤트 id 개수 */
+	static final int PREVIEW_SAMPLE_SIZE = 10;
 
 	private final EventRepository eventRepository;
 
@@ -59,14 +65,25 @@ public class ClipRetentionService {
 	}
 
 	/**
+	 * 확인 모드: 보관 기간이 지난 클립이 몇 건인지와 오래된 순 앞 10건의 이벤트 id만 돌려준다.
+	 * 파일 삭제·clip_deleted_at 기록·행 잠금은 하지 않는다 (12/8 원모님 요청, S3 삭제는 되돌릴 수 없어서 먼저 확인).
+	 */
+	public Preview previewExpired() {
+		LocalDateTime cutoff = cutoff(now());
+		long count = this.eventRepository.countClipRetentionTargets(cutoff);
+		List<String> sampleIds = (count == 0) ? List.of()
+				: this.eventRepository.findClipRetentionTargetIds(cutoff, PageRequest.of(0, PREVIEW_SAMPLE_SIZE));
+		return new Preview(count, cutoff, sampleIds);
+	}
+
+	/**
 	 * 보관 기간이 지난 클립을 최대 batch-size개 지운다.
 	 *
 	 * @return 지운 건수·건너뛴 건수·실패한 건수
 	 */
 	public Result deleteExpired() {
-		// DB 시각 컬럼이 초 단위라 잘라서 쓴다 (KstTime.now()와 같은 기준)
-		LocalDateTime now = LocalDateTime.now(this.clock).truncatedTo(ChronoUnit.SECONDS);
-		LocalDateTime cutoff = now.minus(this.properties.period());
+		LocalDateTime now = now();
+		LocalDateTime cutoff = cutoff(now);
 		List<String> ids = this.eventRepository.findClipRetentionTargetIds(cutoff,
 				PageRequest.of(0, this.properties.batchSize()));
 		int deleted = 0;
@@ -88,6 +105,16 @@ public class ClipRetentionService {
 			}
 		}
 		return new Result(deleted, skipped, failed);
+	}
+
+	/** DB 시각 컬럼이 초 단위라 잘라서 쓴다 (KstTime.now()와 같은 기준) */
+	private LocalDateTime now() {
+		return LocalDateTime.now(this.clock).truncatedTo(ChronoUnit.SECONDS);
+	}
+
+	/** 지금 − 보관 기간. 업로드 시각이 이 시각 이하면 대상 */
+	private LocalDateTime cutoff(LocalDateTime now) {
+		return now.minus(this.properties.period());
 	}
 
 	/** @return 지웠으면 true, 그사이 다시 올라왔거나 이미 지워져 건너뛰었으면 false */
@@ -118,6 +145,17 @@ public class ClipRetentionService {
 			return io.getCause().getClass().getName();
 		}
 		return e.getClass().getName();
+	}
+
+	/**
+	 * 확인 모드 결과.
+	 *
+	 * @param count 지금 삭제 대상인 클립 건수 (실제 삭제 모드면 한 번에 batch-size개씩 지움)
+	 * @param cutoff 이 시각 이하에 업로드한 클립이 대상
+	 * @param sampleIds 오래된 순 앞 10건의 이벤트 id
+	 */
+	public record Preview(long count, LocalDateTime cutoff, List<String> sampleIds) {
+
 	}
 
 	/**

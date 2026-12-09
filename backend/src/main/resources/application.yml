@@ -77,10 +77,11 @@ app:
       # 비우면 AWS SDK가 EC2 인스턴스 메타데이터에서 리전을 찾음
       region: ${AWS_REGION:}
     retention:
-      # [Should] 클립 보관 기간 (D-11, BE-19). 업로드 시각(clip_uploaded_at)부터 세고, 지나면 1시간마다 도는 작업이 파일을 지움
+      # [Should] 클립 보관 기간 (D-11, BE-19). 업로드 시각(clip_uploaded_at)부터 셈
       period: 30d
-      # 끄려면 CLIP_RETENTION_ENABLED=false (예: 발표 전까지 배포 DB의 기존 클립을 남길 때)
-      enabled: ${CLIP_RETENTION_ENABLED:true}
+      # 1시간마다 도는 작업 모드. S3 삭제는 되돌릴 수 없어서 기본 off
+      # off: 안 돎 / dry-run: 삭제 대상 건수·앞 10건 id만 로그 / delete: 실제로 지움. dry-run으로 먼저 확인하고 delete로 켬
+      mode: ${CLIP_RETENTION_MODE:off}
   telegram:
     # 토큰이나 봇 이름 중 하나라도 비어 있으면 텔레그램 꺼짐: polling·발송 안 함, POST /api/me/telegram은 503. 앱은 정상 기동
     # 개발용 봇과 시연용 봇은 토큰이 다름. 같은 토큰으로 두 곳에서 polling하지 않기
