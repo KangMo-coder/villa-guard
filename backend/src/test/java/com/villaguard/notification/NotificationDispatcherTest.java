@@ -71,8 +71,9 @@ class NotificationDispatcherTest {
 	}
 
 	private static DispatchItem item(long id, long chatId) {
-		return new DispatchItem(id, TOKEN, chatId, 0, "e0000000-0000-4000-8000-00000000000" + id, EventLevel.SUSPECT,
-				EventAction.INTRUSION_ATTEMPT, "201호 현관", NOW.minusSeconds(30));
+		return new DispatchItem(id, NotificationType.RESIDENT_INTRUSION, TOKEN, chatId, 0,
+				"e0000000-0000-4000-8000-00000000000" + id, EventLevel.SUSPECT, EventAction.INTRUSION_ATTEMPT, "201호 현관",
+				NOW.minusSeconds(30));
 	}
 
 	private void claims(DispatchItem... items) {
@@ -90,8 +91,9 @@ class NotificationDispatcherTest {
 			.willAnswer((invocation) -> new ClaimedBatch(List.of(id), this.clock.nowKst().plusMinutes(2)));
 		given(this.service.prepare(eq(id), any())).willAnswer((invocation) -> {
 			LocalDateTime token = invocation.getArgument(1);
-			return Optional.of(new DispatchItem(id, token, chatId, 0, "e0000000-0000-4000-8000-00000000000" + id,
-					EventLevel.SUSPECT, EventAction.INTRUSION_ATTEMPT, "201호 현관", NOW.minusSeconds(30)));
+			return Optional.of(new DispatchItem(id, NotificationType.RESIDENT_INTRUSION, token, chatId, 0,
+					"e0000000-0000-4000-8000-00000000000" + id, EventLevel.SUSPECT, EventAction.INTRUSION_ATTEMPT,
+					"201호 현관", NOW.minusSeconds(30)));
 		});
 	}
 
@@ -149,8 +151,9 @@ class NotificationDispatcherTest {
 	@DisplayName("문구는 보내기 직전 시각으로 만든다 (기다린 뒤 시각)")
 	void messageUsesSendTime() {
 		DispatchItem first = item(1, CHAT_A);
-		DispatchItem second = new DispatchItem(2L, TOKEN, CHAT_A, 0, "e0000000-0000-4000-8000-000000000002",
-				EventLevel.SUSPECT, EventAction.INTRUSION_ATTEMPT, "201호 현관", NOW.minusSeconds(59));
+		DispatchItem second = new DispatchItem(2L, NotificationType.RESIDENT_INTRUSION, TOKEN, CHAT_A, 0,
+				"e0000000-0000-4000-8000-000000000002", EventLevel.SUSPECT, EventAction.INTRUSION_ATTEMPT, "201호 현관",
+				NOW.minusSeconds(59));
 		claims(first, second);
 
 		this.dispatcher.runOnce();

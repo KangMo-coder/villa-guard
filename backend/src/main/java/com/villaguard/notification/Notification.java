@@ -120,6 +120,21 @@ public class Notification {
 		return notification;
 	}
 
+	/**
+	 * 운영자 실제 의심 응답 알림 작업 (tables.md 3.13 OPERATOR_SUSPICIOUS, BE-16). 수신 사용자·등급은 없다(ck_notification_target).
+	 * chat_id는 만드는 때의 운영자 수신처 설정값(TELEGRAM_OPERATOR_CHAT_ID)이고, 발송 작업자는 이 값으로 보낸다.
+	 * 이벤트당 1회는 dedup_key({@link #operatorSuspiciousKey})의 유니크로 DB가 보장한다
+	 */
+	public static Notification operatorSuspicious(Event event, long operatorChatId) {
+		return new Notification(NotificationType.OPERATOR_SUSPICIOUS, event, null, null, operatorChatId,
+				operatorSuspiciousKey(event.getId()));
+	}
+
+	/** OPERATOR_SUSPICIOUS:&lt;event_id&gt; */
+	public static String operatorSuspiciousKey(String eventId) {
+		return NotificationType.OPERATOR_SUSPICIOUS.name() + ":" + eventId;
+	}
+
 	public Long getId() {
 		return this.id;
 	}
