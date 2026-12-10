@@ -300,11 +300,64 @@ contracts 1.2·api-conventions 4장: API 시각은 ISO 8601 한국 시간 초 �
 한계:
 
 - 텔레그램이 메시지를 받은 뒤 결과를 기록하기 전에 서버가 죽거나 응답 시간이 초과되면, 예약이 풀린 뒤 **같은 알림이 한 번 더 갈 수 있습니다**(architecture.md 7장 "별도로 고려").
-- `sendMessage`도 polling과 같은 읽기 시간 제한(35초)을 씁니다. 텔레그램이 메시지를 이미 받았는데 응답이 늦어 시간 초과가 나면 일시적 실패로 보고 다시 보내므로, **재시도 때 같은 알림이 한 번 더 갈 수 있습니다**.
+- `sendMessage`는 요청 시간 제한 10초를 씁니다(polling `getUpdates`는 35초, 아래 "연결 끊김 복구와 로그" 절). 텔레그램이 메시지를 이미 받았는데 응답이 늦어 시간 초과가 나면 일시적 실패로 보고 다시 보내므로, **재시도 때 같은 알림이 한 번 더 갈 수 있습니다**.
 - 발송 직전 확인과 실제 발송 사이에 주민이 연결을 해제하면, 그 알림 한 건은 **이전 chat으로 갈 수 있습니다**.
 - CAUTION 알림을 받을지(`caution_alert_enabled`)는 **알림 작업을 만든 시점(이벤트 수신 때)** 기준입니다. 그 뒤에 설정을 끄더라도 이미 만든 알림은 보냅니다.
 - 감지 시각부터 24시간이 넘도록 못 보낸 알림은 보내지 않습니다(장애가 그만큼 길었거나 워커 장애로 이벤트가 늦게 도착한 경우, D-10 v2.14). 24시간은 `NotificationSendService.STALE_AFTER` 상수입니다. 못 보낸 알림 건수 안내는 Should로 남겨 둡니다.
 - 알림 제목은 알림 행을 만든 시점의 등급(`notification.level`, V2)으로 정합니다. 그래서 상향 전에 만든 CAUTION 알림이 상향 뒤에 나가도 '주의 상황 감지'입니다. `notification.level`이 NULL인 행(V2를 모르는 이전 버전 앱이 만든 행)은 이벤트 등급(`event.level`)을 씁니다. 5분 재발송 제한도 같은 규칙으로 비교합니다. 행동 줄은 이벤트의 지금 `action`이라 상향 뒤에 나가는 CAUTION 알림에는 바뀐 행동이 보입니다.
+
+### 연결 끊김 복구와 로그 (BE-20)
+
+**HTTP/1.1 고정과 이유**
+
+- Bot API용 `HttpClient`는 HTTP/1.1로 고정합니다(`TelegramConfig.httpClient()`). JDK 기본값은 HTTP/2입니다.
+- HTTP/2는 같은 호스트로 가는 요청을 TCP 연결 하나에 겹쳐 보내고, 시간 초과로 요청을 취소해도 그 스트림만 끊고 연결은 풀에 남깁니다. 연결이 응답 없이 끊기면(패킷만 사라지고 오류가 오지 않는 경우) 다음 요청도 같은 연결로 들어가 매번 시간 초과가 나고, 앱을 재시작하기 전까지 복구되지 않았습니다. polling이 쉬지 않고 요청을 보내서 연결이 놀고 있다고 판단돼 닫히는 일도 없었습니다.
+- HTTP/1.1은 시간 초과로 취소하면 그 연결을 닫으므로 다음 요청은 새 연결을 열어 바로 복구됩니다(`TelegramClientReconnectTest`).
+
+**발송·polling 분리와 시간 제한**
+
+| | 연결 풀 | 요청 시간 제한 | 비고 |
+|---|---|---|---|
+| 발송(`sendMessage`) | 발송 전용 `HttpClient` | 10초(`TelegramConfig.SEND_TIMEOUT`) | |
+| polling(`getUpdates`) | polling 전용 `HttpClient` | 35초(`TelegramConfig.POLL_READ_TIMEOUT`) | long polling 대기 25초보다 길게 |
+
+- 두 `HttpClient`는 연결 풀을 같이 쓰지 않아서, polling 연결이 막혀도 발송은 다른 연결로 나갑니다. 연결 시간 제한은 둘 다 5초입니다.
+- 발송이 35초가 아니라 10초에 시간 초과로 끝나므로 장애 때 발송 작업자 스레드를 붙잡는 시간도 줄어듭니다. 시간 초과 뒤 재시도하면 같은 알림이 한 번 더 갈 수 있는 점은 같습니다.
+
+**로그** (토큰·`chat_id`·연결 코드는 남기지 않음)
+
+| 로그 | 레벨 | 언제 |
+|---|---|---|
+| `텔레그램 HTTP 클라이언트 (HTTP/1.1, 연결 5초, 발송 10초, polling 35초)` | INFO | 앱 시작(텔레그램 켜짐) |
+| `알림 발송 완료 id=… type=… attempt=…` | INFO | 발송 성공마다. `attempt`는 이번 시도를 포함한 `sendMessage` 호출 횟수 |
+| `텔레그램 발송 쉼 (…초부터, 이유): 실패 내용` | WARN | 작업자가 쉬기 시작할 때(같은 이유는 처음 한 번) |
+| `알림 발송 다시 미룸 id=… attempt=… 종류(상태), …초 쉼, 다음 시도 … (연속 장애 n번째)` | WARN | 장애·429·토큰 오류로 미룰 때마다. 상태가 없으면 `네트워크`, 연속 장애 횟수는 장애일 때만 |
+| `텔레그램 발송이 다시 정상입니다 (장애 …, 실패 n번)` | INFO | 쉬던 작업자가 다시 성공했을 때. 장애 시간은 첫 실패부터 |
+| `텔레그램 polling 실패, …초 뒤 다시 시도: 실패 내용` | INFO | polling 실패 시작(같은 문제는 처음 한 번) |
+| `텔레그램 polling 실패 계속 (n번, …째): 실패 내용` | WARN | 같은 실패가 이어지면 5분마다 |
+| `텔레그램 polling이 다시 정상입니다 (장애 …, 실패 n번)` | INFO | polling이 다시 성공했을 때 |
+
+**장애 때 볼 로그** (서버 `~/villa-guard`에서. app 로그 시각은 한국 시간, nginx 로그는 UTC)
+
+```bash
+# 지금 jar가 HTTP/1.1 설정으로 떠 있는지
+docker compose logs app | grep "텔레그램 HTTP 클라이언트"
+
+# 최근 1시간 텔레그램 발송·polling 흐름 한눈에
+docker compose logs --since 1h app | grep -E "알림 발송|텔레그램 (발송|polling)"
+
+# 발송: 성공·미룸·최종 실패와 복구
+docker compose logs --since 1h app | grep -E "알림 발송 (완료|다시 미룸|실패)|텔레그램 발송"
+
+# polling: 실패가 이어지는지, 복구됐는지
+docker compose logs --since 1h app | grep "텔레그램 polling"
+
+# 실시간으로 지켜보기
+docker compose logs -f --since 1m app | grep --line-buffered -E "알림 발송|텔레그램"
+```
+
+- 판단 요령: `알림 발송 다시 미룸`이 이어지는데 `다시 정상`이 없으면 아직 장애입니다. polling은 실패가 이어지면 5분마다 `polling 실패 계속`이 남으므로, 그 로그가 멈추고 `polling이 다시 정상` 로그가 남았는지 봅니다.
+- 호스트에서 `curl https://api.telegram.org`가 정상인데 앱만 계속 시간 초과면 앱 쪽 연결 문제입니다. 이 변경 뒤에는 다음 시도에서 새 연결로 복구되어야 합니다. 그래도 안 풀리면 `docker compose restart app` 전에 위 로그를 저장해 둡니다.
 
 ## 주의 알림 설정 (U07, BE-14)
 
