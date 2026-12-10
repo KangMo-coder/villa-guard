@@ -46,7 +46,26 @@ function EventDetail({ id, onChange, onLinkNotFound }) {
     try { await api.verdict(id, { verdict, note: note.trim() }); setReload((n) => n + 1) }
     catch (e) { setError(errorMessage(e)); if (e.status === 409) setReload((n) => n + 1) } finally { setBusy(false) }
   }
-  if (!detail) return <div className="empty">{error || '이벤트를 불러오는 중…'}</div>
+  if (!detail) {
+    return (
+      <div className="empty event-detail-state">
+        <p>{error || "이벤트를 불러오는 중…"}</p>
+
+        {error && (
+          <button
+            type="button"
+            className="primary event-detail-retry"
+            onClick={() => {
+              setError("");
+              setReload((n) => n + 1);
+            }}
+          >
+            다시 시도
+          </button>
+        )}
+      </div>
+    );
+  }
   return <div className="detail"><div className="detail-heading"><div><p className="eyebrow">EVENT DETAIL</p><h2>이벤트 상세</h2><p className="detail-location">{detail.zone_name}</p><p className="muted mono">{detail.event_id}</p></div><LevelBadge level={detail.level} /></div>
     <div className="detail-section-title"><h3>감지 영상</h3><span>{label(detail.clip_status)}</span></div><div className="video-box">{detail.clip_status === 'READY' && detail.clip_url ? <video controls preload="metadata" src={detail.clip_url}>브라우저에서 영상을 지원하지 않습니다.</video> : <div><span className="video-icon">▷</span><p>{label(detail.clip_status)}</p></div>}</div>
     <div className="detail-section-title detail-info-title"><h3>감지 정보</h3></div><div className="detail-grid"><div><span>감지 시각</span><strong>{date(detail.started_at)}</strong></div><div><span>영역</span><strong>{label(detail.zone_type)} · {unitNames(detail.units)}</strong></div><div><span>감지 행동</span><strong>{label(detail.action)}</strong></div><div><span>이벤트 상태</span><strong>{label(detail.status)}</strong></div><div><span>모델 신뢰도</span><strong>{detail.confidence == null ? '—' : `${(detail.confidence * 100).toFixed(1)}%`}</strong></div><div><span>주민 응답</span><strong>{detail.current_response ? label(detail.current_response.response) : '미응답'}</strong></div></div>
