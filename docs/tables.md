@@ -162,7 +162,7 @@
 
 > 수신 상태 컬럼은 카메라 끊김 감지(BE-18 #107, 서호진)용이며 `camera` 테이블에 둡니다.
 > heartbeat 수신(`POST /api/cameras/{camera_id}/heartbeat`)은 `last_heartbeat_at`·`last_frame_at`·`null_frame_since`·`last_fps`·`worker_version`만 UPDATE 한 문장으로 바꾸고 엔티티로 읽어 고치지 않습니다(*앱*). `last_frame_at`과 `fps` 중 하나만 null이어도 받은 그대로 저장합니다. `health_status`·`down_reason`·`health_changed_at`은 끊김 판단(1분 점검)에서 바꿀 컬럼이며 아직 구현 전이라 기본값 그대로입니다.
-> 수신 상태 컬럼 8개(`last_heartbeat_at`~`health_changed_at`)는 `Camera` 엔티티에서 `insertable = false, updatable = false`라 엔티티로는 읽기만 합니다(*앱*, BE-21). 영역 저장이 카메라 행을 저장해도 이 값은 UPDATE에서 빠져서 그사이 커밋된 heartbeat 값을 되돌리지 않고, 새 카메라의 `health_status`는 DB 기본값 NORMAL로 들어갑니다. 영역 생성·수정은 camera 행을 `FOR UPDATE`로 읽어 `config_updated_at`을 앞 트랜잭션이 올린 값보다 1초 뒤로 올립니다(contracts 3.4).
+> 수신 상태 컬럼 8개(`last_heartbeat_at`~`health_changed_at`)는 `Camera` 엔티티에서 `insertable = false, updatable = false`라 엔티티 저장(영역 생성·수정의 `config_updated_at` 갱신 등)에 들어가지 않습니다. 영역 수정도 camera 행을 `FOR UPDATE`로 읽은 뒤 `config_updated_at`을 올립니다(*앱*, BE-21 #114).
 
 ### 3.6 `zone` 감시영역 (D-04, D-16)
 

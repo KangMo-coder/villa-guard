@@ -44,7 +44,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 생성·수정 트랜잭션은 READ COMMITTED다 (#70 리뷰).
  * REPEATABLE READ에서는 수정의 {@code DELETE FROM zone_unit}이 빈 구간 잠금(gap lock)을 남기고 camera 행을 기다리는데,
  * 같은 카메라의 생성은 camera 행을 먼저 잡은 뒤 그 구간에 zone_unit을 INSERT하려고 해서 서로 기다리는 교착이 났다.
- * READ COMMITTED는 빈 구간 잠금을 걸지 않아 이 교착이 생기지 않는다. 잠그는 행과 순서는 그대로다.
+ * READ COMMITTED는 빈 구간 잠금을 걸지 않아 이 교착이 생기지 않는다. 잠그는 순서는 그대로다(BE-21에서 수정이 camera를 잡는 시점만 앞당김).
  * <ul>
  * <li>수정: zone 행 FOR UPDATE → camera 행 FOR UPDATE → zone_unit 교체 → zone·camera UPDATE. BE-4 이벤트 수신(zone 행 FOR UPDATE)과
  * 같이 zone을 먼저 잡는다. camera는 원래 flush 때 UPDATE로 잡던 것을 앞당겨 최신 값으로 읽는다(BE-21)</li>

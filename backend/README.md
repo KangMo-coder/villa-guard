@@ -369,7 +369,7 @@ contracts 1.2·api-conventions 4장: API 시각은 ISO 8601 한국 시간 초 �
 
 - `last_heartbeat_at`은 서버가 받은 시각(`Clock`, 초 단위), `worker_version`은 받은 값입니다. 같은 요청을 다시 보내도 `204`이고 `last_heartbeat_at`만 바뀝니다.
 - 응답: `204`, 없는 카메라 `404 NOT_FOUND`, `fps` 0 미만·999.99 초과나 `worker_version`이 없거나 비었거나 30자 초과면 `400` + `errors`, 시각 형식 오류·본문 없음은 `400`. 정상 보고는 로그를 남기지 않습니다.
-- **수신 상태 컬럼만 UPDATE 한 문장으로 바꿉니다**(`CameraHeartbeatRepository`). Camera 엔티티를 읽어 고치지 않으므로 heartbeat가 영역 수정(A06)의 `config_updated_at`이나 다른 컬럼을 덮어쓰지 않습니다. 행 하나만 잠깐 잠그고 다른 행은 잠그지 않아 교착이 생기지 않습니다.
+- **수신 상태 컬럼만 UPDATE 한 문장으로 바꿉니다**(`CameraHeartbeatRepository`). Camera 엔티티를 읽어 고치지 않으므로 heartbeat가 영역 수정(A06)의 `config_updated_at`이나 다른 컬럼을 덮어쓰지 않습니다. 행 하나만 잠깐 잠그고 다른 행은 잠그지 않아 교착이 생기지 않습니다. 반대로 영역 저장도 이 컬럼들을 엔티티로 쓰지 않습니다(BE-21 #114).
 - 끊김 판단(1분 점검)과 운영자 장애·복구 알림(`OPERATOR_CAMERA_DOWN`·`OPERATOR_CAMERA_RECOVERED`)은 아직 구현 전입니다. `health_status`·`down_reason`·`health_changed_at`은 바꾸지 않습니다. 스케줄러 스레드 수도 그대로입니다.
 - 테스트: `CameraHeartbeatDbTest`(저장 규칙, 검증, 다른 컬럼 유지, 영역 수정 뒤 값 유지), `WorkerApiSecurityTest`(워커 키·JWT)
 
@@ -383,5 +383,4 @@ contracts 1.2·api-conventions 4장: API 시각은 ISO 8601 한국 시간 초 �
 
 한계:
 
-- 영역 수정(`ZoneService.modify`)은 카메라를 잠그지 않고 읽은 뒤 카메라 전체 컬럼을 UPDATE합니다. 그사이 heartbeat가 커밋되면 그 heartbeat 값이 읽을 때의 값으로 되돌아갑니다. 다음 heartbeat(60초 뒤)에서 다시 맞춰집니다. 끊김 판단을 넣기 전에 Camera 엔티티가 수신 상태 컬럼을 쓰지 않게 해야 합니다(#107 이슈 댓글).
 - 재생 모드 워커의 `fps`는 영상 fps가 아니라 워커가 프레임을 기록한 횟수(구간을 기다리는 동안 부르는 횟수)로 세는 값이라 실시간 모드 값과 다릅니다. 저장만 하므로 지금은 영향이 없습니다.
