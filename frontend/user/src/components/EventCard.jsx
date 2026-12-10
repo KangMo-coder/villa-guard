@@ -16,6 +16,15 @@ import { Icon } from "./Icon.jsx";
 export const EventCard = ({ event }) => {
   const suspect = event.level === "SUSPECT";
   const titleId = `event-title-${event.event_id}`;
+  const reviewStatus = event.report_status
+    ? label(reportStatuses, event.report_status)
+    : "아직 검토 결과가 없어요.";
+  const review = event.verdict && event.report_status !== "PENDING"
+    ? label(verdicts, event.verdict)
+    : reviewStatus;
+  const reviewState = event.report_status === "PENDING"
+    ? "pending"
+    : event.verdict || event.report_status === "REVIEWED" ? "complete" : "unreviewed";
 
   return (
     <Card
@@ -45,33 +54,22 @@ export const EventCard = ({ event }) => {
         </div>
       )}
 
-      <dl className={styles.eventStates} aria-label="이벤트 처리 상태">
-        <div>
-          <dt>세대 응답</dt>
-          <dd>{event.confirmed ? "확인 완료" : "미확인"}</dd>
-        </div>
-        <div>
-          <dt>오탐 신고</dt>
-          <dd>
-            {event.report_status
-              ? label(reportStatuses, event.report_status)
-              : "신고 없음"}
-          </dd>
-        </div>
-      </dl>
-
-      {event.response && (
-        <p className={styles.responseSummary}>
-          <strong>현재 응답</strong>
-          <span>{label(responses, event.response)}</span>
-        </p>
-      )}
-      {event.verdict && (
-        <p className={styles.verdictSummary}>
-          <strong>운영자 검토</strong>
-          <span>{label(verdicts, event.verdict)}</span>
-        </p>
-      )}
+      <section className={styles.eventHistory} aria-labelledby={`${titleId}-history`}>
+        <h3 id={`${titleId}-history`}>이벤트 확인 내역</h3>
+        <dl className={styles.eventStates}>
+          <div>
+            <dt>내 응답</dt>
+            <dd>{event.response ? label(responses, event.response) : "미응답"}</dd>
+          </div>
+          <div className={styles.reviewEntry} data-review-state={reviewState}>
+            <dt>
+              <span className={styles.reviewDot} aria-hidden="true" />
+              운영자 검토
+            </dt>
+            <dd>{review}</dd>
+          </div>
+        </dl>
+      </section>
 
       <Button asChild variant="secondary" className={styles.cardLink}>
         <Link

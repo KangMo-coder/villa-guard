@@ -229,27 +229,6 @@
   font-size: 14px;
 }
 
-.pagination {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-top: 20px;
-  color: #495057;
-  font-size: 13px;
-}
-
-.pagination button {
-  flex: 1;
-  width: auto;
-  min-height: 44px;
-}
-
-.pagination span {
-  flex-shrink: 0;
-  min-width: 52px;
-  text-align: center;
-}
-
 @media (max-width: 374px) {
   .filters form {
     padding-right: 12px;

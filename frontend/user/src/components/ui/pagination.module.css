@@ -1,0 +1,67 @@
+.pagination {
+  display: flex;
+  justify-content: center;
+  margin-top: 24px;
+}
+
+.content {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.content button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
+  min-height: 44px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: #343a40;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.content button:hover:not(:disabled) {
+  background: #e9ecef;
+}
+
+.content button:focus-visible {
+  outline: 2px solid #526e8a;
+  outline-offset: 2px;
+}
+
+.content button:disabled {
+  color: #adb5bd;
+  cursor: default;
+}
+
+.content .page[aria-current="page"] {
+  border-color: #adb5bd;
+  background: #f8f9fa;
+  color: #212529;
+  font-weight: 700;
+}
+
+.direction {
+  gap: 4px;
+}
+
+.direction span {
+  font-size: 20px;
+  line-height: 1;
+}
+
+.ellipsis {
+  min-width: 16px;
+  color: #6c757d;
+  text-align: center;
+}

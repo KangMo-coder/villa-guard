@@ -15,6 +15,9 @@ import { Input } from "./ui/input.jsx";
 import { Card } from "./ui/card.jsx";
 import { Badge } from "./ui/badge.jsx";
 import { StatusPanel } from "./StatusPanel.jsx";
+import { Pagination } from "./ui/pagination.jsx";
+
+const PAGE_SIZE = 5;
 
 const filterKeys = ["from", "to", "level", "action", "viewed"];
 const telegramLabels = {
@@ -32,7 +35,9 @@ export const EventListPage = () => {
   const load = useCallback(
     (signal) => {
       const query = Object.fromEntries(new URLSearchParams(filterString));
-      const filters = { page: Math.max(0, Number(query.page) || 0), size: 20 };
+      const requestedPage = Number(query.page);
+      const page = Number.isSafeInteger(requestedPage) && requestedPage >= 0 ? requestedPage : 0;
+      const filters = { page, size: PAGE_SIZE };
       for (const key of filterKeys) {
         if (query[key]) filters[key] = query[key];
       }
@@ -85,7 +90,15 @@ export const EventListPage = () => {
     const next = new URLSearchParams(params);
     next.set("page", String(page));
     setParams(next);
+    document.getElementById("page-title")?.focus();
   };
+
+  useEffect(() => {
+    if (!data || data.page === 0 || data.page * data.size < data.total_count) return;
+    const next = new URLSearchParams(filterString);
+    next.set("page", String(Math.max(0, Math.ceil(data.total_count / data.size) - 1)));
+    setParams(next, { replace: true });
+  }, [data, filterString, setParams]);
 
   const endDate =
     params.get("to") && !Number.isNaN(new Date(params.get("to")).getTime())
@@ -264,25 +277,11 @@ export const EventListPage = () => {
               </div>
             )}
             {data.total_count > data.size && (
-              <nav className={styles.pagination} aria-label="알림 페이지">
-                <Button
-                  variant="secondary"
-                  disabled={data.page <= 0}
-                  onClick={() => changePage(data.page - 1)}
-                >
-                  이전
-                </Button>
-                <span aria-current="page">
-                  {data.page + 1} / {Math.ceil(data.total_count / data.size)}
-                </span>
-                <Button
-                  variant="secondary"
-                  disabled={(data.page + 1) * data.size >= data.total_count}
-                  onClick={() => changePage(data.page + 1)}
-                >
-                  다음
-                </Button>
-              </nav>
+              <Pagination
+                currentPage={data.page + 1}
+                totalPages={Math.ceil(data.total_count / data.size)}
+                onPageChange={(page) => changePage(page - 1)}
+              />
             )}
           </>
         )}

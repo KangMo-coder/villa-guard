@@ -213,16 +213,6 @@
   line-height: 1.6;
 }
 
-.lockNote {
-  margin-top: 12px;
-  border-radius: 9px;
-  background: #e9ecef;
-  color: #343a40;
-  padding: 12px;
-  font-size: 13px;
-  line-height: 1.6;
-}
-
 .contactNotice {
   color: #495057;
   font-size: 13px;
@@ -262,22 +252,48 @@
   border-top: 0;
 }
 
-.verdictCard {
-  border-color: #adb5bd;
+.verdictCard .cardHeader {
+  gap: 12px;
 }
 
 .verdictTitle {
-  color: #343a40;
-  font-weight: 650;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #e9ecef;
+  color: #212529;
+  font-size: 15px;
+  font-weight: 700;
   line-height: 1.55;
 }
 
+.verdictReason {
+  padding: 4px 0 16px;
+}
+
+.verdictLabel {
+  display: block;
+  color: #59636e;
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .verdictNote {
+  margin: 6px 0 0;
   color: #212529;
   font-size: 14px;
   line-height: 1.7;
-  margin-bottom: 12px;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.verdictTime {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+  padding-top: 14px;
+  border-top: 1px solid #dee2e6;
 }
 
 @media (max-width: 374px) {

@@ -27,14 +27,22 @@
   border-radius: 8px;
   background: #e9ecef;
   color: #6c757d;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
   line-height: 1.4;
 }
 
 .viewedStatus {
-  background: var(--primary);
-  color: var(--primary-foreground);
+  gap: 5px;
+  background: #edf1f2;
+  color: #52666c;
+}
+
+.viewedStatus::before {
+  content: "✓";
+  color: #15803d;
+  font-size: 13px;
+  font-weight: 700;
 }
 
 .unreadStatus {
@@ -76,50 +84,66 @@
   font-size: 13px;
 }
 
-.eventStates {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  margin: 18px 0 0;
+.eventHistory {
+  margin-top: 18px;
   padding: 14px 0;
   border-top: 1px solid #dee2e6;
   border-bottom: 1px solid #dee2e6;
 }
 
+.eventHistory h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.eventStates {
+  margin: 0;
+}
+
 .eventStates > div {
-  min-width: 0;
   display: grid;
-  align-content: start;
-  gap: 5px;
+  gap: 3px;
+  padding: 8px 0;
   font-size: 12px;
   line-height: 1.5;
 }
 
+.eventStates > div + div {
+  border-top: 1px solid #dee2e6;
+  padding-bottom: 0;
+}
+
 .eventStates dt {
-  color: #495057;
+  color: #212529;
+  font-weight: 700;
 }
 
 .eventStates dd {
   margin: 0;
-  color: #212529;
-  font-weight: 600;
-}
-
-.responseSummary,
-.verdictSummary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 3px 8px;
-  margin-top: 10px;
-  color: #343a40;
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-.responseSummary strong,
-.verdictSummary strong {
   color: #495057;
-  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.reviewEntry dt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.reviewDot {
+  flex: 0 0 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #6c757d;
+}
+
+.reviewEntry[data-review-state="complete"] .reviewDot {
+  background: #15803d;
+}
+
+.reviewEntry[data-review-state="pending"] .reviewDot {
+  background: #a16207;
 }
 
 .cardLink {
