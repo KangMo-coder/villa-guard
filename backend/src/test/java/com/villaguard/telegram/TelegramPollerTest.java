@@ -11,8 +11,10 @@ import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
 
 import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.List;
 
+import com.villaguard.support.MutableClock;
 import com.villaguard.telegram.TelegramApiException.Kind;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -34,7 +36,9 @@ class TelegramPollerTest {
 
 	private final TelegramUpdateHandler handler = mock(TelegramUpdateHandler.class);
 
-	private final TelegramPoller poller = new TelegramPoller(this.client, this.handler);
+	private final MutableClock clock = new MutableClock(LocalDateTime.of(2026, 12, 10, 2, 42, 53));
+
+	private final TelegramPoller poller = new TelegramPoller(this.client, this.handler, this.clock);
 
 	private static TelegramUpdate update(long id) {
 		return new TelegramUpdate(id, null);
@@ -111,6 +115,76 @@ class TelegramPollerTest {
 
 		assertThat(output.getOut().split("Conflict", -1)).hasSize(3);
 		assertThat(output).contains(TelegramPoller.RECOVERED_LOG);
+	}
+
+	@Test
+	@DisplayName("같은 실패가 이어지면 5분마다 실패 횟수와 지난 시간을 WARN으로 요약한다. 토큰 없음")
+	void ongoingFailureSummarizedEveryFiveMinutes(CapturedOutput output) {
+		given(this.client.getUpdates(null, TelegramPoller.POLL_TIMEOUT_SECONDS)).willThrow(new TelegramApiException(
+				Kind.TRANSIENT, null, null, "텔레그램 getUpdates 실패 (네트워크): HttpTimeoutException"));
+
+		// 시간 초과 35초 + 쉼 5초 = 40초마다 실패. 0초 ~ 5분 20초에 9번
+		for (int i = 0; i < 9; i++) {
+			this.poller.pollOnce();
+			this.clock.advance(Duration.ofSeconds(40));
+		}
+
+		assertThat(output.getOut().split("텔레그램 polling 실패 계속", -1)).hasSize(2);
+		assertThat(output).contains("텔레그램 polling 실패 계속 (9번, 5분 20초째)")
+			.contains("WARN")
+			.doesNotContain(TOKEN);
+	}
+
+	@Test
+	@DisplayName("5분이 안 되면 실패 요약을 남기지 않는다")
+	void noSummaryBeforeFiveMinutes(CapturedOutput output) {
+		given(this.client.getUpdates(null, TelegramPoller.POLL_TIMEOUT_SECONDS)).willThrow(
+				new TelegramApiException(Kind.TRANSIENT, null, null, "텔레그램 getUpdates 실패 (네트워크)"));
+
+		for (int i = 0; i < 8; i++) {
+			this.poller.pollOnce();
+			this.clock.advance(Duration.ofSeconds(37));
+		}
+
+		assertThat(output).doesNotContain("텔레그램 polling 실패 계속");
+	}
+
+	@Test
+	@DisplayName("복구되면 '다시 정상' 로그에 장애 시간(처음 실패부터)과 실패 횟수를 같이 남긴다")
+	void recoveryLogsDurationAndCount(CapturedOutput output) {
+		TelegramApiException timeout = new TelegramApiException(Kind.TRANSIENT, null, null,
+				"텔레그램 getUpdates 실패 (네트워크): HttpTimeoutException");
+		given(this.client.getUpdates(null, TelegramPoller.POLL_TIMEOUT_SECONDS)).willThrow(timeout)
+			.willThrow(timeout)
+			.willThrow(timeout)
+			.willReturn(List.of());
+
+		for (int i = 0; i < 4; i++) {
+			this.poller.pollOnce();
+			this.clock.advance(Duration.ofSeconds(40));
+		}
+
+		assertThat(output).contains(TelegramPoller.RECOVERED_LOG + " (장애 2분, 실패 3번)");
+	}
+
+	@Test
+	@DisplayName("복구한 뒤 다시 실패하면 횟수와 장애 시간을 처음부터 센다")
+	void countsResetAfterRecovery(CapturedOutput output) {
+		TelegramApiException timeout = new TelegramApiException(Kind.TRANSIENT, null, null,
+				"텔레그램 getUpdates 실패 (네트워크)");
+		given(this.client.getUpdates(null, TelegramPoller.POLL_TIMEOUT_SECONDS)).willThrow(timeout)
+			.willThrow(timeout)
+			.willReturn(List.of())
+			.willThrow(timeout)
+			.willReturn(List.of());
+
+		for (int i = 0; i < 5; i++) {
+			this.poller.pollOnce();
+			this.clock.advance(Duration.ofSeconds(40));
+		}
+
+		assertThat(output).contains(TelegramPoller.RECOVERED_LOG + " (장애 1분 20초, 실패 2번)")
+			.contains(TelegramPoller.RECOVERED_LOG + " (장애 40초, 실패 1번)");
 	}
 
 	@Test

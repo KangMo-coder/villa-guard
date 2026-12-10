@@ -288,8 +288,8 @@ class NotificationDispatcherTest {
 	}
 
 	@Test
-	@DisplayName("같은 장애는 쉼 로그를 한 번만 남긴다")
-	void outageLoggedOnce(CapturedOutput output) {
+	@DisplayName("같은 장애는 쉼 시작 로그를 한 번만 남기고, 재시도로 미룰 때마다 알림 id·시도 횟수·쉬는 시간·다음 시도를 WARN으로 남긴다")
+	void outageLoggedOnceAndEachRetry(CapturedOutput output) {
 		claimsFreshEachRun(1L, CHAT_A);
 		willThrow(new TelegramApiException(Kind.TRANSIENT, 502, null, "텔레그램 sendMessage 실패 (502): 장애중"))
 			.given(this.client)
@@ -301,6 +301,77 @@ class NotificationDispatcherTest {
 		}
 
 		assertThat(output.getOut().split("장애중", -1)).hasSize(2);
+		assertThat(output.getOut().split("알림 발송 다시 미룸", -1)).hasSize(6);
+		assertThat(output).contains("알림 발송 다시 미룸 id=1 attempt=1 TRANSIENT(502), 30초 쉼, 다음 시도 2026-11-05T23:45:31 (연속 장애 1번째)")
+			.contains("(연속 장애 5번째)")
+			.doesNotContain(String.valueOf(CHAT_A));
+	}
+
+	@Test
+	@DisplayName("429로 미룰 때는 연속 장애 횟수를 붙이지 않는다")
+	void tooManyRequestsRetryLog(CapturedOutput output) {
+		claims(item(1, CHAT_A));
+		willThrow(new TelegramApiException(Kind.TRANSIENT, 429, Duration.ofSeconds(12), "텔레그램 sendMessage 실패 (429)"))
+			.given(this.client)
+			.sendMessage(eq(CHAT_A), anyString());
+
+		this.dispatcher.runOnce();
+
+		assertThat(output).contains("알림 발송 다시 미룸 id=1 attempt=1 TRANSIENT(429), 12초 쉼, 다음 시도 2026-11-05T23:45:13")
+			.doesNotContain("연속 장애");
+	}
+
+	@Test
+	@DisplayName("발송에 성공하면 알림 id·종류·시도 횟수를 INFO로 남기고 chat_id는 남기지 않는다")
+	void sentLogged(CapturedOutput output) {
+		claims(item(1, CHAT_A));
+
+		this.dispatcher.runOnce();
+
+		assertThat(output).contains("INFO")
+			.contains("알림 발송 완료 id=1 type=RESIDENT_INTRUSION attempt=1")
+			.doesNotContain(String.valueOf(CHAT_A));
+	}
+
+	@Test
+	@DisplayName("복구되면 '다시 정상' 로그에 장애 시간(처음 실패부터)과 실패 횟수를 같이 남긴다")
+	void recoveryLogsDurationAndCount(CapturedOutput output) {
+		claimsFreshEachRun(1L, CHAT_A);
+		TelegramApiException outage = new TelegramApiException(Kind.TRANSIENT, null, null,
+				"텔레그램 sendMessage 실패 (네트워크): HttpTimeoutException");
+		willThrow(outage).willThrow(outage).willDoNothing().given(this.client).sendMessage(anyLong(), anyString());
+
+		this.dispatcher.runOnce();
+		this.clock.advance(Duration.ofSeconds(31));
+		this.dispatcher.runOnce();
+		this.clock.advance(Duration.ofSeconds(61));
+		this.dispatcher.runOnce();
+
+		assertThat(output).contains(NotificationDispatcher.RECOVERED_LOG + " (장애 1분 32초, 실패 2번)");
+	}
+
+	@Test
+	@DisplayName("재시도 기록이 예외로 실패해 장애 시각만 남았어도, 다음 성공에서 지워 다음 장애의 시간·횟수를 처음부터 센다")
+	void staleTroubleClearedOnSuccess(CapturedOutput output) {
+		claimsFreshEachRun(1L, CHAT_A);
+		TelegramApiException outage = new TelegramApiException(Kind.TRANSIENT, null, null,
+				"텔레그램 sendMessage 실패 (네트워크)");
+		willThrow(outage).willDoNothing().willThrow(outage).willDoNothing().given(this.client)
+			.sendMessage(anyLong(), anyString());
+		given(this.service.recordRetry(anyLong(), any(), any(), any())).willThrow(new IllegalStateException("DB 오류"))
+			.willReturn(1);
+
+		// 실패했지만 재시도 기록이 예외로 끝남 → 쉼 시작 로그·'다시 정상' 대상이 아님
+		this.dispatcher.runOnce();
+		this.clock.advance(Duration.ofSeconds(31));
+		this.dispatcher.runOnce();
+		this.clock.advance(Duration.ofMinutes(10));
+		this.dispatcher.runOnce();
+		this.clock.advance(Duration.ofSeconds(31));
+		this.dispatcher.runOnce();
+
+		assertThat(output.getOut().split(NotificationDispatcher.RECOVERED_LOG, -1)).hasSize(2);
+		assertThat(output).contains(NotificationDispatcher.RECOVERED_LOG + " (장애 31초, 실패 1번)");
 	}
 
 	@Test
