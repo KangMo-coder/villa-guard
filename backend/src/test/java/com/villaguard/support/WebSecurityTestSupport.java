@@ -10,6 +10,7 @@ import javax.crypto.spec.SecretKeySpec;
 
 import com.villaguard.auth.AuthService;
 import com.villaguard.camera.CameraConfigService;
+import com.villaguard.camera.heartbeat.CameraHeartbeatService;
 import com.villaguard.clip.ClipPlaybackService;
 import com.villaguard.clip.ClipUploadService;
 import com.villaguard.event.EventDetailService;
@@ -149,6 +150,10 @@ public abstract class WebSecurityTestSupport {
 	/** 주의 알림 설정 컨트롤러(U07 /api/me/settings)의 서비스 */
 	@MockitoBean
 	protected AlertSettingsService alertSettingsService;
+
+	/** 워커 heartbeat 컨트롤러(contracts 3.5)의 서비스 */
+	@MockitoBean
+	protected CameraHeartbeatService cameraHeartbeatService;
 
 	protected User resident;
 

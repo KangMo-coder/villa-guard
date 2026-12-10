@@ -957,7 +957,13 @@ paths:
         - 첫 프레임을 받기 전에는 `last_frame_at`과 `fps`가 `null`입니다. 백엔드는 `null` heartbeat를 처음 받은 시각부터 5분 넘게 `null`이 이어지면 영상 수신 중단으로 봅니다
         - 프레임을 받다가 끊기면 `last_frame_at`은 마지막 프레임 시각을 그대로 보내고 `fps`는 `0`입니다
         - 워커가 재시작해서 `null`이 다시 와도 이전에 프레임을 받은 적이 있으면 백엔드는 마지막 프레임 시각을 유지합니다
-        - 백엔드는 1분마다 점검해 영상 수신 중단(`last_frame_at`이 5분 넘게 멈춤)과 워커 통신 중단(heartbeat가 5분 넘게 없음)을 구분합니다(D-10, 아키텍처 흐름 D)
+        - 백엔드는 1분마다 점검해 영상 수신 중단(`last_frame_at`이 5분 넘게 멈춤)과 워커 통신 중단(heartbeat가 5분 넘게 없음)을 구분합니다(D-10, 아키텍처 흐름 D). **아직 구현 전**이며, 지금은 받은 값을 `camera` 행에 저장만 합니다(BE-18 #107)
+
+        저장 규칙(tables.md 3.5)
+        - `last_heartbeat_at`은 서버가 받은 시각(초 단위)입니다
+        - `last_frame_at`은 서버 시각보다 미래이거나 저장된 값보다 과거여도 받은 값으로 저장합니다(재생 모드·`--speed` 시연은 영상 시간 기준 시각을 보냄)
+        - `last_frame_at`과 `fps` 중 하나만 `null`이어도 막지 않고 받은 그대로 저장합니다
+        - 같은 요청을 다시 보내도 `204`이며 `last_heartbeat_at`만 새 수신 시각이 됩니다
       operationId: reportHeartbeat
       security:
         - workerKey: []
@@ -984,10 +990,14 @@ paths:
           description: 받음
         '400':
           $ref: '#/components/responses/InvalidRequest'
+          description: |
+            `fps`가 0 미만이거나 999.99 초과(`errors`에 `fps`), `worker_version`이 없거나 비었거나 30자 초과(`errors`에 `worker_version`),
+            `last_frame_at`에 오프셋이 없거나 형식이 틀림, 본문이 없거나 JSON이 아님
         '401':
           $ref: '#/components/responses/WorkerUnauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+          description: 없는 카메라
 
   /api/operator/reports:
     get:
@@ -1900,7 +1910,9 @@ components:
 
     Heartbeat:
       type: object
-      description: contracts 3.5 요청 본문
+      description: |
+        contracts 3.5 요청 본문. 워커는 세 필드를 모두 보냅니다.
+        서버는 `last_frame_at`·`fps` 필드가 없어도 `null`로 처리합니다
       required: [last_frame_at, fps, worker_version]
       properties:
         last_frame_at:
@@ -1910,9 +1922,13 @@ components:
         fps:
           type: [number, 'null']
           minimum: 0
-          description: 최근 수신 fps. 첫 프레임 전이면 `null`, 끊기면 `0`
+          maximum: 999.99
+          description: 최근 수신 fps. 첫 프레임 전이면 `null`, 끊기면 `0`. 서버는 소수 둘째 자리로 반올림해 저장
         worker_version:
           type: string
+          minLength: 1
+          maxLength: 30
+          description: 공백만 있으면 비어 있는 것으로 봄
           examples: ["0.1.0"]
 
     ZoneType:

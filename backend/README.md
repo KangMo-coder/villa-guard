@@ -199,6 +199,7 @@ com.villaguard
 ├─ auth          로그인 API
 ├─ user          건물·세대·사용자 엔티티, /api/me
 ├─ camera        카메라·감시영역·영역-세대 매핑 엔티티, 저장소(카메라 확인, 영역 행 잠금), 워커 카메라 설정 API
+│  └─ heartbeat  워커 수신 상태 보고 API(POST /api/cameras/{camera_id}/heartbeat), 수신 상태 컬럼 UPDATE (BE-18)
 ├─ event         이벤트·열람·응답·신고·판정 엔티티, 워커 이벤트 API(POST·PATCH /api/events)와 수신 서비스
 ├─ notification  알림 작업(Outbox) 엔티티, 주민 알림 대상·5분 재발송 제한 판단, 실제 의심 응답 운영자 알림 생성, 발송 작업자
 ├─ operator      운영자 API: 신고 목록(A08), 판정, 감시영역(A06), 카메라·세대 조회, 이벤트 조회·확인(A07)
@@ -355,3 +356,32 @@ contracts 1.2·api-conventions 4장: API 시각은 ISO 8601 한국 시간 초 �
 
 - **24시간 규칙**: 발송 작업자의 24시간 정리는 감지 시각(`started_at`) 기준이라 운영자 알림에도 같이 적용됩니다. 주민은 신고 전까지 언제든 응답할 수 있으므로, 감지 후 24시간이 지나서 들어온 '실제 의심' 응답은 행이 만들어지지만 처음 발송 직전 확인에서 `FAILED`("감지 후 24시간 안에 보내지 못함")가 되어 운영자에게 가지 않습니다. 이벤트당 1회라 그 뒤 다시 '실제 의심'을 보내도 새로 만들지 않습니다.
 - 예전 버전(운영자 알림을 모르는 앱)으로 되돌리면 그 앱의 발송 작업자는 `RESIDENT_INTRUSION`만 가져가서 운영자 알림 행은 `PENDING`으로 남습니다. 다시 올리면 나가고, 감지 후 24시간이 지났으면 `FAILED`입니다. 스키마 변경은 없습니다(V1에 type·CHECK가 있음).
+
+## 카메라 수신 상태 (BE-18)
+
+워커가 카메라마다 60초마다 보내는 heartbeat(`POST /api/cameras/{camera_id}/heartbeat`, contracts 3.5)를 받아 `camera` 행의 수신 상태 컬럼에 저장합니다. 코드는 `camera.heartbeat` 패키지, 명세는 openapi `reportHeartbeat`, 컬럼 규칙은 tables.md 3.5입니다. 인증은 워커 체인(`X-Worker-Key`)이고 JWT로는 401입니다. 마이그레이션은 없습니다(V1에 컬럼이 있음).
+
+| 받은 값 | `last_frame_at` | `null_frame_since` | `last_fps` |
+|---|---|---|---|
+| 프레임 시각이 옴 | 받은 값(서버 시각보다 미래이거나 저장된 값보다 과거여도) | NULL로 지움 | 받은 값(소수 둘째 자리 반올림) |
+| `null`, 프레임을 받은 적 없음 | NULL 그대로 | 처음 받은 시각을 유지, 없으면 지금 | 받은 값(보통 NULL) |
+| `null`, 프레임을 받은 적 있음(워커 재시작) | 이전 값 유지 | 그대로(NULL) | 받은 값(보통 NULL) |
+
+- `last_heartbeat_at`은 서버가 받은 시각(`Clock`, 초 단위), `worker_version`은 받은 값입니다. 같은 요청을 다시 보내도 `204`이고 `last_heartbeat_at`만 바뀝니다.
+- 응답: `204`, 없는 카메라 `404 NOT_FOUND`, `fps` 0 미만·999.99 초과나 `worker_version`이 없거나 비었거나 30자 초과면 `400` + `errors`, 시각 형식 오류·본문 없음은 `400`. 정상 보고는 로그를 남기지 않습니다.
+- **수신 상태 컬럼만 UPDATE 한 문장으로 바꿉니다**(`CameraHeartbeatRepository`). Camera 엔티티를 읽어 고치지 않으므로 heartbeat가 영역 수정(A06)의 `config_updated_at`이나 다른 컬럼을 덮어쓰지 않습니다. 행 하나만 잠깐 잠그고 다른 행은 잠그지 않아 교착이 생기지 않습니다.
+- 끊김 판단(1분 점검)과 운영자 장애·복구 알림(`OPERATOR_CAMERA_DOWN`·`OPERATOR_CAMERA_RECOVERED`)은 아직 구현 전입니다. `health_status`·`down_reason`·`health_changed_at`은 바꾸지 않습니다. 스케줄러 스레드 수도 그대로입니다.
+- 테스트: `CameraHeartbeatDbTest`(저장 규칙, 검증, 다른 컬럼 유지, 영역 수정 뒤 값 유지), `WorkerApiSecurityTest`(워커 키·JWT)
+
+문서에 근거가 없어 이 작업에서 정한 규칙 (contracts 3.5에 없음):
+
+- **`last_heartbeat_at`은 서버 수신 시각**: 본문에 보낸 시각이 없고, "heartbeat 자체가 5분 넘게 안 옴"은 서버 기준으로만 판단할 수 있습니다.
+- **`last_frame_at`과 `fps` 중 하나만 null이어도 받은 그대로 저장**: 막으면 워커는 실패 로그를 처음 한 번만 남겨서 heartbeat가 조용히 끊깁니다.
+- **프레임 시각은 미래·과거여도 덮어씀**: 재생 모드와 `--speed` 시연에서 워커는 영상 시간 기준 시각을 보냅니다.
+- **`fps` 0~999.99, 소수 둘째 자리 반올림, `worker_version` 1~30자**: DB 컬럼(`DECIMAL(5,2)`, `VARCHAR(30)`)에 맞춤. `fps`가 null이면 `last_fps`도 NULL입니다.
+- **필드가 없으면 null과 같게 처리**: openapi는 세 필드를 `required`로 두고 워커도 모두 보냅니다. 서버만 너그럽게 받습니다.
+
+한계:
+
+- 영역 수정(`ZoneService.modify`)은 카메라를 잠그지 않고 읽은 뒤 카메라 전체 컬럼을 UPDATE합니다. 그사이 heartbeat가 커밋되면 그 heartbeat 값이 읽을 때의 값으로 되돌아갑니다. 다음 heartbeat(60초 뒤)에서 다시 맞춰집니다. 끊김 판단을 넣기 전에 Camera 엔티티가 수신 상태 컬럼을 쓰지 않게 해야 합니다(#107 이슈 댓글).
+- 재생 모드 워커의 `fps`는 영상 fps가 아니라 워커가 프레임을 기록한 횟수(구간을 기다리는 동안 부르는 횟수)로 세는 값이라 실시간 모드 값과 다릅니다. 저장만 하므로 지금은 영향이 없습니다.

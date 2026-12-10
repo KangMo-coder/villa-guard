@@ -70,6 +70,55 @@ class WorkerApiSecurityTest extends WebSecurityTestSupport {
 	}
 
 	@Test
+	@DisplayName("heartbeat는 워커 키가 없거나 틀리면 401, 주민·운영자 JWT로도 401 (contracts 1.1·3.5)")
+	void heartbeatNeedsWorkerKey() throws Exception {
+		String body = """
+				{ "last_frame_at": null, "fps": null, "worker_version": "0.1.0" }
+				""";
+		this.mockMvc.perform(post("/api/cameras/cam-01/heartbeat").contentType(MediaType.APPLICATION_JSON).content(body))
+			.andExpect(status().isUnauthorized())
+			.andExpect(jsonPath("$.code").value("UNAUTHORIZED"))
+			.andExpect(jsonPath("$.message").value(MSG_WORKER_UNAUTHORIZED));
+		this.mockMvc
+			.perform(post("/api/cameras/cam-01/heartbeat").header(WorkerApiKeyFilter.HEADER, "wrong-key")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(body))
+			.andExpect(status().isUnauthorized());
+		this.mockMvc
+			.perform(post("/api/cameras/cam-01/heartbeat").header(HttpHeaders.AUTHORIZATION, bearer(this.resident))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(body))
+			.andExpect(status().isUnauthorized())
+			.andExpect(jsonPath("$.message").value(MSG_WORKER_UNAUTHORIZED));
+		this.mockMvc
+			.perform(post("/api/cameras/cam-01/heartbeat").header(HttpHeaders.AUTHORIZATION, bearer(this.operator))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(body))
+			.andExpect(status().isUnauthorized())
+			.andExpect(jsonPath("$.message").value(MSG_WORKER_UNAUTHORIZED));
+	}
+
+	@Test
+	@DisplayName("heartbeat 경로라도 GET은 워커 체인이 아니라서 워커 키로 호출하면 401")
+	void heartbeatGetIsNotWorkerApi() throws Exception {
+		this.mockMvc.perform(get("/api/cameras/cam-01/heartbeat").header(WorkerApiKeyFilter.HEADER, WORKER_KEY))
+			.andExpect(status().isUnauthorized())
+			.andExpect(jsonPath("$.message").value(MSG_UNAUTHORIZED));
+	}
+
+	@Test
+	@DisplayName("워커 키가 맞으면 heartbeat는 204")
+	void heartbeatWithValidKey() throws Exception {
+		this.mockMvc
+			.perform(post("/api/cameras/cam-01/heartbeat").header(WorkerApiKeyFilter.HEADER, WORKER_KEY)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{ "last_frame_at": null, "fps": null, "worker_version": "0.1.0" }
+						"""))
+			.andExpect(status().isNoContent());
+	}
+
+	@Test
 	@DisplayName("워커 키가 맞으면 보안을 통과한다 (기능은 BE-4·BE-8·BE-9에서 구현)")
 	void validKeyPasses() throws Exception {
 		this.mockMvc.perform(get("/api/cameras/cam-01/config").header(WorkerApiKeyFilter.HEADER, WORKER_KEY))
