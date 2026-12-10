@@ -16,6 +16,7 @@ import org.springframework.web.client.RestClientException;
 
 /**
  * Telegram Bot API 클라이언트 (D-01). 알림 발송과 계정 연결(long polling)이 같이 쓴다.
+ * 발송과 polling은 연결 풀과 시간 제한이 다른 RestClient를 따로 쓴다(TelegramConfig).
  * 새 라이브러리 없이 Spring RestClient로 부른다. 텔레그램이 꺼져 있으면 빈을 만들지 않는다(TelegramConfig).
  * <p>
  * 실패는 {@link TelegramApiException}으로 바꿔 던진다. 메시지에 토큰이 들어가지 않게 하고, 이 클래스는 로그를 남기지 않는다.
@@ -32,16 +33,30 @@ public class TelegramClient {
 
 	private static final String MASK = "***";
 
-	private final RestClient restClient;
+	/** sendMessage용 (발송 시간 제한) */
+	private final RestClient sendClient;
+
+	/** getUpdates용 (long polling 읽기 시간 제한) */
+	private final RestClient pollClient;
 
 	private final String token;
 
 	/**
-	 * @param builder 시간 제한 등을 설정한 빌더 (테스트에서는 MockRestServiceServer에 묶은 빌더)
+	 * 발송과 polling이 같은 빌더를 쓴다 (테스트에서 MockRestServiceServer에 묶은 빌더 하나로 부를 때).
 	 */
 	public TelegramClient(RestClient.Builder builder, TelegramProperties properties) {
+		this(builder, builder, properties);
+	}
+
+	/**
+	 * @param sendBuilder 발송용 빌더 (TelegramConfig: 발송 시간 제한, 따로 만든 HttpClient)
+	 * @param pollBuilder polling용 빌더 (TelegramConfig: long polling 읽기 시간 제한, 따로 만든 HttpClient)
+	 */
+	public TelegramClient(RestClient.Builder sendBuilder, RestClient.Builder pollBuilder, TelegramProperties properties) {
 		this.token = properties.botToken();
-		this.restClient = builder.baseUrl(properties.apiBaseUrl() + "/bot" + this.token).build();
+		String baseUrl = properties.apiBaseUrl() + "/bot" + this.token;
+		this.sendClient = sendBuilder.baseUrl(baseUrl).build();
+		this.pollClient = pollBuilder.baseUrl(baseUrl).build();
 	}
 
 	/**
@@ -53,7 +68,7 @@ public class TelegramClient {
 		body.put("chat_id", chatId);
 		body.put("text", text);
 		body.put("link_preview_options", Map.of("is_disabled", true));
-		call("sendMessage", body, ANY_RESULT);
+		call(this.sendClient, "sendMessage", body, ANY_RESULT);
 	}
 
 	/**
@@ -61,7 +76,7 @@ public class TelegramClient {
 	 * offset을 넘기면 그보다 앞의 업데이트는 확인된 것으로 처리되어 다시 오지 않는다.
 	 *
 	 * @param offset 마지막으로 처리한 update_id + 1. 처음이면 null
-	 * @param timeoutSeconds 텔레그램 쪽 대기 시간. 읽기 시간 제한(TelegramConfig.READ_TIMEOUT)보다 짧아야 한다
+	 * @param timeoutSeconds 텔레그램 쪽 대기 시간. polling 읽기 시간 제한(TelegramConfig.POLL_READ_TIMEOUT)보다 짧아야 한다
 	 */
 	public List<TelegramUpdate> getUpdates(Long offset, int timeoutSeconds) {
 		Map<String, Object> body = new LinkedHashMap<>();
@@ -70,13 +85,14 @@ public class TelegramClient {
 		}
 		body.put("timeout", timeoutSeconds);
 		body.put("allowed_updates", List.of("message"));
-		List<TelegramUpdate> updates = call("getUpdates", body, UPDATES);
+		List<TelegramUpdate> updates = call(this.pollClient, "getUpdates", body, UPDATES);
 		return (updates != null) ? updates : List.of();
 	}
 
-	private <T> T call(String method, Map<String, Object> body, ParameterizedTypeReference<TelegramResponse<T>> type) {
+	private <T> T call(RestClient restClient, String method, Map<String, Object> body,
+			ParameterizedTypeReference<TelegramResponse<T>> type) {
 		try {
-			return this.restClient.post()
+			return restClient.post()
 				.uri("/" + method)
 				.contentType(MediaType.APPLICATION_JSON)
 				.body(body)
