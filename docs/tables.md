@@ -162,6 +162,7 @@
 
 > 수신 상태 컬럼은 카메라 끊김 감지(BE-18 #107, 서호진)용이며 `camera` 테이블에 둡니다.
 > heartbeat 수신(`POST /api/cameras/{camera_id}/heartbeat`)은 `last_heartbeat_at`·`last_frame_at`·`null_frame_since`·`last_fps`·`worker_version`만 UPDATE 한 문장으로 바꾸고 엔티티로 읽어 고치지 않습니다(*앱*). `last_frame_at`과 `fps` 중 하나만 null이어도 받은 그대로 저장합니다. `health_status`·`down_reason`·`health_changed_at`은 끊김 판단(1분 점검)에서 바꿀 컬럼이며 아직 구현 전이라 기본값 그대로입니다.
+> 수신 상태 컬럼 8개(`last_heartbeat_at`~`health_changed_at`)는 `Camera` 엔티티에서 `insertable = false, updatable = false`라 엔티티로는 읽기만 합니다(*앱*, BE-21). 영역 저장이 카메라 행을 저장해도 이 값은 UPDATE에서 빠져서 그사이 커밋된 heartbeat 값을 되돌리지 않고, 새 카메라의 `health_status`는 DB 기본값 NORMAL로 들어갑니다. 영역 생성·수정은 camera 행을 `FOR UPDATE`로 읽어 `config_updated_at`을 앞 트랜잭션이 올린 값보다 1초 뒤로 올립니다(contracts 3.4).
 
 ### 3.6 `zone` 감시영역 (D-04, D-16)
 
@@ -413,6 +414,7 @@ ORDER BY v.created_at;
 
 | 버전 | 일자 | 내용 | 작성 |
 |---|---|---|---|
+| v0.14 | 2026-12-10 | BE-21 영역 수정 시 카메라 잠금 반영: 3.5 수신 상태 컬럼 8개는 엔티티로 쓰지 않음(`insertable`·`updatable = false`), 영역 생성·수정이 camera 행을 `FOR UPDATE`로 읽음. 스키마 변경 없음 | 남주연 |
 | v0.13 | 2026-12-10 | BE-18 카메라 heartbeat 수신 반영: 3.5 수신 상태 컬럼을 채우는 규칙(`last_heartbeat_at`은 서버 수신 시각, `last_frame_at` 유지·덮어쓰기, `null_frame_since` 채우기·지우기, `last_fps` 반올림·NULL), 1.2 수신 상태 컬럼만 UPDATE, `camera_health` 테이블로 빼지 않음. 끊김 판단 컬럼은 아직 구현 전. 스키마 변경 없음 | 서호진 |
 | v0.12 | 2026-12-09 | BE-19 클립 30일 삭제 반영: 3.8 `clip_deleted_at` 기록 주체·기준 시각(`clip_uploaded_at`)·`clip_key` 유지·모드(기본 off), 4장 삭제 대상 행의 작업 ID. 스키마 변경 없음 | 남주연 |
 | v0.11 | 2026-12-07 | BE-16 운영자 실제 의심 응답 알림 반영: 3.13 운영자 알림 생성 규칙(응답 저장과 같은 트랜잭션, 이벤트 행 잠금 뒤 `dedup_key` 먼저 확인, 설정이 비면 안 만듦)·`level` NULL·`chat_id`는 만들 때의 설정값으로 발송·24시간 정리의 한계, 1.2 운영자 알림 이벤트당 1회 행. 스키마 변경 없음(V1의 type·CHECK 그대로) | 서호진 |
