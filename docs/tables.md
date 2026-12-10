@@ -57,6 +57,7 @@
 | 5분 재발송 제한은 감지 시각(`started_at`) 기준으로, 같은 영역에서 **같은 등급(알림 작업을 만든 때의 등급)의 알림 작업이 생성된 이벤트**와 비교해 판단하고(3.13), 걸리면 알림 행을 만들지 않음 | D-10 | BE-4 알림 대상 결정, BE-13 등급 상향 |
 | 동시에 들어온 이벤트가 서로의 알림 작업을 못 보고 5분 제한을 통과하지 않게, 영역 행을 `SELECT ... FOR UPDATE`로 잠근 뒤 READ COMMITTED에서 판단 (3.13). 등급 상향(PATCH)은 이벤트 행 → 영역 행 순서로 잠금 | D-10 | BE-4 이벤트 수신, BE-13 등급 상향 |
 | 실제 의심 응답의 운영자 알림은 이벤트당 1회. 응답 저장과 같은 트랜잭션에서, 이벤트 행을 `SELECT ... FOR UPDATE`로 잠근 뒤 같은 `dedup_key` 행이 있는지 먼저 확인하고 없을 때만 만듦(유니크 위반으로 응답 저장이 롤백되지 않게, 3.13) | D-06, D-10 | BE-16 운영자 알림 |
+| heartbeat는 카메라 수신 상태 컬럼만 UPDATE 한 문장으로 바꿈. 프레임을 받은 적이 있으면 null이 와도 `last_frame_at` 유지, `null_frame_since`는 프레임을 받은 적이 없을 때만 채움 (3.5) | contracts 3.5 | BE-18 카메라 heartbeat |
 
 ---
 
@@ -149,17 +150,18 @@
 | config_updated_at | DATETIME | NN | 영역이 바뀌면 갱신 → 카메라 설정 응답의 `updated_at` |
 | snapshot_key | VARCHAR(255) | | [Should] 마지막 스냅샷 1장의 저장소 키 |
 | snapshot_captured_at | DATETIME | | [Should] |
-| last_heartbeat_at | DATETIME | | [Should] NULL이면 한 번도 연결된 적 없음 → '미연결' 표시만 |
-| last_frame_at | DATETIME | | [Should] 워커 재시작 후 null이 와도 이전 값 유지 |
-| null_frame_since | DATETIME | | [Should] 첫 프레임 전 null heartbeat를 처음 받은 시각 (5분 판단 기준) |
-| last_fps | DECIMAL(5,2) | | [Should] |
-| worker_version | VARCHAR(30) | | [Should] |
+| last_heartbeat_at | DATETIME | | [Should] 마지막 heartbeat를 **서버가 받은 시각**(초 단위). NULL이면 한 번도 연결된 적 없음 → '미연결' 표시만 |
+| last_frame_at | DATETIME | | [Should] 워커가 보낸 마지막 프레임 시각(KST). 워커 재시작 후 null이 와도 이전 값 유지. 값이 오면 서버 시각보다 미래이거나 저장된 값보다 과거여도 그 값으로 바꿈 |
+| null_frame_since | DATETIME | | [Should] 첫 프레임 전 null heartbeat를 처음 받은 시각 (5분 판단 기준). 프레임을 받은 적이 없을 때만 채우고 null이 이어지면 처음 값 유지, 프레임 시각이 오면 NULL로 지움 |
+| last_fps | DECIMAL(5,2) | | [Should] 받은 `fps`를 소수 둘째 자리로 반올림. null이 오면 NULL |
+| worker_version | VARCHAR(30) | | [Should] 받은 값 |
 | health_status | VARCHAR(10) | NN, 기본 `NORMAL`, CHECK | [Should] `NORMAL` \| `DOWN`. 같은 장애 동안 알림을 반복하지 않기 위한 상태 |
 | down_reason | VARCHAR(20) | CHECK | [Should] `VIDEO_STALLED`(영상 수신 중단) \| `WORKER_SILENT`(워커 통신 중단). DOWN일 때만 |
 | health_changed_at | DATETIME | | [Should] |
 | created_at | DATETIME | NN | |
 
-> 수신 상태 컬럼은 카메라 끊김 감지(BE-9, 서호진)용 제안입니다. 따로 `camera_health` 테이블로 뺄지는 리뷰에서 정해 주세요.
+> 수신 상태 컬럼은 카메라 끊김 감지(BE-18 #107, 서호진)용이며 `camera` 테이블에 둡니다.
+> heartbeat 수신(`POST /api/cameras/{camera_id}/heartbeat`)은 `last_heartbeat_at`·`last_frame_at`·`null_frame_since`·`last_fps`·`worker_version`만 UPDATE 한 문장으로 바꾸고 엔티티로 읽어 고치지 않습니다(*앱*). `last_frame_at`과 `fps` 중 하나만 null이어도 받은 그대로 저장합니다. `health_status`·`down_reason`·`health_changed_at`은 끊김 판단(1분 점검)에서 바꿀 컬럼이며 아직 구현 전이라 기본값 그대로입니다.
 
 ### 3.6 `zone` 감시영역 (D-04, D-16)
 
@@ -411,6 +413,7 @@ ORDER BY v.created_at;
 
 | 버전 | 일자 | 내용 | 작성 |
 |---|---|---|---|
+| v0.13 | 2026-12-10 | BE-18 카메라 heartbeat 수신 반영: 3.5 수신 상태 컬럼을 채우는 규칙(`last_heartbeat_at`은 서버 수신 시각, `last_frame_at` 유지·덮어쓰기, `null_frame_since` 채우기·지우기, `last_fps` 반올림·NULL), 1.2 수신 상태 컬럼만 UPDATE, `camera_health` 테이블로 빼지 않음. 끊김 판단 컬럼은 아직 구현 전. 스키마 변경 없음 | 서호진 |
 | v0.12 | 2026-12-09 | BE-19 클립 30일 삭제 반영: 3.8 `clip_deleted_at` 기록 주체·기준 시각(`clip_uploaded_at`)·`clip_key` 유지·모드(기본 off), 4장 삭제 대상 행의 작업 ID. 스키마 변경 없음 | 남주연 |
 | v0.11 | 2026-12-07 | BE-16 운영자 실제 의심 응답 알림 반영: 3.13 운영자 알림 생성 규칙(응답 저장과 같은 트랜잭션, 이벤트 행 잠금 뒤 `dedup_key` 먼저 확인, 설정이 비면 안 만듦)·`level` NULL·`chat_id`는 만들 때의 설정값으로 발송·24시간 정리의 한계, 1.2 운영자 알림 이벤트당 1회 행. 스키마 변경 없음(V1의 type·CHECK 그대로) | 서호진 |
 | v0.10 | 2026-12-03 | BE-14 U07 주의 알림 설정 반영: 3.3 `caution_alert_enabled`를 바꾸는 API(`PATCH /api/me/settings`)와 알림 대상과의 관계. 스키마 변경 없음 | 서호진 |
