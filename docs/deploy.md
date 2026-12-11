@@ -1,6 +1,6 @@
 # 배포 가이드 (BE-5)
 
-> 상태: 실제 백엔드 1차 배포 완료 (2026-11-11, main 기준). 2026-11-13 BE-10·FE-5를 넣어 다시 배포하고 프론트 빌드를 올림(8.2). 2026-11-20 운영자 웹을 올리고 1차 통합을 진행함(8.1).
+> 상태: 실제 백엔드 1차 배포 완료 (2026-11-11, main 기준). 2026-11-13 BE-10·FE-5를 넣어 다시 배포하고 프론트 빌드를 올림(8.8). 2026-11-20 운영자 웹을 올리고 1차 통합을 진행함(8.7). 2026-12-12 주민 웹(U07)까지 반영(8.1).
 > 이 문서에는 IP, RDS 엔드포인트, 버킷 이름, 계정 ID, IAM 사용자 이름, 비밀번호, 비밀번호 해시, VPC 대역을 적지 않습니다. `<서버 IP>`처럼 자리만 표시합니다.
 
 ## 1. 목적과 범위
@@ -274,12 +274,14 @@ docker compose logs -f app       # 오류 없는지 보고 Ctrl+C
 
 ### 6.1 텔레그램 붙이기
 
-1. `.env`에 시연용 봇의 `TELEGRAM_BOT_TOKEN`·`TELEGRAM_BOT_USERNAME`(@ 없이)과 `FRONT_URL`(`http://<서버 IP>`, 끝에 `/` 없이)을 넣습니다. `TELEGRAM_OPERATOR_CHAT_ID`는 운영자 알림(D-10) 후속이 들어오면 쓰는 값이라 지금은 비워 둡니다.
+1. `.env`에 시연용 봇의 `TELEGRAM_BOT_TOKEN`·`TELEGRAM_BOT_USERNAME`(@ 없이)과 `FRONT_URL`(`http://<서버 IP>`, 끝에 `/` 없이)을 넣습니다. `TELEGRAM_OPERATOR_CHAT_ID`에는 운영자 알림(D-10, BE-16)을 받을 사람의 텔레그램 숫자 ID를 넣습니다. 비워 두면 운영자 알림을 만들지 않습니다.
 2. `docker compose up -d --force-recreate app`
 3. `docker compose logs app`에서 "텔레그램 polling 시작"을 확인합니다.
 4. 주민 계정으로 로그인해 받은 토큰으로 `POST /api/me/telegram`을 부르고, 응답의 `deep_link`를 휴대폰에서 열어 봇에서 시작을 누릅니다.
 5. `GET /api/me/telegram`의 `status`가 `LINKED`이면 연결된 것입니다.
 
+- 운영자 chat_id 얻는 법: 받을 사람이 먼저 시연용 봇에서 시작(Start)을 누릅니다. 누르지 않으면 봇이 보낼 수 없어 알림이 FAILED가 됩니다. 그다음 텔레그램에서 인증 표시가 있는 @userinfobot에 메시지를 보내 숫자 ID를 확인합니다. 이름만 비슷한 가짜 봇이 있으니 인증 표시를 확인합니다.
+- chat_id는 채팅·파일에 남기지 않고 서버 `.env`에만 넣습니다. 넣은 뒤 `docker compose up -d --force-recreate app`.
 - 개발용 봇과 시연용 봇은 토큰을 따로 씁니다. 같은 토큰을 두 서버(로컬과 EC2 등)에서 동시에 켜지 않습니다(polling이 서로 충돌).
 - 토큰은 `.env`에만 넣고 레포·채팅·로그에 남기지 않습니다.
 
@@ -309,6 +311,8 @@ scp -i ~/.ssh/villa-guard-key.pem -r D:\dev\villa-guard\frontend\user\dist ubunt
 서버에서
 
 ```bash
+# 올리기 전 백업 (<작업>은 이번 배포 이름, 예: u07)
+cp -a ~/villa-guard/web ~/web-before-<작업>
 # 예전 index.html·assets 지우기 (web 폴더와 web/admin/은 남김)
 find ~/villa-guard/web -mindepth 1 -maxdepth 1 ! -name admin -exec rm -rf {} +
 cp -r ~/dist-new/. ~/villa-guard/web/
@@ -319,6 +323,12 @@ rm -rf ~/dist-new
 - `web/`은 nginx 컨테이너에 폴더째 연결(`./web:/usr/share/nginx/html:ro`)되어 있어 nginx를 다시 시작하지 않아도 바로 반영됩니다.
 - 레포의 `infra/deploy/web/index.html`(선배포용)은 바꾸지 않습니다. 서버 `web/`만 교체합니다.
 - 확인: `http://<서버 IP>`에서 로그인 화면, `/events/<이벤트 id>` 같은 화면 주소에서 새로고침해도 404가 나지 않는지(nginx `try_files`).
+- 되돌리기 (`web/admin/`은 그대로 두고 주민 웹만 백업으로)
+
+```bash
+find ~/villa-guard/web -mindepth 1 -maxdepth 1 ! -name admin -exec rm -rf {} +
+find ~/web-before-<작업> -mindepth 1 -maxdepth 1 ! -name admin -exec cp -a {} ~/villa-guard/web/ \;
+```
 
 ### 6.3 운영자 웹 올리기
 
@@ -348,6 +358,7 @@ scp -i ~/.ssh/villa-guard-key.pem -r D:\dev\villa-guard\frontend\admin\dist ubun
 서버에서
 
 ```bash
+cp -a ~/villa-guard/web ~/web-before-<작업>   # 6.2와 함께 올리면 백업은 한 번만
 mkdir -p ~/villa-guard/web/admin
 rm -rf ~/villa-guard/web/admin/*      # 예전 운영자 index.html·assets 지우기
 cp -r ~/dist-admin/. ~/villa-guard/web/admin/
@@ -357,6 +368,7 @@ rm -rf ~/dist-admin
 - 6.2와 같이 nginx를 다시 시작하지 않아도 바로 반영됩니다. 단, `/admin/` 경로 설정이 있는 `nginx.conf`가 서버에 올라가 있어야 합니다(6장).
 - 확인: `http://<서버 IP>/admin/`에서 운영자 로그인 화면. `http://<서버 IP>/admin`은 `/admin/`으로 넘어갑니다.
 - 운영자 웹을 먼저 `web/admin/`에 올린 뒤 `nginx.conf`를 올리고 nginx를 다시 시작합니다(6장). 반대로 하면 그 사이 `/admin/`이 500이 납니다.
+- 되돌리기: `rm -rf ~/villa-guard/web/admin/*` 뒤 `cp -a ~/web-before-<작업>/admin/. ~/villa-guard/web/admin/`
 
 ## 7. 운영 메모
 
@@ -441,11 +453,90 @@ docker run --rm --network host amazon/aws-cli s3api head-object --bucket "$B" --
 
 ## 8. 배포 확인 기록
 
-### 8.1 운영자 웹 배포와 1차 통합 (2026-11-20)
+### 8.1 주민 웹 다시 배포: U07 스위치 (2026-12-12, main ba21d5c)
 
 | 항목 | 결과 |
 |---|---|
-| 배포 기준 | 운영자 웹·`nginx.conf`는 main f78195b, 앱 jar는 2026-11-13 배포 그대로(8.2) |
+| 배포 기준 | 주민 웹만 main ba21d5c(U07 스위치 #115). 앱 jar는 2026-12-11 배포 그대로(8.2) |
+| 백업 | `~/web-before-u07` (6.2) |
+| 알림 목록 페이지 넘기기 | 알림이 4건뿐이라 `manual-test` CAUTION 이벤트 20건을 넣어 확인하고 삭제. 스위치가 꺼져 있어 알림은 가지 않음 |
+| U07 스위치 | 설정 화면 "주의 알림도 받기". 켜고 새로고침해도 켜짐 유지 |
+| 주의 알림 | 켠 상태에서 CAUTION 이벤트 → 텔레그램 주의 알림 도착 |
+| 정리 | 확인 뒤 스위치를 끄고 테스트 이벤트 삭제(7.1) |
+
+### 8.2 다시 배포: BE-18·BE-20·BE-21과 주민·운영자 웹 (2026-12-11, main 8b8d357)
+
+| 항목 | 결과 |
+|---|---|
+| 배포 기준 | main 8b8d357: BE-18 #112, BE-20 #111, BE-21 #114, 운영자 웹 #101과 후속, 주민 웹 #102·#94 |
+| 테스트 | 677개, 실패·skipped 0 |
+| 백업 | `app.jar.before-be20`, `web` 전체(`~/web-before-fe`) |
+| Flyway | 새 마이그레이션 없음 (V2 그대로) |
+| 시작 | 로그 "텔레그램 HTTP 클라이언트 (HTTP/1.1, 연결 5초, 발송 10초, polling 35초)", `/health` 200 |
+| 로그인 화면 | 목 데이터 버튼 없음 |
+| 주민·운영자 흐름 | SUSPECT → 주민 알림 → 링크로 상세 → '실제 의심 상황이에요' 응답 → 운영자 알림 → `/admin/?event=` 링크로 그 이벤트 상세 |
+| 발송 로그 | "알림 발송 완료 … attempt=1" 두 건 |
+| heartbeat | curl로 204. 실제 워커는 녹화 전 확인(9장) |
+| 메모리 | app 437.9MiB (상한 768MiB) |
+| 정리 | `app.jar.before-be16` 삭제 |
+
+### 8.3 새벽 배포: U07·BE-16·BE-19 (2026-12-10, main 1110add)
+
+| 항목 | 결과 |
+|---|---|
+| 배포 기준 | main 1110add: U07 #100, BE-16 #104, BE-19 #109 |
+| 테스트 | 642개, 실패·skipped 0 |
+| 백업 | `app.jar.before-be16` |
+| `.env` | `TELEGRAM_OPERATOR_CHAT_ID` 값을 채우고(6.1) `CLIP_RETENTION_MODE=off` 추가 |
+| Flyway | 새 마이그레이션 없음 (V2 그대로) |
+| 클립 삭제 | 시작 로그 "클립 보관 만료 정리 모드: OFF" |
+| U07 | `GET`·`PATCH /api/me/settings` 동작, 빈 본문 400 |
+| 주의 알림 | CAUTION 알림 발송 |
+| 운영자 알림 | 주민 `SUSPICIOUS` 응답 → 운영자 알림. 응답을 바꿨다가 다시 `SUSPICIOUS`로 보내도 추가 알림 없음. 링크로 운영자 웹 첫 화면 |
+| 메모리 | app 472.5MiB |
+
+- 확인 중 텔레그램 연결이 막혀 약 20분 동안 발송·polling이 실패했습니다. 앱을 다시 시작하자 풀렸고, 재시작 뒤 이미 도착했던 운영자 알림이 한 번 더 갔습니다. 원인은 HTTP/2 연결이 풀에 남는 문제였고 BE-20(#110·#111)에서 고쳤습니다(8.2).
+
+### 8.4 등급 상향 테스트 (2026-12-05, 앱 jar는 2026-12-02 배포 그대로)
+
+| 항목 | 결과 |
+|---|---|
+| 방법 | 워커 대신 PowerShell로 직접 요청. 모두 기대대로 |
+| CAUTION | 201, 알림 없음 |
+| 상향 | `PATCH` 200, 알림 1번(SENT). 같은 요청 재시도 200 |
+| 막혀야 하는 요청 | LOITERING 상향 400, 내리기 400, 끝난 CAUTION 상향 409 |
+| `ended_at` | 같은 값 200, 다른 값 409 |
+| 5분 재발송 제한 | 5분 안 새 SUSPECT 201, 알림 행 없음 |
+| 메모리 | app 513.6MiB |
+| 정리 | `manual-test` 데이터 삭제(7.1) |
+
+### 8.5 BE-13 등급 상향 배포 (2026-12-02, main 00135e3)
+
+| 항목 | 결과 |
+|---|---|
+| 배포 기준 | main 00135e3 (BE-13 #93, #91까지) |
+| 테스트 | 557개, 실패·skipped 0 |
+| 백업 | `app.jar.before-be13` |
+| DB 백업 | RDS 수동 스냅샷은 학과 IAM 정책이 태그 추가를 막아 실패. 자동 백업(보존 1일)의 시점 복원으로 대신함 |
+| Flyway | V1.3 → V2 |
+| 알림 level | 기존 주민 알림 행에 level NULL 없음 (V2가 채움) |
+| SUSPECT | 201, 알림 1번 ("N분 전" 표시) |
+| CAUTION·LOITERING 상향 | 201(알림 없음) → 상향 `PATCH` 200, 알림 1번 → 같은 `PATCH` 다시 200, 추가 알림 없음. 알림 행 SUSPECT·SENT |
+| 알림 링크 | 휴대폰 링크로 상세 열람 |
+| 정리 | `manual-test` 이벤트 2건과 관련 행 삭제(7.1) |
+
+### 8.6 Must 시연 미팅 (2026-12-01)
+
+| 항목 | 결과 |
+|---|---|
+| 역할 | 운영자·주민 계정을 휴대폰 두 대로 나눠 확인 |
+| 메모리 | app 483.7MiB / 768MiB, 서버 available 1.0GiB, 스왑 0 |
+
+### 8.7 운영자 웹 배포와 1차 통합 (2026-11-20)
+
+| 항목 | 결과 |
+|---|---|
+| 배포 기준 | 운영자 웹·`nginx.conf`는 main f78195b, 앱 jar는 2026-11-13 배포 그대로(8.8) |
 | 운영자 웹 | 새벽에 6.3 순서대로 올림(`web/admin/`에 먼저 올린 뒤 `nginx.conf` 올리고 nginx 다시 시작) |
 | `/admin/` | 운영자 로그인 화면 표시. 그때는 이벤트가 없어 목록이 빈 상태 |
 | 1차 통합 흐름 | 워커 → 이벤트 수신 → 텔레그램 알림 → 주민 웹 상세·응답·신고 → 운영자 판정까지 막힌 단계 없음 |
@@ -456,9 +547,9 @@ docker run --rm --network host amazon/aws-cli s3api head-object --bucket "$B" --
 | 메모리 | 재지 못함 (아래) |
 | 그 밖 | 같은 날 낮에 인스턴스가 꺼져 있어 다시 켬, 원인 확인 중 |
 
-- 메모리는 이번에 재지 못했습니다. 다음 시연 때 `docker stats --no-stream`과 `free -h`로 재고, app이 650MiB를 넘으면 `docker-compose.yml`의 메모리 상한을 조정합니다(8.2 기준).
+- 메모리는 이번에 재지 못했습니다. 다음 시연 때 `docker stats --no-stream`과 `free -h`로 재고, app이 650MiB를 넘으면 `docker-compose.yml`의 메모리 상한을 조정합니다(8.8 기준).
 
-### 8.2 다시 배포 (2026-11-13, main d4a7acc: BE-10·FE-5)
+### 8.8 다시 배포 (2026-11-13, main d4a7acc: BE-10·FE-5)
 
 | 항목 | 결과 |
 |---|---|
@@ -482,7 +573,7 @@ docker run --rm --network host amazon/aws-cli s3api head-object --bucket "$B" --
 - 서버 전체는 약 1GiB 여유가 있고, 먼저 걸리는 것은 app 컨테이너 상한(768MiB)입니다. 리허설 중 `docker stats`로 보고 650MiB를 넘으면 `docker-compose.yml` 상한을 1GiB로 올립니다.
 - 클립 확인 (2026-11-14): 15초 720p H.264 mp4(약 10MB) 업로드 201, 휴대폰 U04에서 재생. 업로드 뒤 app 426MiB/768MiB, 서버 used 855MiB·available 1.0GiB, 스왑 0. 확인한 이벤트와 S3 클립은 7.1 방법으로 지움.
 
-### 8.3 실제 백엔드 1차 배포 (2026-11-11, main 기준)
+### 8.9 실제 백엔드 1차 배포 (2026-11-11, main 기준)
 
 | 항목 | 결과 |
 |---|---|
@@ -496,7 +587,7 @@ docker run --rm --network host amazon/aws-cli s3api head-object --bucket "$B" --
 | 알림 발송 | 워커 키로 수동 이벤트 1건(`zone-201-door`, `model_version` `manual-test`) → 휴대폰에 "침입 의심 감지", "N분 전"이 발송 시각 기준으로 맞게 표시 |
 | 알림 링크 | 프론트 빌드 전이라 선배포용 페이지가 열리고 401로 "DB 연결에 문제"가 보임 (4장 `web/index.html`과 같은 이유) |
 
-- 위 테스트 이벤트는 배포 DB에 남아 있어 `resident201`의 이벤트 목록(U03)에 보입니다. (2026-11-13 삭제, 8.2)
+- 위 테스트 이벤트는 배포 DB에 남아 있어 `resident201`의 이벤트 목록(U03)에 보입니다. (2026-11-13 삭제, 8.8)
 
 메모리 (실제 백엔드, 요청 없는 상태, 텔레그램 꺼짐)
 
@@ -509,7 +600,7 @@ docker run --rm --network host amazon/aws-cli s3api head-object --bucket "$B" --
 
 - app이 650MiB를 넘으면 `docker-compose.yml`의 메모리 상한을 1GiB로 올리는 것을 검토합니다.
 
-### 8.4 선배포 확인 기록 (2026-10-30)
+### 8.10 선배포 확인 기록 (2026-10-30)
 
 | 항목 | 결과 |
 |---|---|
@@ -556,8 +647,9 @@ docker run --rm --network host amazon/aws-cli s3api head-object --bucket "$B" --
 - [x] 프론트 빌드(FE-5)를 `web/`에 올려 선배포용 index.html 교체
 - [x] BE-10(U04·응답·신고)·FE-5 머지 뒤 다시 배포, 텔레그램 켠 상태로 메모리 재측정
 - [ ] 필요하면 `/api/operator/export`에만 `proxy_buffering off`
-- [x] 리허설 때 워커 클립 업로드 201·재생 확인 (앱 경로는 2026-11-14 수동 업로드로 확인(8.2), 워커 업로드는 2026-11-20 1차 통합에서 확인(8.1))
+- [x] 리허설 때 워커 클립 업로드 201·재생 확인 (앱 경로는 2026-11-14 수동 업로드로 확인(8.8), 워커 업로드는 2026-11-20 1차 통합에서 확인(8.7))
 - [x] 운영자 웹(#87) 배포 뒤 `/admin/`에서 `operator01` 로그인·판정 확인
-- [ ] 다음 시연 때 `docker stats --no-stream`·`free -h`로 메모리 재측정 (app 650MiB 넘으면 `docker-compose.yml` 상한 1GiB로, 8.2·8.3)
+- [x] 다음 시연 때 `docker stats --no-stream`·`free -h`로 메모리 재측정 (app 650MiB 넘으면 `docker-compose.yml` 상한 1GiB로, 8.8·8.9). 2026-12-01~12-11에 네 번 재서 모두 650MiB 아래(8.6·8.4·8.3·8.2)
 - [ ] 최종 발표도 녹화 영상으로 하기로 해서 자동 정지 예외는 필요 없음. 녹화하는 날 서버가 켜져 있으면 되므로 녹화 1시간 전에 켜고 `/health` 확인 (D-14)
+- [ ] 녹화 전 실제 워커로 heartbeat 204·`cam-01` `last_heartbeat_at` 갱신 확인 (8.2)
 - [ ] 2026-11-20 낮 인스턴스 정지 원인 확인 (EC2 콘솔 상태 전환 사유)
