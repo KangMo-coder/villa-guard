@@ -17,10 +17,11 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * 발송 작업자의 DB 작업 (tables.md 3.13). 모두 짧은 트랜잭션이고 텔레그램 호출은 트랜잭션 밖(NotificationDispatcher)에서 한다.
  * <ol>
- * <li>가져오기: 보낼 시각이 된 PENDING 주민 알림을 FOR UPDATE SKIP LOCKED로 잠그고 next_attempt_at을 지금 + 2분으로 미뤄(예약) 커밋한다.
+ * <li>가져오기: 보낼 시각이 된 PENDING 알림(주민 침입·운영자 실제 의심 응답)을 FOR UPDATE SKIP LOCKED로 잠그고 next_attempt_at을 지금 + 2분으로 미뤄(예약) 커밋한다.
  * 서버가 보내는 중에 죽으면 행은 PENDING 그대로라 2분 뒤에 다시 잡힌다</li>
- * <li>발송 직전 확인: 이벤트 감지 시각(started_at)부터 24시간이 넘었으면 보내지 않고 FAILED. users.telegram_chat_id를 다시 읽어 NULL(해제)이면 FAILED,
- * 바뀌었으면 행의 chat_id를 현재 값으로. 예약 조건 안에서 판단하므로 다른 작업자가 보내는 중인 행을 바꾸지 않는다</li>
+ * <li>발송 직전 확인: 이벤트 감지 시각(started_at)부터 24시간이 넘었으면 보내지 않고 FAILED(운영자 알림도 같음).
+ * 주민 알림은 users.telegram_chat_id를 다시 읽어 NULL(해제)이면 FAILED, 바뀌었으면 행의 chat_id를 현재 값으로.
+ * 운영자 알림은 행의 chat_id(만들 때의 설정값)로 보낸다. 예약 조건 안에서 판단하므로 다른 작업자가 보내는 중인 행을 바꾸지 않는다</li>
  * <li>결과 기록: PENDING이고 예약 시각이 그대로인 행만 바꾼다. 예약이 풀려 다른 작업자가 다시 잡았으면 0행.
  * attempt_count는 sendMessage를 부른 횟수(진단용)라 결과와 관계없이 1 올린다</li>
  * </ol>
@@ -58,11 +59,11 @@ public class NotificationSendService {
 		this.clock = clock;
 	}
 
-	/** 보낼 시각이 된 주민 알림을 최대 limit개 가져와 예약한다 */
+	/** 보낼 시각이 된 알림(주민 침입·운영자 실제 의심 응답)을 최대 limit개 가져와 예약한다 */
 	@Transactional(isolation = Isolation.READ_COMMITTED)
 	public ClaimedBatch claim(int limit) {
 		LocalDateTime now = seconds(LocalDateTime.now(this.clock));
-		List<Long> ids = this.repository.lockDueResidentIds(now, limit);
+		List<Long> ids = this.repository.lockDueIds(now, limit);
 		if (ids.isEmpty()) {
 			return new ClaimedBatch(List.of(), null);
 		}
@@ -87,22 +88,40 @@ public class NotificationSendService {
 			this.repository.markFailed(id, reservedUntil, 0, STALE_ERROR);
 			return Optional.empty();
 		}
-		Long currentChatId = notification.getRecipient().getTelegramChatId();
-		if (currentChatId == null) {
-			this.repository.markFailed(id, reservedUntil, 0, UNLINKED_ERROR);
+		Long chatId = switch (notification.getType()) {
+			case RESIDENT_INTRUSION -> currentResidentChatId(notification, reservedUntil);
+			// 운영자 알림은 만들 때 복사한 설정값(TELEGRAM_OPERATOR_CHAT_ID)으로 보낸다. 설정은 재시작해야 바뀌어서 다시 읽지 않는다
+			case OPERATOR_SUSPICIOUS -> notification.getChatId();
+			default -> throw new IllegalStateException("발송 작업자가 보내지 않는 알림 유형: " + notification.getType());
+		};
+		if (chatId == null) {
 			return Optional.empty();
 		}
-		if (!currentChatId.equals(notification.getChatId())) {
-			this.repository.redirect(id, reservedUntil, currentChatId);
+		return Optional.of(new DispatchItem(id, notification.getType(), reservedUntil, chatId,
+				notification.getAttemptCount(), event.getId(), levelOf(notification), event.getAction(),
+				event.getZone().getName(), event.getStartedAt()));
+	}
+
+	/**
+	 * 주민 알림의 수신처: users.telegram_chat_id를 다시 읽는다. 해제(NULL)면 FAILED로 기록하고 null,
+	 * 바뀌었으면 행의 chat_id를 현재 값으로 바꾼다(tables.md 3.13 발송 직전 수신처 확인).
+	 */
+	private Long currentResidentChatId(Notification notification, LocalDateTime reservedUntil) {
+		Long currentChatId = notification.getRecipient().getTelegramChatId();
+		if (currentChatId == null) {
+			this.repository.markFailed(notification.getId(), reservedUntil, 0, UNLINKED_ERROR);
+			return null;
 		}
-		return Optional.of(new DispatchItem(id, reservedUntil, currentChatId, notification.getAttemptCount(),
-				event.getId(), levelOf(notification), event.getAction(), event.getZone().getName(),
-				event.getStartedAt()));
+		if (!currentChatId.equals(notification.getChatId())) {
+			this.repository.redirect(notification.getId(), reservedUntil, currentChatId);
+		}
+		return currentChatId;
 	}
 
 	/**
 	 * 알림 제목의 등급: 알림 작업을 만든 때의 등급(notification.level). 상향 뒤에 늦게 나가는 CAUTION 알림도 CAUTION 제목이다.
 	 * level이 NULL인 행(V2를 모르는 이전 버전 앱으로 되돌린 동안 만든 행, V3 전까지만 있을 수 있음)은 이벤트 등급을 쓴다.
+	 * 운영자 알림은 level이 NULL이라 이벤트 등급이 들어가지만 문구에는 쓰지 않는다.
 	 * 5분 재발송 제한(NotificationRepository.existsNotifiedEventBetween)도 같은 규칙이다.
 	 * 행동은 이벤트의 지금 값을 보여 준다
 	 */

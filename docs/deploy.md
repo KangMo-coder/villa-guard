@@ -81,7 +81,7 @@ infra/
 | `docker-compose.yml` | `app`(내부 8080만 노출, `.env` 읽음, 메모리 상한 768MiB)과 `nginx`(80 공개). 둘 다 `restart: unless-stopped`라 인스턴스를 다시 켜면 자동으로 뜹니다 |
 | `nginx.conf` | `/api/`와 `/health`는 `app:8080`으로 프록시. `/admin/`은 `web/admin/`(운영자 웹, 없는 경로는 `/admin/index.html`)이고 `/admin`은 `/admin/`으로 301. 나머지는 `web/`(주민 웹, 없는 경로는 `/index.html`). 업로드 상한 60MB(클립 50MB보다 크게 두어 초과 요청을 Spring이 계약대로 413으로 응답) |
 | `web/index.html` | 선배포용 페이지. 접속하면 `/api/health`를 불러 "서버와 DB 모두 정상이에요." 또는 실패 원인을 보여 줍니다. 실제 백엔드에는 `/api/health`가 없어 401이 나고 "DB 연결에 문제"로 보입니다. 서버 `web/`은 2026-11-13부터 프론트 빌드(FE-5)로 바뀌었고(6.2), 레포의 이 파일은 그대로 둡니다 |
-| `.env.example` | 키 이름과 자리만 있음: `DB_URL`(`jdbc:mysql://<RDS 엔드포인트>:3306/villa_guard?connectionTimeZone=Asia/Seoul&forceConnectionTimeZoneToSession=true&characterEncoding=UTF-8`), `DB_USER`, `DB_PASSWORD`, `JWT_SECRET`, `WORKER_API_KEY`, `SPRING_FLYWAY_ENABLED`, `CLIP_S3_BUCKET`, `AWS_REGION`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_OPERATOR_CHAT_ID`, `FRONT_URL` |
+| `.env.example` | 키 이름과 자리만 있음: `DB_URL`(`jdbc:mysql://<RDS 엔드포인트>:3306/villa_guard?connectionTimeZone=Asia/Seoul&forceConnectionTimeZoneToSession=true&characterEncoding=UTF-8`), `DB_USER`, `DB_PASSWORD`, `JWT_SECRET`, `WORKER_API_KEY`, `SPRING_FLYWAY_ENABLED`, `CLIP_S3_BUCKET`, `AWS_REGION`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_OPERATOR_CHAT_ID`, `FRONT_URL`, `CLIP_RETENTION_MODE` |
 
 `.gitignore`(레포 루트)에 `infra/deploy/.env`, `infra/deploy/app.jar`, `*.pem`을 추가했습니다. 루트 `.gitignore`의 `.env`·`!.env.example` 규칙과 `infra/smoke/.gitignore`의 `build/` 규칙도 함께 적용됩니다.
 

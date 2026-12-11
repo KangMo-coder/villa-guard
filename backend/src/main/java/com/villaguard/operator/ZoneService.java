@@ -44,10 +44,10 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 생성·수정 트랜잭션은 READ COMMITTED다 (#70 리뷰).
  * REPEATABLE READ에서는 수정의 {@code DELETE FROM zone_unit}이 빈 구간 잠금(gap lock)을 남기고 camera 행을 기다리는데,
  * 같은 카메라의 생성은 camera 행을 먼저 잡은 뒤 그 구간에 zone_unit을 INSERT하려고 해서 서로 기다리는 교착이 났다.
- * READ COMMITTED는 빈 구간 잠금을 걸지 않아 이 교착이 생기지 않는다. 잠그는 행과 순서는 그대로다.
+ * READ COMMITTED는 빈 구간 잠금을 걸지 않아 이 교착이 생기지 않는다. 잠그는 순서는 그대로다(BE-21에서 수정이 camera를 잡는 시점만 앞당김).
  * <ul>
- * <li>수정: zone 행 FOR UPDATE → zone_unit 교체 → zone·camera UPDATE. BE-4 이벤트 수신(zone 행 FOR UPDATE)과 같이 zone을 먼저
- * 잡는다</li>
+ * <li>수정: zone 행 FOR UPDATE → camera 행 FOR UPDATE → zone_unit 교체 → zone·camera UPDATE. BE-4 이벤트 수신(zone 행 FOR UPDATE)과
+ * 같이 zone을 먼저 잡는다. camera는 원래 flush 때 UPDATE로 잡던 것을 앞당겨 최신 값으로 읽는다(BE-21)</li>
  * <li>생성: camera 행 FOR UPDATE → zone·zone_unit INSERT → camera UPDATE</li>
  * </ul>
  */
@@ -138,7 +138,12 @@ public class ZoneService {
 	private ZoneResponse modify(String zoneId, ZoneUpdateRequest request) {
 		Zone zone = this.zoneRepository.findByIdForUpdate(zoneId)
 			.orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND));
-		Camera camera = zone.getCamera();
+		// 카메라 행도 잠그고 최신 값으로 읽는다 (BE-21, #107·#112 리뷰). 잠금 없이 읽으면 같은 카메라의 다른 영역 수정과 같은
+		// config_updated_at을 읽어 같은 초로 저장할 수 있어서(워커가 두 번째 변경을 놓침) 생성처럼 FOR UPDATE로 읽는다.
+		// 순서는 zone → camera로 원래 flush 때 camera를 UPDATE하던 순서와 같다. zone.getCamera()는 아직 불러오지 않은 프록시라
+		// getId()로 id만 꺼내고, 실제 행은 잠금 조회로 처음 읽는다
+		Camera camera = this.cameraRepository.findByIdForUpdate(zone.getCamera().getId())
+			.orElseThrow(() -> new IllegalStateException("영역의 카메라가 없습니다: " + zoneId));
 		List<Unit> units = resolveUnits(camera, request.type(), request.unitIds());
 
 		// 대상 세대는 지우고 새로 넣는다 (화면에서 고른 결과로 통째로 교체, 다른 영역의 매핑은 그대로)

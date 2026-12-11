@@ -3,6 +3,7 @@ package com.villaguard.notification;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -11,6 +12,7 @@ import java.util.Optional;
 import com.villaguard.config.TelegramProperties;
 import com.villaguard.notification.RetryPolicy.Decision;
 import com.villaguard.telegram.ConditionalOnTelegramEnabled;
+import com.villaguard.telegram.DurationText;
 import com.villaguard.telegram.TelegramApiException;
 import com.villaguard.telegram.TelegramClient;
 import org.slf4j.Logger;
@@ -22,9 +24,10 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
- * 주민 침입 알림 발송 작업자 (Transactional Outbox, contracts 5장, tables.md 3.13). 1초마다 한 번 돈다.
+ * 알림 발송 작업자 (Transactional Outbox, contracts 5장, tables.md 3.13). 1초마다 한 번 돈다.
+ * 주민 침입 알림과 운영자 실제 의심 응답 알림(BE-16)을 같은 규칙으로 보낸다.
  * <ul>
- * <li>보낼 시각이 된 PENDING 주민 알림을 최대 20개 가져와 2분 예약하고(NotificationSendService), 트랜잭션 밖에서 하나씩 보낸다.
+ * <li>보낼 시각이 된 PENDING 알림을 최대 20개 가져와 2분 예약하고(NotificationSendService), 트랜잭션 밖에서 하나씩 보낸다.
  * 오래된 PENDING도 보낸다(D-10 v2.13). 감지 시각부터 24시간이 넘은 것만 발송 직전 확인에서 정리한다(D-10 v2.14)</li>
  * <li>간격: 보낼 때마다 50ms 이상, 같은 채팅은 1초 이상 (텔레그램 발송 속도 제한)</li>
  * <li>예약 만료 30초 전이 지나면 남은 행은 보내지 않고 둔다. 예약이 풀리면 다시 잡힌다</li>
@@ -34,7 +37,9 @@ import org.springframework.stereotype.Component;
  * <li>장애가 이어지면 쉬는 시간이 30초·1분·2분·5분으로 늘고, 한 건이라도 성공하면 처음으로 돌아간다</li>
  * <li>예상 못 한 예외가 나면 그 행은 기록하지 않고 넘어간다. 예약이 풀리면 다시 잡힌다</li>
  * </ul>
- * 로그에는 알림 id·실패 종류만 남기고 토큰·chat_id는 남기지 않는다. 같은 쉬는 이유는 처음 한 번만 남긴다.
+ * 로그에는 알림 id·종류·시도 횟수·실패 종류만 남기고 토큰·chat_id는 남기지 않는다.
+ * 발송 성공은 건마다 INFO, 다시 미룰 때는 건마다 WARN(쉬는 시간·다음 시도·연속 장애 횟수)으로 남긴다. 같은 쉬는 이유의 시작 로그는 처음 한 번만,
+ * 풀리면 장애 시간(처음 실패부터)과 실패 횟수를 붙여 정상으로 돌아왔다고 한 번 남긴다.
  * <p>
  * 텔레그램이 꺼져 있으면 만들지 않는다. 테스트는 app.telegram.dispatcher-enabled=false로 끈다(application-test.yml).
  */
@@ -90,6 +95,12 @@ public class NotificationDispatcher {
 
 	/** 지금 이어지고 있는 쉬는 이유 (같은 로그를 반복하지 않으려고) */
 	private String currentProblem;
+
+	/** 이번 장애(쉬게 만든 실패가 이어지는 동안)의 첫 실패 시각. 정상이면 null */
+	private LocalDateTime troubleStartedAt;
+
+	/** 이번 장애의 실패 횟수 (쉬게 만든 실패만). 정상이면 0 */
+	private int troubleFailures;
 
 	private LocalDateTime lastSentAt;
 
@@ -176,11 +187,16 @@ public class NotificationDispatcher {
 			return failed(item, e);
 		}
 		this.service.recordSent(item.id(), item.reservedUntil(), now());
+		log.info("알림 발송 완료 id={} type={} attempt={}", item.id(), item.type(), item.attemptCount() + 1);
 		this.consecutiveOutages = 0;
-		if (this.currentProblem != null) {
-			log.info(RECOVERED_LOG);
-			this.currentProblem = null;
+		if (this.currentProblem != null && this.troubleStartedAt != null) {
+			log.info("{} (장애 {}, 실패 {}번)", RECOVERED_LOG,
+					DurationText.of(Duration.between(this.troubleStartedAt, now())), this.troubleFailures);
 		}
+		// 재시도 기록이 예외로 끝나 장애 시각만 남은 경우도 있어서 성공하면 항상 지운다
+		this.currentProblem = null;
+		this.troubleStartedAt = null;
+		this.troubleFailures = 0;
 		return true;
 	}
 
@@ -197,14 +213,22 @@ public class NotificationDispatcher {
 			log.info("알림 발송 실패 id={} {} ({}) → FAILED: {}", item.id(), e.kind(), e.httpStatus(), e.getMessage());
 			return true;
 		}
+		if (this.troubleStartedAt == null) {
+			this.troubleStartedAt = failedAt;
+		}
+		this.troubleFailures++;
 		this.pausedUntil = failedAt.plus(decision.delay());
-		this.service.recordRetry(item.id(), item.reservedUntil(), this.pausedUntil.plus(FAILED_ROW_DELAY),
-				e.getMessage());
+		LocalDateTime nextAttemptAt = this.pausedUntil.plus(FAILED_ROW_DELAY);
+		this.service.recordRetry(item.id(), item.reservedUntil(), nextAttemptAt, e.getMessage());
 		String problem = e.kind() + ":" + e.httpStatus();
 		if (!problem.equals(this.currentProblem)) {
 			this.currentProblem = problem;
 			log.warn("텔레그램 발송 쉼 ({}초부터, {}): {}", decision.delay().toSeconds(), reason(e), e.getMessage());
 		}
+		log.warn("알림 발송 다시 미룸 id={} attempt={} {}({}), {}초 쉼, 다음 시도 {}{}", item.id(), item.attemptCount() + 1,
+				e.kind(), (e.httpStatus() != null) ? e.httpStatus() : "네트워크", decision.delay().toSeconds(),
+				nextAttemptAt.truncatedTo(ChronoUnit.SECONDS),
+				RetryPolicy.isOutage(e) ? " (연속 장애 " + this.consecutiveOutages + "번째)" : "");
 		return false;
 	}
 

@@ -55,7 +55,7 @@ spring:
   task:
     scheduling:
       pool:
-        # @Scheduled 스레드: 알림 발송 작업자 + 카메라 끊김 점검 (SchedulingConfig)
+        # @Scheduled 스레드: 알림 발송 작업자 + 카메라 끊김 점검 + 클립 30일 삭제(1시간마다, 보통 짧게 끝나지만 S3 장애 때는 건마다 최대 10초씩 길어질 수 있음) (SchedulingConfig)
         size: 2
 
 app:
@@ -76,6 +76,12 @@ app:
       bucket: ${CLIP_S3_BUCKET:}
       # 비우면 AWS SDK가 EC2 인스턴스 메타데이터에서 리전을 찾음
       region: ${AWS_REGION:}
+    retention:
+      # [Should] 클립 보관 기간 (D-11, BE-19). 업로드 시각(clip_uploaded_at)부터 셈
+      period: 30d
+      # 1시간마다 도는 작업 모드. S3 삭제는 되돌릴 수 없어서 기본 off
+      # off: 안 돎 / dry-run: 삭제 대상 건수·앞 10건 id만 로그 / delete: 실제로 지움. dry-run으로 먼저 확인하고 delete로 켬
+      mode: ${CLIP_RETENTION_MODE:off}
   telegram:
     # 토큰이나 봇 이름 중 하나라도 비어 있으면 텔레그램 꺼짐: polling·발송 안 함, POST /api/me/telegram은 503. 앱은 정상 기동
     # 개발용 봇과 시연용 봇은 토큰이 다름. 같은 토큰으로 두 곳에서 polling하지 않기

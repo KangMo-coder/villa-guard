@@ -58,30 +58,37 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
 			@Param("from") LocalDateTime from, @Param("to") LocalDateTime to,
 			@Param("excludeEventId") String excludeEventId);
 
+	/** 같은 키의 알림 작업이 이미 있는지 (운영자 실제 의심 응답 알림 이벤트당 1회, BE-16). 인덱스: uk_notification_dedup */
+	boolean existsByDedupKey(String dedupKey);
+
 	// ---- 발송 작업자 (BE-9). 결과 기록은 모두 "PENDING이고 예약 시각이 그대로인 행"만 바꾼다.
 	// 예약이 풀려 다른 작업자가 다시 잡은 행이면 0행이 되어 상대 결과를 덮어쓰지 않는다.
 
 	/**
-	 * 보낼 시각이 된 주민 알림을 잠그고 가져온다. 다른 작업자가 잠근 행은 건너뛴다(SKIP LOCKED).
+	 * 보낼 시각이 된 알림을 잠그고 가져온다. 다른 작업자가 잠근 행은 건너뛴다(SKIP LOCKED).
+	 * 주민 침입 알림과 실제 의심 응답 운영자 알림(BE-16)만 가져간다. 카메라 중단·복구 알림은 아직 보내지 않는다.
 	 * 인덱스: idx_notification_pending (status, next_attempt_at)
 	 */
 	@Query(value = """
 			SELECT id FROM notification
-			WHERE status = 'PENDING' AND type = 'RESIDENT_INTRUSION' AND next_attempt_at <= :now
+			WHERE status = 'PENDING' AND type IN ('RESIDENT_INTRUSION', 'OPERATOR_SUSPICIOUS') AND next_attempt_at <= :now
 			ORDER BY next_attempt_at, id
 			LIMIT :limit
 			FOR UPDATE SKIP LOCKED""", nativeQuery = true)
-	List<Long> lockDueResidentIds(@Param("now") LocalDateTime now, @Param("limit") int limit);
+	List<Long> lockDueIds(@Param("now") LocalDateTime now, @Param("limit") int limit);
 
 	/** 예약: next_attempt_at을 예약 시각으로 미뤄 그동안 다른 작업자가 집지 않게 한다 */
 	@Modifying
 	@Query("update Notification n set n.nextAttemptAt = :reservedUntil where n.id in :ids")
 	int reserve(@Param("ids") Collection<Long> ids, @Param("reservedUntil") LocalDateTime reservedUntil);
 
-	/** 예약한 알림과 이벤트·영역·수신자 (발송 직전 확인용). 수신자의 telegram_chat_id는 지금 값을 읽는다 */
+	/**
+	 * 예약한 알림과 이벤트·영역·수신자 (발송 직전 확인용). 주민 알림은 수신자의 telegram_chat_id를 지금 값으로 읽는다.
+	 * 운영자 알림은 수신자가 없으므로(ck_notification_target) 수신자는 left join
+	 */
 	@Query("""
 			select n from Notification n
-			join fetch n.event e join fetch e.zone join fetch n.recipient
+			join fetch n.event e join fetch e.zone left join fetch n.recipient
 			where n.id = :id and n.status = com.villaguard.notification.NotificationStatus.PENDING
 			  and n.nextAttemptAt = :reservedUntil
 			""")

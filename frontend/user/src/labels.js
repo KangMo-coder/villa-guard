@@ -7,7 +7,7 @@ export const actions = {
   WALL_CLIMBING: "월담",
 };
 export const responses = {
-  NORMAL: "정상이에요(오탐 신고)",
+  NORMAL: "오탐 신고",
   SUSPICIOUS: "실제 의심 상황이에요",
   UNSURE: "잘 모르겠어요",
 };

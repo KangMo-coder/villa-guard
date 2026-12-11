@@ -106,10 +106,21 @@ public class S3ClipStorage implements ClipStorage, AutoCloseable {
 		}
 	}
 
+	/**
+	 * 삭제 요청 한 번(재시도 포함)의 최대 시간 (BE-19, #109 호진님 리뷰). 30일 삭제는 이벤트 행을 잠근 채 부르므로
+	 * S3가 느려도 잠금·DB 연결을 이 시간 넘게 쥐지 않게 한다. 넘으면 ApiCallTimeoutException(SdkException)으로 실패하고
+	 * 다음 실행에서 다시 시도한다. 클라이언트 전체가 아니라 삭제에만 거는 건 50MB 클립 업로드가 끊기지 않게 하려는 것
+	 */
+	static final Duration DELETE_TIMEOUT = Duration.ofSeconds(10);
+
 	@Override
 	public void delete(String key) {
 		try {
-			this.client.deleteObject(DeleteObjectRequest.builder().bucket(this.bucket).key(key).build());
+			this.client.deleteObject(DeleteObjectRequest.builder()
+				.bucket(this.bucket)
+				.key(key)
+				.overrideConfiguration((o) -> o.apiCallTimeout(DELETE_TIMEOUT))
+				.build());
 		}
 		catch (SdkException e) {
 			throw new ClipStorageException(summarize("DeleteObject", e));
