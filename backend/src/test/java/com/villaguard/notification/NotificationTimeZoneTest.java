@@ -67,7 +67,8 @@ class NotificationTimeZoneTest {
 		LocalDateTime token = LocalDateTime.of(2026, 11, 5, 23, 43, 50);
 		given(service.claim(anyInt())).willReturn(new ClaimedBatch(List.of(1L), token));
 		// DB의 started_at(KST 벽시계 값)
-		given(service.prepare(1L, token)).willReturn(Optional.of(new DispatchItem(1L, token, 920100003L, 0,
+		given(service.prepare(1L, token)).willReturn(Optional.of(new DispatchItem(1L,
+				NotificationType.RESIDENT_INTRUSION, token, 920100003L, 0,
 				"e0000000-0000-4000-8000-000000000001", EventLevel.SUSPECT, EventAction.INTRUSION_ATTEMPT, "201호 현관",
 				LocalDateTime.of(2026, 11, 5, 23, 41, 12))));
 		NotificationDispatcher dispatcher = new NotificationDispatcher(service, client,

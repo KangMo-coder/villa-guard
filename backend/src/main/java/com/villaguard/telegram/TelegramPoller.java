@@ -1,6 +1,8 @@
 package com.villaguard.telegram;
 
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 
@@ -20,7 +22,8 @@ import org.springframework.stereotype.Component;
  * <li>한 메시지 처리에서 예외가 나면 로그만 남기고 다음으로 넘어간다(같은 메시지에서 멈추지 않게). 주민은 Start를 다시 누르면 된다</li>
  * <li>401·404(토큰이 틀림): 1분 쉼. 409(같은 토큰으로 다른 곳에서 polling 중이거나 webhook 설정됨): 경고 후 30초 쉼.
  * 네트워크·5xx: 5초, 429: retry_after만큼</li>
- * <li>같은 문제는 처음 한 번만 로그를 남기고, 풀리면 정상으로 돌아왔다고 한 번 남긴다. 로그에 토큰·chat_id는 없다</li>
+ * <li>같은 문제는 처음 한 번 로그를 남기고, 이어지면 5분마다 실패 횟수와 지난 시간을 WARN으로 요약한다. 풀리면 장애 시간(처음 실패부터)과
+ * 실패 횟수를 붙여 정상으로 돌아왔다고 한 번 남긴다. 로그에 토큰·chat_id는 없다</li>
  * </ul>
  * 텔레그램이 꺼져 있으면 만들지 않는다. 테스트는 app.telegram.polling-enabled=false로 끈다(application-test.yml).
  */
@@ -31,7 +34,7 @@ public class TelegramPoller implements SmartLifecycle {
 
 	private static final Logger log = LoggerFactory.getLogger(TelegramPoller.class);
 
-	/** 텔레그램 쪽 대기 시간(초). 읽기 시간 제한(TelegramConfig.READ_TIMEOUT 35초)보다 짧게 */
+	/** 텔레그램 쪽 대기 시간(초). polling 읽기 시간 제한(TelegramConfig.POLL_READ_TIMEOUT 35초)보다 짧게 */
 	static final int POLL_TIMEOUT_SECONDS = 25;
 
 	static final Duration CONFIG_PAUSE = Duration.ofMinutes(1);
@@ -40,11 +43,16 @@ public class TelegramPoller implements SmartLifecycle {
 
 	static final Duration TRANSIENT_PAUSE = Duration.ofSeconds(5);
 
+	/** 같은 실패가 이어질 때 요약 로그를 남기는 간격 */
+	static final Duration SUMMARY_INTERVAL = Duration.ofMinutes(5);
+
 	static final String RECOVERED_LOG = "텔레그램 polling이 다시 정상입니다";
 
 	private final TelegramClient client;
 
 	private final TelegramUpdateHandler handler;
+
+	private final Clock clock;
 
 	/** 다음 getUpdates의 offset. 처음에는 null */
 	private Long offset;
@@ -52,13 +60,23 @@ public class TelegramPoller implements SmartLifecycle {
 	/** 지금 이어지고 있는 문제 (같은 로그를 반복하지 않으려고). 정상이면 null */
 	private String currentProblem;
 
+	/** 이번 장애의 첫 실패 시각. 정상이면 null */
+	private Instant problemStartedAt;
+
+	/** 이번 장애의 실패 횟수. 정상이면 0 */
+	private int failureCount;
+
+	/** 실패 로그(처음 또는 요약)를 마지막으로 남긴 시각 */
+	private Instant lastProblemLogAt;
+
 	private volatile boolean running;
 
 	private volatile Thread thread;
 
-	public TelegramPoller(TelegramClient client, TelegramUpdateHandler handler) {
+	public TelegramPoller(TelegramClient client, TelegramUpdateHandler handler, Clock clock) {
 		this.client = client;
 		this.handler = handler;
+		this.clock = clock;
 	}
 
 	/**
@@ -73,8 +91,12 @@ public class TelegramPoller implements SmartLifecycle {
 			return pauseFor(e);
 		}
 		if (this.currentProblem != null) {
-			log.info(RECOVERED_LOG);
+			log.info("{} (장애 {}, 실패 {}번)", RECOVERED_LOG,
+					DurationText.of(Duration.between(this.problemStartedAt, this.clock.instant())), this.failureCount);
 			this.currentProblem = null;
+			this.problemStartedAt = null;
+			this.failureCount = 0;
+			this.lastProblemLogAt = null;
 		}
 		for (TelegramUpdate update : updates) {
 			try {
@@ -97,9 +119,22 @@ public class TelegramPoller implements SmartLifecycle {
 			// getUpdates 요청 자체가 잘못됨. 바로 다시 불러도 같아서 설정 문제처럼 쉰다
 			case PERMANENT -> CONFIG_PAUSE;
 		};
+		Instant now = this.clock.instant();
+		if (this.problemStartedAt == null) {
+			this.problemStartedAt = now;
+		}
+		this.failureCount++;
 		String problem = e.kind() + ":" + e.httpStatus();
-		if (!Objects.equals(problem, this.currentProblem)) {
+		if (Objects.equals(problem, this.currentProblem)) {
+			if (!now.isBefore(this.lastProblemLogAt.plus(SUMMARY_INTERVAL))) {
+				log.warn("텔레그램 polling 실패 계속 ({}번, {}째): {}", this.failureCount,
+						DurationText.of(Duration.between(this.problemStartedAt, now)), e.getMessage());
+				this.lastProblemLogAt = now;
+			}
+		}
+		else {
 			this.currentProblem = problem;
+			this.lastProblemLogAt = now;
 			String hint = switch (e.kind()) {
 				case CONFIG -> "봇 토큰을 확인해 주세요";
 				case CONFLICT -> "같은 토큰으로 다른 곳에서 polling 중이거나 webhook이 설정됨";

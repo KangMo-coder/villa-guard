@@ -227,3 +227,68 @@
     padding: 6px 7px;
   }
 }
+
+.alertCard {
+  margin-top: 12px;
+}
+
+.alertCard input.toggle[type="checkbox"] {
+  appearance: none;
+  position: relative;
+  flex-shrink: 0;
+  width: 44px;
+  height: 26px;
+  margin: 0;
+  border-radius: 999px;
+  background-color: #697586;
+  cursor: pointer;
+}
+
+.alertError {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border: 1px solid #fecdca;
+  border-radius: 8px;
+  background-color: #fef3f2;
+  color: #912018;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.alertError svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.alertCard input.toggle[type="checkbox"]:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.toggle::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background-color: white;
+}
+
+.alertCard input.toggle[type="checkbox"]:checked {
+  background-color: #15803d;
+}
+
+.toggle:checked::before {
+  transform: translateX(18px);
+}
+
+.toggle:focus-visible {
+  outline: 2px solid #245ba7;
+  outline-offset: 3px;
+}

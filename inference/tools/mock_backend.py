@@ -22,6 +22,7 @@ TIME_RE = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+09:00$")
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 LEVELS = {"CAUTION", "SUSPECT"}
 ACTIONS = {"INTRUSION_ATTEMPT", "DOOR_TAMPERING", "REPEATED_KNOCKING", "LOITERING", "WALL_CLIMBING"}
+SUSPECT_ACTIONS = {"INTRUSION_ATTEMPT", "DOOR_TAMPERING", "REPEATED_KNOCKING", "WALL_CLIMBING"}  # contracts 4장 기본 등급 SUSPECT
 MAX_CLIP = 50 * 1024 * 1024
 
 
@@ -31,7 +32,7 @@ class MockState:
         self.configs = configs  # camera_id → config dict
         self.events = {}
         self.log = []  # (method, path, status, code)
-        self.notifications = []  # 알림을 보냈을 event_id (새 SUSPECT POST)
+        self.notifications = []  # 알림을 보냈을 event_id (새 SUSPECT POST, CAUTION → SUSPECT 상향)
         self.clips = {}
         self.heartbeats = []
         self.fail_remaining = 0
@@ -169,6 +170,23 @@ def make_handler(state):
                         return self._err(409, "EVENT_ENDED", "종료된 이벤트")
                 if "level" in b and ev["status"] == "ENDED":
                     return self._err(409, "EVENT_ENDED", "종료된 이벤트 등급 변경")
+                # 등급 상향 (contracts 3.2): level SUSPECT와 기본 등급 SUSPECT인 action을 함께. 내리기·action만은 400
+                upgrade = False
+                if "level" in b:
+                    if b["level"] != "SUSPECT":
+                        return self._err(400, "INVALID_REQUEST", "level: 내리는 요청은 안 됨")
+                    act = b.get("action")
+                    if ev["level"] == "CAUTION":
+                        if act not in SUSPECT_ACTIONS:
+                            return self._err(400, "INVALID_REQUEST", "action: 상향에는 SUSPECT 행동을 같이")
+                        upgrade = True
+                    elif act is not None and act != ev["action"]:
+                        return self._err(400, "INVALID_REQUEST", "action: 이미 SUSPECT인 이벤트의 action은 못 바꿈")
+                elif "action" in b:
+                    return self._err(400, "INVALID_REQUEST", "action: level 없이 action만")
+                if upgrade:
+                    ev["level"], ev["action"] = "SUSPECT", b["action"]
+                    state.notifications.append(ev["event_id"])
                 if ended is not None:
                     ev["ended_at"], ev["status"] = ended, "ENDED"
                 if b.get("confidence") is not None:

@@ -20,6 +20,8 @@
 | 마지막 감지 후 30초 동안 재감지 없음 | `PATCH /api/events/{event_id}` 한 번 (`ended_at` = 마지막 감지, 최종 `confidence`) |
 | 그다음 | `POST /api/events/{event_id}/clip` (시작 5초 전 ~ 끝 5초 후, H.264 1280px 15fps) |
 | 60초마다 | `POST /api/cameras/{camera_id}/heartbeat` (Should, 없으면 첫 실패만 로그) |
+| [Should] 문 앞 체류가 `alarm.caution_sec`(기본 0 = 끔)를 넘음 | `POST /api/events` (CAUTION, LOITERING, `started_at` = 체류 시작) |
+| [Should] 그 CAUTION 이벤트가 위 SUSPECT 조건을 채움 | `PATCH /api/events/{event_id}` `{level: SUSPECT, action: INTRUSION_ATTEMPT}` (같은 event_id, contracts 3.2) |
 
 - 시각은 "재생 시작 시각 + 영상 안 초"를 한국 시간 초 단위로 보냅니다 (`2026-11-07T10:00:10+09:00`).
 - 요청은 한 줄로 순서대로 보내서 같은 이벤트의 POST → PATCH → 클립이 뒤바뀌지 않습니다.
@@ -75,4 +77,12 @@ python inference/tools/mock_backend.py --port 8099 --key <키> --config inferenc
 
 - 카메라 하나에 한 명만 추적합니다(AI-6과 같음). 여러 명이 동시에 있으면 한 명만 판단합니다.
 - 클립은 녹화 파일에서 자릅니다. 실제 카메라 스트림이면 녹화 버퍼가 필요합니다.
-- CAUTION 이벤트와 등급 상향 PATCH는 Should라 아직 보내지 않습니다.
+- CAUTION(AI-16)은 기본으로 꺼져 있습니다(`alarm.caution_sec: 0`). 켜면 실시간 모드는 프레임마다 문 앞 여부를 계산하고(발 위치가 도어락에서 몸통 × `door_k` 안, #89와 같은 계산), 재생 모드는 `--replay-frames`(rescore_poses.py의 features_frames.csv)가 있어야 판단합니다.
+  - 프레임 파일 만들기 (저장된 poses와 클립별 도어락 좌표, 모델 없이):
+    ```bash
+    python inference/rescore_poses.py --poses <poses 폴더> --run-json <run.json> --door-points <door_points.csv> --no-model --out runs/feat
+    # → runs/feat/features_frames.csv (video, t, present, in_zone, door_zone …)
+    python inference/worker.py --settings <caution_sec를 켠 settings> --replay-windows windows.csv \
+        --replay-video <영상>.mp4 --replay-frames runs/feat/features_frames.csv ...
+    ```
+- 상향 PATCH에는 `action`을 꼭 같이 보냅니다(없거나 LOITERING이면 백엔드가 400). SUSPECT가 먼저 열려 있으면 CAUTION은 따로 열지 않습니다.

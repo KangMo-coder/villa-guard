@@ -7,6 +7,9 @@
 
 보내는 것
   - 조건을 처음 채우면 POST /api/events (SUSPECT, INTRUSION_ATTEMPT 또는 WALL_CLIMBING)
+  - [Should, alarm.caution_sec > 0] 문 앞 체류가 caution_sec를 넘으면 POST (CAUTION, LOITERING).
+    그 이벤트가 SUSPECT 조건을 채우면 같은 event_id로 PATCH {level: SUSPECT, action} (contracts 3.2, action은 꼭 같이)
+    재생 모드에서는 --replay-frames(rescore_poses.py의 features_frames.csv)가 있어야 CAUTION을 판단한다
   - 마지막 감지 후 30초 동안 재감지가 없으면 PATCH /api/events/{event_id} 한 번 (ended_at = 마지막 감지 시각, 최종 confidence)
   - 이어서 클립(시작 5초 전 ~ 끝 5초 후) POST /api/events/{event_id}/clip
   - 60초마다 heartbeat (Should. 백엔드에 아직 없으면 첫 실패만 로그)
@@ -133,7 +136,7 @@ class EventSink:
         self.record_path = record_path
         self.started = {}  # event_id → started_at 문자열 (PATCH에서 ended_at ≥ started_at 보장)
         self.sent_conf = {}  # event_id → POST로 보낸 confidence (바뀌었을 때만 PATCH에 넣음, contracts 3.2)
-        self.n_open = self.n_close = 0
+        self.n_open = self.n_close = self.n_upgrade = 0
 
     def _record(self, kind, body):
         if self.record_path:
@@ -142,7 +145,7 @@ class EventSink:
 
     def handle(self, actions):
         for kind, ev in actions:
-            (self.on_open if kind == "open" else self.on_close)(ev)
+            {"open": self.on_open, "upgrade": self.on_upgrade, "close": self.on_close}[kind](ev)
 
     def on_open(self, ev):
         started = iso(self.clock.at(ev["start_sec"]))
@@ -158,6 +161,21 @@ class EventSink:
         self._record("open", body)
         self.log(f"[이벤트] 열림 {ev['event_id'][:8]} {ev['zone_id']} {ev['action']} 시작 {started} "
                  f"(영상 {ev['start_sec']:.1f}초, 알림 {ev['alert_sec']:.1f}초, 확률 {ev['max_prob']:.2f})")
+
+    def on_upgrade(self, ev):
+        """CAUTION → SUSPECT: level과 action을 함께 보낸다 (action 없거나 LOITERING이면 백엔드 400, contracts 3.2)"""
+        eid = ev["event_id"]
+        body = {"level": ev["level"], "action": ev["action"]}
+        conf = round(float(ev["max_prob"]), 3)
+        if self.sent_conf.get(eid) != conf:
+            body["confidence"] = conf
+            self.sent_conf[eid] = conf
+        self.sender.submit(Request("PATCH", f"/api/events/{eid}", json_body=body, event_id=eid,
+                                   label=f"PATCH 상향 {eid[:8]}"))
+        self.n_upgrade += 1
+        self._record("upgrade", {"event_id": eid, **body})
+        self.log(f"[이벤트] 상향 {eid[:8]} CAUTION → {ev['level']} {ev['action']} (영상 {ev['end_sec']:.1f}초, "
+                 f"확률 {ev['max_prob']:.2f})")
 
     def on_close(self, ev):
         started = self.started.pop(ev["event_id"], iso(self.clock.at(ev["start_sec"])))
@@ -267,6 +285,25 @@ class DryRunClient:
         return None
 
 
+class DoorZone:
+    """프레임마다 '문 앞' 여부 (rescore_poses.features의 door_zone과 같은 계산, #89):
+    발 위치(박스 아래쪽 가운데)와 도어락(16번째 점) 거리 ÷ 몸통 길이 < k. 몸통 = 최근 torso_sec 관측값 중앙값"""
+
+    def __init__(self, k, torso_frames):
+        self.k = float(k)
+        self.raw = deque(maxlen=max(1, int(torso_frames)))
+
+    def __call__(self, kp, box):
+        import numpy as np
+        neck, hip, door = kp[1], kp[8], kp[15]
+        self.raw.append(float(np.linalg.norm(neck - hip)))  # 둘 중 하나라도 NaN이면 NaN
+        valid = [v for v in self.raw if v == v and v > 1]
+        if box is None or not valid or np.isnan(door).any():
+            return False
+        foot = np.array([(box[0] + box[2]) / 2, box[3]])
+        return bool(np.linalg.norm(foot - door) / float(np.median(valid)) < self.k)
+
+
 # ---- 입력: 실시간 영상 / windows.csv 재생
 
 def run_live(args, settings, cfg_src, sink, tracker_factory, clock, heartbeat, log, stop):
@@ -294,9 +331,14 @@ def run_live(args, settings, cfg_src, sink, tracker_factory, clock, heartbeat, l
     t_wall = time.monotonic()
     log(f"[실시간] {name} {reader.width}x{reader.height} {reader.duration_sec:.0f}초, 모델 {classifier.version}, "
         f"시작 시각 {iso(clock.base)}")
+    acfg = settings["alarm"]
+    door_zone = None
+    if float(acfg.get("caution_sec") or 0) > 0:
+        door_zone = DoorZone(acfg.get("door_k", 3.0), round(acfg.get("torso_sec", 1.0) * settings["video"]["target_fps"]))
+        log(f"[주의] CAUTION 켜짐: 문 앞 {acfg['caution_sec']}초 (몸통 × {door_zone.k})")
     try:
         _live_loop(reader, clock, stop, cfg_src, perception, classifier, tracker, sink, heartbeat, name,
-                   win, stride, max_gap, buf_t, buf_f, buf_kp, buf_z, zones_holder=[zones])
+                   win, stride, max_gap, buf_t, buf_f, buf_kp, buf_z, zones_holder=[zones], door_zone=door_zone)
     except KeyboardInterrupt:
         log("[중지] Ctrl+C: 열린 이벤트를 닫고 남은 요청을 보낸 뒤 끝내요")
         stop.set()
@@ -307,7 +349,7 @@ def run_live(args, settings, cfg_src, sink, tracker_factory, clock, heartbeat, l
 
 
 def _live_loop(reader, clock, stop, cfg_src, perception, classifier, tracker, sink, heartbeat, name,
-               win, stride, max_gap, buf_t, buf_f, buf_kp, buf_z, zones_holder):
+               win, stride, max_gap, buf_t, buf_f, buf_kp, buf_z, zones_holder, door_zone=None):
     import numpy as np
     from classifier import build_windows, window_rows
     from perception import zone_rects_px
@@ -321,6 +363,8 @@ def _live_loop(reader, clock, stop, cfg_src, perception, classifier, tracker, si
             zones = zone_rects_px(cfg_src.cfg, reader.width, reader.height)
             perception.set_zones(zones)
         kp, box, zone = perception(frame, zones)
+        if door_zone is not None:
+            sink.handle(tracker.feed_presence(t, zone["zone_id"] if zone else "", door_zone(kp, box)))
         buf_t.append(t); buf_f.append(i); buf_kp.append(kp); buf_z.append(zone["zone_id"] if zone else "")
         n += 1
         if heartbeat:
@@ -374,6 +418,18 @@ def replay_zone(rows, cfg, override, log):
     return rows
 
 
+def load_frames(path, video, zone_id):
+    """--replay-frames: rescore_poses.py features_frames.csv → [(t, 영역 id, 문 앞)] (영역은 windows.csv의 영역)"""
+    stem = os.path.splitext(video)[0]
+    out = []
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        for r in csv.DictReader(f):
+            if os.path.splitext(r["video"])[0] != stem:
+                continue
+            out.append((float(r["t"]), zone_id if r.get("in_zone") == "1" else "", r.get("door_zone") == "1"))
+    return sorted(out)
+
+
 def run_replay(args, settings, sink, tracker_factory, clock, heartbeat, log, stop, cfg=None):
     """windows.csv 재생: 구간이 실제로 나왔을 시각(구간 끝)에 맞춰 경보에 넣는다"""
     video = args.replay_video or (os.path.basename(args.video) if args.video else None)
@@ -386,10 +442,16 @@ def run_replay(args, settings, sink, tracker_factory, clock, heartbeat, log, sto
     version = rows[0].get("model_version", "replay")
     tracker = tracker_factory(video, version)
     win_sec = settings["window"]["size"] / settings["video"]["target_fps"]
+    frames = []
+    if args.replay_frames:
+        zs = [r["zone_id"] for r in rows if r.get("zone_id")]
+        zone_id = max(set(zs), key=zs.count) if zs else ""
+        frames = load_frames(args.replay_frames, video, zone_id)
+        log(f"[재생] 프레임 {len(frames)}개로 문 앞 체류 판단 (영역 {zone_id or '없음'})")
     clock.restart()
     log(f"[재생] {video} 구간 {len(rows)}개, 모델 {version}, 시작 시각 {iso(clock.base)}, 속도 x{clock.speed}")
     try:
-        _replay_loop(rows, clock, stop, sink, tracker, heartbeat, win_sec)
+        _replay_loop(rows, clock, stop, sink, tracker, heartbeat, win_sec, frames)
     except KeyboardInterrupt:
         log("[중지] Ctrl+C: 열린 이벤트를 닫고 남은 요청을 보낸 뒤 끝내요")
         stop.set()
@@ -397,7 +459,15 @@ def run_replay(args, settings, sink, tracker_factory, clock, heartbeat, log, sto
     log(f"[재생] 끝: 구간 {len(rows)}개")
 
 
-def _replay_loop(rows, clock, stop, sink, tracker, heartbeat, win_sec):
+def _replay_loop(rows, clock, stop, sink, tracker, heartbeat, win_sec, frames=()):
+    fi = 0
+
+    def presence_until(sec):  # sec까지의 프레임을 문 앞 체류에 넣는다
+        nonlocal fi
+        while fi < len(frames) and frames[fi][0] <= sec:
+            sink.handle(tracker.feed_presence(*frames[fi]))
+            fi += 1
+
     for r in rows:
         if stop.is_set():
             break
@@ -406,12 +476,16 @@ def _replay_loop(rows, clock, stop, sink, tracker, heartbeat, win_sec):
             now_sec = (time.monotonic() - clock.wall0) * clock.speed
             if now_sec >= r["end_sec"]:
                 break
+            presence_until(now_sec)
             sink.handle(tracker.tick(now_sec - win_sec))
             if heartbeat:
                 heartbeat.frame(now_sec)
             stop.wait(min(0.5, (r["end_sec"] - now_sec) / clock.speed))
+        presence_until(r["end_sec"])
         sink.handle(tracker.tick(r["start_sec"]))
         sink.handle(tracker.feed(r))
+    if not stop.is_set():
+        presence_until(float("inf"))
 
 
 def main(argv=None):
@@ -423,6 +497,8 @@ def main(argv=None):
     ap.add_argument("--replay-windows", default="", help="재생 모드: AI-6 windows.csv")
     ap.add_argument("--replay-zone", default="",
                     help="재생 모드: 보낼 영역 id (기본: windows.csv 영역이 카메라에 없으면 카메라의 세대 전용 영역 하나)")
+    ap.add_argument("--replay-frames", default="",
+                    help="재생 모드: rescore_poses.py features_frames.csv (alarm.caution_sec > 0일 때 문 앞 체류 판단)")
     ap.add_argument("--replay-video", default="", help="재생 모드: windows.csv의 video 이름 (기본: --video 파일 이름)")
     ap.add_argument("--settings", default=os.path.join(HERE, "settings.yaml"))
     ap.add_argument("--model", default="", help="모델 체크포인트 (settings.yaml 대신)")
@@ -492,7 +568,7 @@ def main(argv=None):
         if heartbeat:
             heartbeat.stop_flag.set()
         left = sender.outbox_size()
-        log(f"[요약] 이벤트 열림 {sink.n_open}, 닫힘 {sink.n_close}, outbox 남음 {left}"
+        log(f"[요약] 이벤트 열림 {sink.n_open}, 상향 {sink.n_upgrade}, 닫힘 {sink.n_close}, outbox 남음 {left}"
             + (" (다음 실행 때 먼저 보내요)" if left else ""))
     return sink
 

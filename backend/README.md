@@ -101,6 +101,7 @@ SPRING_PROFILES_ACTIVE=local ./gradlew bootRun         # Windows PowerShell: $en
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME` | **선택.** 시연용 봇의 토큰과 사용자 이름. 둘 중 하나라도 없으면 텔레그램 꺼짐(앱은 기동, 연결 시작은 503). 아래 "텔레그램 (BE-9)" |
 | `FRONT_URL` | **선택.** 주민 웹 주소(알림 링크). 텔레그램을 켜면 필수(없으면 기동 실패) |
 | `TELEGRAM_OPERATOR_CHAT_ID` | **선택.** 운영자 알림 수신처. 비우면 운영자 알림을 만들지 않음 |
+| `CLIP_RETENTION_MODE` | **선택.** 클립 30일 삭제 작업 모드(BE-19). `off`(기본, 없거나 비어 있어도 off) · `dry-run`(대상만 로그) · `delete`(실제 삭제). S3 삭제는 되돌릴 수 없어서 `dry-run`으로 먼저 확인하고 `delete`로 켬. 다른 값이면 기동하지 않음 |
 
 배포에서도 기동할 때 Flyway가 스키마와 기본 시드를 적용합니다(`spring.flyway.enabled: true`가 기본값). 그래서 DB에 연결되지 않으면 앱이 뜨지 않고, `DB_USER` 계정에는 `villa_guard`의 테이블 생성·변경 권한이 필요합니다(앱 계정 하나로 운영, #61 리뷰).
 
@@ -144,7 +145,8 @@ SPRING_PROFILES_ACTIVE=local ./gradlew bootRun         # Windows PowerShell: $en
 
 - 판정 저장과 `fp_report.status = REVIEWED`는 한 트랜잭션입니다(tables.md 1.2).
 - 감시영역 생성·수정을 READ COMMITTED로 두는 이유: REPEATABLE READ에서는 수정의 `DELETE FROM zone_unit`이 빈 구간 잠금(gap lock)을 남기고 camera 행을 기다리는 사이, 같은 카메라의 생성이 camera 행을 잡은 채 그 구간에 `zone_unit`을 INSERT하려고 해서 교착이 납니다(#70 리뷰, `ZoneConcurrencyDbTest`).
-- 감시영역을 저장하면 `camera.config_updated_at`을 올립니다(이전 값보다 최소 1초 뒤). 워커가 5분마다 비교해 영역을 바꿉니다(contracts 3.4). **삭제 API는 없습니다**(`event.zone_id` FK, api-conventions 9장).
+- 감시영역을 저장하면 `camera.config_updated_at`을 올립니다(이전 값보다 최소 1초 뒤). 워커가 5분마다 비교해 영역을 바꿉니다(contracts 3.4). 생성·수정 모두 camera 행을 `FOR UPDATE`로 읽어서, 같은 카메라의 영역을 동시에 고쳐도 다른 트랜잭션이 올린 값을 보고 그보다 1초 뒤로 올립니다(수정은 zone → camera 순서, BE-21). **삭제 API는 없습니다**(`event.zone_id` FK, api-conventions 9장).
+- `camera`의 수신 상태 컬럼 8개(`last_heartbeat_at`~`health_changed_at`)는 엔티티에서 `insertable = false, updatable = false`입니다. heartbeat 수신과 끊김 점검의 UPDATE 쿼리만 쓰고, 영역 저장이 카메라 행을 저장해도 이 값은 건드리지 않습니다(BE-21, #107). 새 카메라의 `health_status`는 DB 기본값 `NORMAL`
 - **MVP 한계: 운영 중에는 영역의 대상 세대나 위치를 바꾸지 않습니다.** 이벤트의 대상 세대를 따로 저장하지 않고 영역의 현재 매핑(`zone_unit`)으로 판단해서, 기존 영역을 고치면 지난 이벤트도 바뀐 기준으로 보입니다(주민 이벤트 목록·상세 권한, A07 `unit_id` 필터). 반대로 새 영역을 만들면 삭제·사용 중지가 없어 옛 영역이 워커 설정 조회에 남아 계속 감시됩니다. 사용 중지 컬럼(예: `disabled_at`, 설정 조회에서 제외)은 결정 문서에 Could로 남겨 둡니다(#70 리뷰).
 - 판정 동시 요청 테스트(`VerdictConcurrencyDbTest`)는 실제로 커밋하고, 끝나면 시드 이벤트 01의 판정을 지웁니다.
 
@@ -163,7 +165,32 @@ SPRING_PROFILES_ACTIVE=local ./gradlew bootRun         # Windows PowerShell: $en
 - **입력 확인**: 빈 파일, MP4가 아닌 파일(앞부분 `ftyp` 상자만 확인), `clip_ended_at`이 `clip_started_at`보다 앞섬 → `400 INVALID_REQUEST` + `errors`. 코덱·해상도·fps는 워커 책임이라 보지 않음
 - **저장 순서**: 이벤트 확인(없으면 404, 파일 저장 안 함) → 파일 저장(트랜잭션 밖) → 짧은 트랜잭션에서 이벤트 행 `SELECT ... FOR UPDATE` 후 클립 칸 갱신. 이벤트 상태(OPEN·ENDED)와 관계없이 받고, 다시 올리면 같은 키에 덮어씀
 - **재생 URL 발급**: 이벤트 상세 API(BE-10)가 `ClipUrlIssuer.issue(event)`로 받음. `READY`일 때만 값이 있고 유효시간은 10분(`app.clip.url-ttl`). 만료되면 FE가 상세를 다시 불러 새 URL을 받음
-- 저장소의 삭제 메서드(`ClipStorage.delete`)는 [Should] 30일 삭제(D-11)에서 씀
+- **30일 삭제 ([Should], D-11, BE-19)**: 아래 "클립 30일 삭제" 참고
+
+### 클립 30일 삭제 (BE-19)
+
+`ClipRetentionJob`이 1시간마다(기동 5분 뒤 처음) 모드(`app.clip.retention.mode`, 환경 변수 `CLIP_RETENTION_MODE`)에 따라 돕니다. S3에서 지운 클립은 되돌릴 수 없어서 **기본은 `off`** 입니다(12/8 원모님 요청).
+
+| 모드 | 하는 일 |
+|---|---|
+| `off` (기본) | 아무것도 안 함. 값이 없거나 비어 있어도 `off` |
+| `dry-run` | `previewExpired()`: 삭제 대상 건수, 기준 시각, 그중 판정 대기(`PENDING`) 오탐 신고가 걸린 건수, 오래된 순 앞 10건의 이벤트 id를 로그로 남김(0건이어도). 행 잠금·파일 삭제·`clip_deleted_at` 기록 없음 |
+| `delete` | `deleteExpired()`: 아래 순서로 실제 삭제 |
+
+켜는 순서: 서버 `.env`에 `CLIP_RETENTION_MODE=dry-run` → 재기동 → 하루 정도 로그 `[확인 모드] 클립 보관 만료 대상 N건 (…, 판정 대기 신고 M건) …`로 대상 확인(기동 5분 뒤 첫 실행, 이후 1시간마다). 판정 대기 신고가 있으면 A08에서 먼저 판정 → 문제없으면 `delete`로 바꾸고 재기동. 기동 로그 `클립 보관 만료 정리 모드: …`로 지금 모드를 볼 수 있음. 모르는 값(오타)이면 기동하지 않음.
+
+실제 삭제(`delete`)는 이렇게 합니다.
+
+- **대상**: `clip_uploaded_at`이 지금 − 보관 기간(`app.clip.retention.period`, 기본 `30d`) 이전이고 `clip_deleted_at`이 NULL인 클립. 오래된 순으로 한 번에 최대 100개(`batch-size`), 남은 것은 다음 실행. 인덱스 `idx_event_clip_retention`
+- **한 건씩 짧은 트랜잭션**: 이벤트 행 `SELECT ... FOR UPDATE` → 조건 다시 확인(그사이 다시 올라왔으면 건너뜀) → 저장소 파일 삭제 → `clip_deleted_at = 지금`. 행과 `clip_key`는 남기고 상태는 `EXPIRED`(재생 URL 없음, 내보내기 제외)
+- **파일 먼저, 기록 나중**: 기록이 실패해도 다음 실행에서 다시 대상이 되고 없는 파일 삭제는 오류가 아님. 반대 순서면 파일 삭제가 실패했을 때 파일이 남은 채 다시는 대상이 되지 않음
+- **실패**: 저장소 오류는 그 건만 롤백, 로그에는 이벤트 id와 요약만(업로드와 같은 규칙), 다음 실행에서 다시 시도
+- **S3 시간 제한**: 행을 잠근 채 S3를 부르므로 삭제 요청에만 10초 제한(`S3ClipStorage.DELETE_TIMEOUT`, `apiCallTimeout`)을 둠. S3가 느려도 잠금·DB 연결을 10초 넘게 쥐지 않고 실패로 넘어감. 업로드는 50MB라 제한을 걸지 않음
+- **다시 올리면**: 업로드가 `clip_uploaded_at`을 새로 쓰고 `clip_deleted_at`을 지워서 `READY`로 돌아오고 30일을 새로 셈
+- **테스트**: `application-test.yml`은 `mode: "off"`이고, 테스트는 서비스를 직접 부름
+- **로컬**: 기본 `off`라 로컬 샘플 데이터는 그대로. `delete`로 켜면 샘플 시드를 적용한 지 30일이 지난 로컬 DB에서는 샘플 이벤트의 `READY` 클립이 `EXPIRED`로 바뀜(샘플 클립은 원래 파일이 없음)
+- **한계 (판정 전 만료)**: 오탐 신고가 30일 안에 판정되지 않으면 클립이 지워져 운영자도 볼 수 없음. D-11(최대 30일)대로라 막지 않고, 확인 모드 로그의 판정 대기 신고 건수로 미리 알 수 있게 함
+- **한계 (재업로드와 겹침)**: 업로드는 파일을 트랜잭션 밖에서 먼저 저장하므로, 30일 지난 이벤트에 클립이 다시 올라오는 순간과 삭제가 겹치면 새 파일이 지워지고 상태는 `READY`로 남을 수 있음. 워커가 30일 지난 클립을 다시 보내는 경우는 없어서 막지 않음
 
 ## 패키지
 
@@ -172,10 +199,11 @@ com.villaguard
 ├─ auth          로그인 API
 ├─ user          건물·세대·사용자 엔티티, /api/me
 ├─ camera        카메라·감시영역·영역-세대 매핑 엔티티, 저장소(카메라 확인, 영역 행 잠금), 워커 카메라 설정 API
+│  └─ heartbeat  워커 수신 상태 보고 API(POST /api/cameras/{camera_id}/heartbeat), 수신 상태 컬럼 UPDATE (BE-18)
 ├─ event         이벤트·열람·응답·신고·판정 엔티티, 워커 이벤트 API(POST·PATCH /api/events)와 수신 서비스
-├─ notification  알림 작업(Outbox) 엔티티, 주민 알림 대상·5분 재발송 제한 판단
+├─ notification  알림 작업(Outbox) 엔티티, 주민 알림 대상·5분 재발송 제한 판단, 실제 의심 응답 운영자 알림 생성, 발송 작업자
 ├─ operator      운영자 API: 신고 목록(A08), 판정, 감시영역(A06), 카메라·세대 조회, 이벤트 조회·확인(A07)
-├─ clip          클립 저장소(로컬·S3), 워커 클립 업로드 API, 재생 URL 발급, 로컬 재생 API(BE-9)
+├─ clip          클립 저장소(로컬·S3), 워커 클립 업로드 API, 재생 URL 발급, 로컬 재생 API(BE-9), 30일 삭제 주기 작업(BE-19)
 ├─ telegram      텔레그램 연결 코드 엔티티
 ├─ settings      주민 주의 알림 설정 API(U07 /api/me/settings)
 ├─ security      보안 체인, JWT 발급·검증, token_version 확인, 워커 키 필터, 401·403 응답
@@ -251,12 +279,12 @@ contracts 1.2·api-conventions 4장: API 시각은 ISO 8601 한국 시간 초 �
 
 ### 발송 작업자
 
-- `NotificationDispatcher`가 1초마다 `PENDING`이고 보낼 시각이 된 주민 알림(`RESIDENT_INTRUSION`)을 최대 20개 가져와 보냅니다. 오래된 `PENDING`도 보냅니다(D-10 v2.13). 이벤트 감지 시각(`started_at`)부터 24시간이 넘은 것만 보내지 않고 `FAILED`로 정리합니다(D-10 v2.14). 텔레그램이 꺼져 있으면 만들지 않고, 테스트는 `app.telegram.dispatcher-enabled: false`로 끕니다.
+- `NotificationDispatcher`가 1초마다 `PENDING`이고 보낼 시각이 된 알림을 최대 20개 가져와 보냅니다. 주민 알림(`RESIDENT_INTRUSION`)과 운영자 실제 의심 응답 알림(`OPERATOR_SUSPICIOUS`, BE-16, 아래 "운영자 알림" 절)이고, 카메라 중단·복구 알림은 아직 가져가지 않습니다. 오래된 `PENDING`도 보냅니다(D-10 v2.13). 이벤트 감지 시각(`started_at`)부터 24시간이 넘은 것만 보내지 않고 `FAILED`로 정리합니다(D-10 v2.14). 텔레그램이 꺼져 있으면 만들지 않고, 테스트는 `app.telegram.dispatcher-enabled: false`로 끕니다.
 
 | 단계 | 트랜잭션 (READ COMMITTED) | 내용 |
 |---|---|---|
 | 가져오기 | `SELECT ... FOR UPDATE SKIP LOCKED LIMIT 20` → `next_attempt_at` = 지금 + 2분(예약) → 커밋 | 다른 작업자가 잠근 행은 건너뜀. 예약한 행은 2분 동안 다시 안 잡힘 |
-| 발송 직전 확인 | 행마다. 이벤트 `started_at`과 `users.telegram_chat_id`를 다시 읽음 | 감지 후 24시간이 넘었으면 `FAILED`("감지 후 24시간 안에 보내지 못함"), 해제(NULL)면 `FAILED`("텔레그램 연결 해제됨"), 바뀌었으면 행의 `chat_id`를 현재 값으로. 둘 다 보내지 않았으므로 `attempt_count`는 그대로 |
+| 발송 직전 확인 | 행마다. 이벤트 `started_at`과, 주민 알림이면 `users.telegram_chat_id`를 다시 읽음 | 감지 후 24시간이 넘었으면 `FAILED`("감지 후 24시간 안에 보내지 못함", 운영자 알림도 같음). 주민 알림은 해제(NULL)면 `FAILED`("텔레그램 연결 해제됨"), 바뀌었으면 행의 `chat_id`를 현재 값으로. 운영자 알림은 행의 `chat_id`(만들 때의 설정값)로 보냄. `FAILED`는 보내지 않았으므로 `attempt_count`는 그대로 |
 | 보내기 | 트랜잭션 밖 | 문구는 보내기 직전 시각으로 만듦. 50ms 간격, 같은 채팅은 1초 간격 |
 | 결과 기록 | 행마다. `PENDING`이고 `next_attempt_at` = 예약 시각인 행만 | 예약이 풀려 다른 작업자가 다시 잡은 행이면 0행이라 덮어쓰지 않음 |
 
@@ -274,11 +302,64 @@ contracts 1.2·api-conventions 4장: API 시각은 ISO 8601 한국 시간 초 �
 한계:
 
 - 텔레그램이 메시지를 받은 뒤 결과를 기록하기 전에 서버가 죽거나 응답 시간이 초과되면, 예약이 풀린 뒤 **같은 알림이 한 번 더 갈 수 있습니다**(architecture.md 7장 "별도로 고려").
-- `sendMessage`도 polling과 같은 읽기 시간 제한(35초)을 씁니다. 텔레그램이 메시지를 이미 받았는데 응답이 늦어 시간 초과가 나면 일시적 실패로 보고 다시 보내므로, **재시도 때 같은 알림이 한 번 더 갈 수 있습니다**.
+- `sendMessage`는 요청 시간 제한 10초를 씁니다(polling `getUpdates`는 35초, 아래 "연결 끊김 복구와 로그" 절). 텔레그램이 메시지를 이미 받았는데 응답이 늦어 시간 초과가 나면 일시적 실패로 보고 다시 보내므로, **재시도 때 같은 알림이 한 번 더 갈 수 있습니다**.
 - 발송 직전 확인과 실제 발송 사이에 주민이 연결을 해제하면, 그 알림 한 건은 **이전 chat으로 갈 수 있습니다**.
 - CAUTION 알림을 받을지(`caution_alert_enabled`)는 **알림 작업을 만든 시점(이벤트 수신 때)** 기준입니다. 그 뒤에 설정을 끄더라도 이미 만든 알림은 보냅니다.
 - 감지 시각부터 24시간이 넘도록 못 보낸 알림은 보내지 않습니다(장애가 그만큼 길었거나 워커 장애로 이벤트가 늦게 도착한 경우, D-10 v2.14). 24시간은 `NotificationSendService.STALE_AFTER` 상수입니다. 못 보낸 알림 건수 안내는 Should로 남겨 둡니다.
 - 알림 제목은 알림 행을 만든 시점의 등급(`notification.level`, V2)으로 정합니다. 그래서 상향 전에 만든 CAUTION 알림이 상향 뒤에 나가도 '주의 상황 감지'입니다. `notification.level`이 NULL인 행(V2를 모르는 이전 버전 앱이 만든 행)은 이벤트 등급(`event.level`)을 씁니다. 5분 재발송 제한도 같은 규칙으로 비교합니다. 행동 줄은 이벤트의 지금 `action`이라 상향 뒤에 나가는 CAUTION 알림에는 바뀐 행동이 보입니다.
+
+### 연결 끊김 복구와 로그 (BE-20)
+
+**HTTP/1.1 고정과 이유**
+
+- Bot API용 `HttpClient`는 HTTP/1.1로 고정합니다(`TelegramConfig.httpClient()`). JDK 기본값은 HTTP/2입니다.
+- HTTP/2는 같은 호스트로 가는 요청을 TCP 연결 하나에 겹쳐 보내고, 시간 초과로 요청을 취소해도 그 스트림만 끊고 연결은 풀에 남깁니다. 연결이 응답 없이 끊기면(패킷만 사라지고 오류가 오지 않는 경우) 다음 요청도 같은 연결로 들어가 매번 시간 초과가 나고, 앱을 재시작하기 전까지 복구되지 않았습니다. polling이 쉬지 않고 요청을 보내서 연결이 놀고 있다고 판단돼 닫히는 일도 없었습니다.
+- HTTP/1.1은 시간 초과로 취소하면 그 연결을 닫으므로 다음 요청은 새 연결을 열어 바로 복구됩니다(`TelegramClientReconnectTest`).
+
+**발송·polling 분리와 시간 제한**
+
+| | 연결 풀 | 요청 시간 제한 | 비고 |
+|---|---|---|---|
+| 발송(`sendMessage`) | 발송 전용 `HttpClient` | 10초(`TelegramConfig.SEND_TIMEOUT`) | |
+| polling(`getUpdates`) | polling 전용 `HttpClient` | 35초(`TelegramConfig.POLL_READ_TIMEOUT`) | long polling 대기 25초보다 길게 |
+
+- 두 `HttpClient`는 연결 풀을 같이 쓰지 않아서, polling 연결이 막혀도 발송은 다른 연결로 나갑니다. 연결 시간 제한은 둘 다 5초입니다.
+- 발송이 35초가 아니라 10초에 시간 초과로 끝나므로 장애 때 발송 작업자 스레드를 붙잡는 시간도 줄어듭니다. 시간 초과 뒤 재시도하면 같은 알림이 한 번 더 갈 수 있는 점은 같습니다.
+
+**로그** (토큰·`chat_id`·연결 코드는 남기지 않음)
+
+| 로그 | 레벨 | 언제 |
+|---|---|---|
+| `텔레그램 HTTP 클라이언트 (HTTP/1.1, 연결 5초, 발송 10초, polling 35초)` | INFO | 앱 시작(텔레그램 켜짐) |
+| `알림 발송 완료 id=… type=… attempt=…` | INFO | 발송 성공마다. `attempt`는 이번 시도를 포함한 `sendMessage` 호출 횟수 |
+| `텔레그램 발송 쉼 (…초부터, 이유): 실패 내용` | WARN | 작업자가 쉬기 시작할 때(같은 이유는 처음 한 번) |
+| `알림 발송 다시 미룸 id=… attempt=… 종류(상태), …초 쉼, 다음 시도 … (연속 장애 n번째)` | WARN | 장애·429·토큰 오류로 미룰 때마다. 상태가 없으면 `네트워크`, 연속 장애 횟수는 장애일 때만 |
+| `텔레그램 발송이 다시 정상입니다 (장애 …, 실패 n번)` | INFO | 쉬던 작업자가 다시 성공했을 때. 장애 시간은 첫 실패부터 |
+| `텔레그램 polling 실패, …초 뒤 다시 시도: 실패 내용` | INFO | polling 실패 시작(같은 문제는 처음 한 번) |
+| `텔레그램 polling 실패 계속 (n번, …째): 실패 내용` | WARN | 같은 실패가 이어지면 5분마다 |
+| `텔레그램 polling이 다시 정상입니다 (장애 …, 실패 n번)` | INFO | polling이 다시 성공했을 때 |
+
+**장애 때 볼 로그** (서버 `~/villa-guard`에서. app 로그 시각은 한국 시간, nginx 로그는 UTC)
+
+```bash
+# 지금 jar가 HTTP/1.1 설정으로 떠 있는지
+docker compose logs app | grep "텔레그램 HTTP 클라이언트"
+
+# 최근 1시간 텔레그램 발송·polling 흐름 한눈에
+docker compose logs --since 1h app | grep -E "알림 발송|텔레그램 (발송|polling)"
+
+# 발송: 성공·미룸·최종 실패와 복구
+docker compose logs --since 1h app | grep -E "알림 발송 (완료|다시 미룸|실패)|텔레그램 발송"
+
+# polling: 실패가 이어지는지, 복구됐는지
+docker compose logs --since 1h app | grep "텔레그램 polling"
+
+# 실시간으로 지켜보기
+docker compose logs -f --since 1m app | grep --line-buffered -E "알림 발송|텔레그램"
+```
+
+- 판단 요령: `알림 발송 다시 미룸`이 이어지는데 `다시 정상`이 없으면 아직 장애입니다. polling은 실패가 이어지면 5분마다 `polling 실패 계속`이 남으므로, 그 로그가 멈추고 `polling이 다시 정상` 로그가 남았는지 봅니다.
+- 호스트에서 `curl https://api.telegram.org`가 정상인데 앱만 계속 시간 초과면 앱 쪽 연결 문제입니다. 이 변경 뒤에는 다음 시도에서 새 연결로 복구되어야 합니다. 그래도 안 풀리면 `docker compose restart app` 전에 위 로그를 저장해 둡니다.
 
 ## 주의 알림 설정 (U07, BE-14)
 
@@ -293,3 +374,66 @@ contracts 1.2·api-conventions 4장: API 시각은 ISO 8601 한국 시간 초 �
 - 요청은 신고 API의 `training_consent`처럼 `Boolean` + `@NotNull`로 받습니다. 필드가 없거나 `null`이면 `400` + `errors[caution_alert_enabled]`, boolean으로 읽을 수 없는 값(`"yes"` 등)은 JSON 변환 단계에서 `errors` 없는 `400`입니다. Jackson 기본 설정이라 `"true"`·`1` 같은 값은 boolean으로 바뀌어 통과합니다.
 - 세대는 확인하지 않습니다. 사용자 단위 값이고, 주민은 DB CHECK(`ck_users_role_unit`)로 세대가 항상 있습니다. 역할(RESIDENT)은 `SecurityConfig`가 `/api/me/**`에서 확인합니다.
 - 테스트: `AlertSettingsControllerTest`(응답 형식·검증·권한), `AlertSettingsApiDbTest`(저장, 텔레그램 연결 유지, 동시 연결과의 잠금, 켜고 끈 뒤 CAUTION 이벤트의 알림 작업)
+
+## 운영자 알림 (BE-16)
+
+주민이 U04에서 '실제 의심 상황이에요'(`SUSPICIOUS`)로 응답하면 운영자 텔레그램으로 알립니다. 같은 이벤트에서는 한 번만 보냅니다(D-06, D-10, architecture.md 흐름 B 4번). 코드는 `notification/OperatorAlertService`이고, 응답 저장(`EventResponseService.respond`)이 응답을 저장한 뒤 부릅니다. API 명세는 바뀌지 않습니다(api-conventions 8.1, 서버 내부 작업).
+
+| 단계 | 내용 |
+|---|---|
+| 만들기 | 응답 저장과 같은 트랜잭션에서 `notification` 행(`OPERATOR_SUSPICIOUS`, PENDING)을 만듦. `recipient_user_id`·`level`은 NULL, `dedup_key`는 `OPERATOR_SUSPICIOUS:<event_id>` (tables.md 3.13) |
+| 보내기 | 주민 알림과 같은 발송 작업자(위 "발송 작업자" 절). 재시도·장애 시 쉬기·같은 채팅 1초 간격·24시간 정리가 같음 |
+
+- **언제 만드나**: 저장한 응답이 `SUSPICIOUS`일 때만입니다. 처음이든 '잘 모르겠어요'에서 바꿨든 같습니다. 같은 이벤트에 운영자 알림 행이 이미 있으면 만들지 않으므로, `SUSPICIOUS` → `UNSURE` → `SUSPICIOUS`, 같은 세대 다른 사용자, 다른 세대의 응답도 모두 1회입니다. 오탐 신고(NORMAL)와 신고 뒤 응답(409)은 만들지 않습니다.
+- **동시 응답**: 응답 저장은 이벤트 행을 먼저 잠급니다(`SELECT ... FOR UPDATE`). 잠금을 기다린 요청은 앞 요청이 커밋한 알림 행을 보고 만들지 않습니다. 그래서 유니크 위반을 잡지 않고 행이 있는지 먼저 확인합니다. 키가 겹쳐 응답 저장이 롤백되는 일이 없습니다(tables.md 3.13).
+- **트랜잭션**: `onResponseSaved`는 `MANDATORY`라 트랜잭션 없이 부르면 예외입니다. 응답 저장이 실패하면 알림 행도 남지 않습니다.
+- 5분 재발송 제한(D-10)은 주민 알림 규칙이라 운영자 알림에는 적용하지 않습니다. 운영자 알림 행은 주민 알림의 5분 비교에도 들어가지 않습니다.
+- 테스트: `OperatorAlertDbTest`(만들기 규칙, 응답 저장을 거치는 흐름), `OperatorAlertDisabledDbTest`(설정이 비었을 때, 트랜잭션 밖 호출), `OperatorAlertConcurrencyDbTest`(동시 응답), `NotificationDispatchDbTest`(운영자 알림 발송), `NotificationMessageFormatterTest`(문구)
+
+문서에 근거가 없어 이 작업에서 정한 규칙 (결정 문서·화면 명세에 없음):
+
+- **수신처 설정이 비면 만들지 않음**: `TELEGRAM_OPERATOR_CHAT_ID`(`app.telegram.operator-chat-id`)가 비어 있으면 행을 만들지 않습니다. 응답 저장은 그대로 성공합니다. 설정은 앱이 시작할 때 한 번 읽습니다.
+- **발송 때 행의 chat_id 사용**: 주민 알림과 달리 보내기 직전에 수신처를 다시 읽지 않고, 만들 때 복사한 설정값으로 보냅니다. 설정은 재시작해야 바뀌어서 다시 읽을 이유가 적고, 행의 `chat_id`가 실제로 보낸 수신처로 남습니다. 운영자 채팅을 바꾸고 재시작해도 그 전에 만든 `PENDING` 행은 예전 채팅으로 갑니다.
+- **문구**: 일반 텍스트(parse_mode 없음)이고, 감지 시각은 주민 알림과 같은 표기(날짜가 다르면 날짜, 연도가 다르면 연도)입니다. 경과("N분 전")는 붙이지 않습니다. 응답은 감지 뒤 언제든 올 수 있어서 감지 기준 경과가 붙으면 응답이 오래된 것처럼 읽히기 때문입니다.
+
+    ```
+    주민 실제 의심 응답
+    201호 현관 · 23시 41분 감지
+    주민이 '실제 의심 상황이에요'로 응답했어요
+    운영자 웹: {FRONT_URL}/admin/?event={event_id}
+    ```
+
+- **링크 `/admin/?event=`**: 운영자 웹은 아직 `?event=`를 읽지 않아 지금은 첫 화면(오탐 신고 목록)이 열립니다. 운영자 웹이 읽게 되면 그 이벤트가 바로 열립니다(FE 후속).
+
+한계:
+
+- **24시간 규칙**: 발송 작업자의 24시간 정리는 감지 시각(`started_at`) 기준이라 운영자 알림에도 같이 적용됩니다. 주민은 신고 전까지 언제든 응답할 수 있으므로, 감지 후 24시간이 지나서 들어온 '실제 의심' 응답은 행이 만들어지지만 처음 발송 직전 확인에서 `FAILED`("감지 후 24시간 안에 보내지 못함")가 되어 운영자에게 가지 않습니다. 이벤트당 1회라 그 뒤 다시 '실제 의심'을 보내도 새로 만들지 않습니다.
+- 예전 버전(운영자 알림을 모르는 앱)으로 되돌리면 그 앱의 발송 작업자는 `RESIDENT_INTRUSION`만 가져가서 운영자 알림 행은 `PENDING`으로 남습니다. 다시 올리면 나가고, 감지 후 24시간이 지났으면 `FAILED`입니다. 스키마 변경은 없습니다(V1에 type·CHECK가 있음).
+
+## 카메라 수신 상태 (BE-18)
+
+워커가 카메라마다 60초마다 보내는 heartbeat(`POST /api/cameras/{camera_id}/heartbeat`, contracts 3.5)를 받아 `camera` 행의 수신 상태 컬럼에 저장합니다. 코드는 `camera.heartbeat` 패키지, 명세는 openapi `reportHeartbeat`, 컬럼 규칙은 tables.md 3.5입니다. 인증은 워커 체인(`X-Worker-Key`)이고 JWT로는 401입니다. 마이그레이션은 없습니다(V1에 컬럼이 있음).
+
+| 받은 값 | `last_frame_at` | `null_frame_since` | `last_fps` |
+|---|---|---|---|
+| 프레임 시각이 옴 | 받은 값(서버 시각보다 미래이거나 저장된 값보다 과거여도) | NULL로 지움 | 받은 값(소수 둘째 자리 반올림) |
+| `null`, 프레임을 받은 적 없음 | NULL 그대로 | 처음 받은 시각을 유지, 없으면 지금 | 받은 값(보통 NULL) |
+| `null`, 프레임을 받은 적 있음(워커 재시작) | 이전 값 유지 | 그대로(NULL) | 받은 값(보통 NULL) |
+
+- `last_heartbeat_at`은 서버가 받은 시각(`Clock`, 초 단위), `worker_version`은 받은 값입니다. 같은 요청을 다시 보내도 `204`이고 `last_heartbeat_at`만 바뀝니다.
+- 응답: `204`, 없는 카메라 `404 NOT_FOUND`, `fps` 0 미만·999.99 초과나 `worker_version`이 없거나 비었거나 30자 초과면 `400` + `errors`, 시각 형식 오류·본문 없음은 `400`. 정상 보고는 로그를 남기지 않습니다.
+- **수신 상태 컬럼만 UPDATE 한 문장으로 바꿉니다**(`CameraHeartbeatRepository`). Camera 엔티티를 읽어 고치지 않으므로 heartbeat가 영역 수정(A06)의 `config_updated_at`이나 다른 컬럼을 덮어쓰지 않습니다. 행 하나만 잠깐 잠그고 다른 행은 잠그지 않아 교착이 생기지 않습니다. 반대로 영역 저장도 이 컬럼들을 엔티티로 쓰지 않습니다(BE-21 #114).
+- 끊김 판단(1분 점검)과 운영자 장애·복구 알림(`OPERATOR_CAMERA_DOWN`·`OPERATOR_CAMERA_RECOVERED`)은 아직 구현 전입니다. `health_status`·`down_reason`·`health_changed_at`은 바꾸지 않습니다. 스케줄러 스레드 수도 그대로입니다.
+- 테스트: `CameraHeartbeatDbTest`(저장 규칙, 검증, 다른 컬럼 유지, 영역 수정 뒤 값 유지), `WorkerApiSecurityTest`(워커 키·JWT)
+
+문서에 근거가 없어 이 작업에서 정한 규칙 (contracts 3.5에 없음):
+
+- **`last_heartbeat_at`은 서버 수신 시각**: 본문에 보낸 시각이 없고, "heartbeat 자체가 5분 넘게 안 옴"은 서버 기준으로만 판단할 수 있습니다.
+- **`last_frame_at`과 `fps` 중 하나만 null이어도 받은 그대로 저장**: 막으면 워커는 실패 로그를 처음 한 번만 남겨서 heartbeat가 조용히 끊깁니다.
+- **프레임 시각은 미래·과거여도 덮어씀**: 재생 모드와 `--speed` 시연에서 워커는 영상 시간 기준 시각을 보냅니다.
+- **`fps` 0~999.99, 소수 둘째 자리 반올림, `worker_version` 1~30자**: DB 컬럼(`DECIMAL(5,2)`, `VARCHAR(30)`)에 맞춤. `fps`가 null이면 `last_fps`도 NULL입니다.
+- **필드가 없으면 null과 같게 처리**: openapi는 세 필드를 `required`로 두고 워커도 모두 보냅니다. 서버만 너그럽게 받습니다.
+
+한계:
+
+- 재생 모드 워커의 `fps`는 영상 fps가 아니라 워커가 프레임을 기록한 횟수(구간을 기다리는 동안 부르는 횟수)로 세는 값이라 실시간 모드 값과 다릅니다. 저장만 하므로 지금은 영향이 없습니다.
