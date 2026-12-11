@@ -373,8 +373,13 @@ export function TelegramSettingsPage() {
             <Ring />
           </div>
           <div className={styles.ringCardTitle}>
-            <h2 id="caution-alert-heading">알림 받기</h2>
-            <p>누르면 알림을 받을 수 있어요.</p>
+            <h2 id="caution-alert-heading">주의 알림도 받기</h2>
+            <p>
+              서성거림 같은 주의 상황도 텔레그램으로 알려 드려요. 침입 의심
+              알림은 이 설정과 관계없이 항상 보내요.
+              <br />
+              텔레그램을 연결해야 알림을 받을 수 있어요.
+            </p>
             <input
               className={styles.toggle}
               type="checkbox"
