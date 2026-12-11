@@ -9,7 +9,9 @@ import { useSession } from "../hooks/useSession.js";
 import common from "../common.module.css";
 import styles from "./TelegramSettingsPage.module.css";
 import { Button } from "./Button.jsx";
-import { Icon } from "./Icon.jsx";
+import { Icon, Ring } from "./Icon.jsx";
+
+import { getAlertSettings, updateCautionAlert } from "../api/setting.js";
 
 const labels = {
   NOT_LINKED: "미연결",
@@ -292,6 +294,43 @@ function TelegramConnection() {
 
 export function TelegramSettingsPage() {
   const { demo } = useSession();
+  const [enabled, setEnabled] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [alertError, setAlertError] = useState("");
+
+  useEffect(() => {
+    if (demo) return;
+
+    const controller = new AbortController();
+
+    getAlertSettings(controller.signal)
+      .then((settings) => {
+        setEnabled(settings.caution_alert_enabled);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setAlertError("알림 설정을 불러오지 못했어요.");
+        }
+      });
+    return () => controller.abort();
+  }, [demo]);
+
+  const handleAlertChange = async (event) => {
+    const nextEnabled = event.target.checked;
+
+    setSaving(true);
+    setAlertError("");
+
+    try {
+      const settings = await updateCautionAlert(nextEnabled);
+      setEnabled(settings.caution_alert_enabled);
+    } catch {
+      setAlertError("알림 설정을 저장하지 못했어요.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <main id="main" className={common.page}>
       <Link to="/events" className={`${common.backLink} ${styles.backLink}`}>
@@ -325,6 +364,35 @@ export function TelegramSettingsPage() {
       ) : (
         <TelegramConnection />
       )}
+
+      <div className={styles.margin}></div>
+
+      <div className={styles.connectionCard}>
+        <div className={styles.cardRow}>
+          <div className={styles.telegramIcon}>
+            <Ring />
+          </div>
+          <div className={styles.ringCardTitle}>
+            <h2 id="caution-alert-heading">알림 받기</h2>
+            <p>누르면 알림을 받을 수 있어요.</p>
+            <input
+              className={styles.toggle}
+              type="checkbox"
+              role="switch"
+              aria-labelledby="caution-alert-heading"
+              checked={enabled ?? false}
+              disabled={demo || enabled === null || saving}
+              onChange={handleAlertChange}
+            />
+          </div>
+        </div>
+        {alertError && (
+          <p className={styles.alertError} role="alert">
+            <Icon name="info" size={16} />
+            <span>{alertError}</span>
+          </p>
+        )}
+      </div>
     </main>
   );
 }

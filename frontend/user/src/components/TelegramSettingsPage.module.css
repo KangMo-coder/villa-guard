@@ -227,3 +227,96 @@
     padding: 6px 7px;
   }
 }
+
+.cardRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ringCardTitle {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 12px;
+}
+
+.ringCardTitle h2,
+.ringCardTitle p {
+  grid-column: 1;
+  margin: 0;
+}
+
+.ringCardTitle h2 {
+  font-size: 17px;
+  line-height: 1.35;
+}
+
+.ringCardTitle p {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.margin {
+  margin-bottom: 12px;
+}
+
+.cardRow input.toggle[type="checkbox"] {
+  appearance: none;
+  position: relative;
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  width: 44px;
+  height: 26px;
+  margin: 0;
+  border-radius: 999px;
+  background-color: #697586;
+  cursor: pointer;
+}
+
+.alertError {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border: 1px solid #fecdca;
+  border-radius: 8px;
+  background-color: #fef3f2;
+  color: #912018;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.alertError svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.toggle::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background-color: white;
+}
+
+.cardRow input.toggle[type="checkbox"]:checked {
+  background-color: #15803d;
+}
+
+.toggle:checked::before {
+  transform: translateX(18px);
+}
+
+.toggle:focus-visible {
+  outline: 2px solid #245ba7;
+  outline-offset: 3px;
+}
