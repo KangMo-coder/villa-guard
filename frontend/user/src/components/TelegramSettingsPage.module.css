@@ -228,47 +228,14 @@
   }
 }
 
-.cardRow {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+.alertCard {
+  margin-top: 12px;
 }
 
-.ringCardTitle {
-  display: grid;
-  flex: 1;
-  min-width: 0;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  column-gap: 12px;
-}
-
-.ringCardTitle h2,
-.ringCardTitle p {
-  grid-column: 1;
-  margin: 0;
-}
-
-.ringCardTitle h2 {
-  font-size: 17px;
-  line-height: 1.35;
-}
-
-.ringCardTitle p {
-  margin-top: 4px;
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.margin {
-  margin-bottom: 12px;
-}
-
-.cardRow input.toggle[type="checkbox"] {
+.alertCard input.toggle[type="checkbox"] {
   appearance: none;
   position: relative;
-  grid-column: 2;
-  grid-row: 1 / span 2;
+  flex-shrink: 0;
   width: 44px;
   height: 26px;
   margin: 0;
@@ -297,6 +264,11 @@
   margin-top: 2px;
 }
 
+.alertCard input.toggle[type="checkbox"]:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .toggle::before {
   content: "";
   position: absolute;
@@ -308,7 +280,7 @@
   background-color: white;
 }
 
-.cardRow input.toggle[type="checkbox"]:checked {
+.alertCard input.toggle[type="checkbox"]:checked {
   background-color: #15803d;
 }
 

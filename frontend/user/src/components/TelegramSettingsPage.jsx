@@ -365,31 +365,40 @@ export function TelegramSettingsPage() {
         <TelegramConnection />
       )}
 
-      <div className={styles.margin}></div>
-
-      <div className={styles.connectionCard}>
-        <div className={styles.cardRow}>
+      <section
+        className={`${styles.connectionCard} ${styles.alertCard}`}
+        aria-labelledby="caution-alert-heading"
+      >
+        <div className={styles.cardHeader}>
           <div className={styles.telegramIcon}>
             <Ring />
           </div>
-          <div className={styles.ringCardTitle}>
+          <div className={styles.cardHeading}>
+            <span className={styles.cardEyebrow}>수신 설정</span>
             <h2 id="caution-alert-heading">주의 알림도 받기</h2>
-            <p>
-              서성거림 같은 주의 상황도 텔레그램으로 알려 드려요. 침입 의심
-              알림은 이 설정과 관계없이 항상 보내요.
-              <br />
-              텔레그램을 연결해야 알림을 받을 수 있어요.
-            </p>
-            <input
-              className={styles.toggle}
-              type="checkbox"
-              role="switch"
-              aria-labelledby="caution-alert-heading"
-              checked={enabled ?? false}
-              disabled={demo || enabled === null || saving}
-              onChange={handleAlertChange}
-            />
           </div>
+          <input
+            className={styles.toggle}
+            type="checkbox"
+            role="switch"
+            aria-labelledby="caution-alert-heading"
+            aria-describedby="caution-alert-description caution-alert-note"
+            checked={enabled ?? false}
+            disabled={demo || enabled === null || saving}
+            onChange={handleAlertChange}
+          />
+        </div>
+        <div className={styles.message}>
+          <p id="caution-alert-description">
+            서성거림 같은 주의 상황도 텔레그램으로 알려 드려요. 침입 의심
+            알림은 이 설정과 관계없이 항상 보내요.
+          </p>
+        </div>
+        <div className={styles.note}>
+          <span className={styles.noteIcon}>
+            <Icon name="info" size={16} />
+          </span>
+          <p id="caution-alert-note">텔레그램을 연결해야 알림을 받을 수 있어요.</p>
         </div>
         {alertError && (
           <p className={styles.alertError} role="alert">
@@ -397,7 +406,7 @@ export function TelegramSettingsPage() {
             <span>{alertError}</span>
           </p>
         )}
-      </div>
+      </section>
     </main>
   );
 }
