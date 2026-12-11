@@ -41,7 +41,8 @@ alarm:                    # AI-5 경보 규칙 초깃값 (contracts 2장, D-05).
   dwell_frac: 0.5         #   dwell_frac 이상이 감지일 때 이벤트 (AI-17 후보, COM-5 검증 뒤 기본값 결정)
   dwell_reset_sec: 2.0    #   사람이 실제로 이 시간 넘게 안 잡히면(구간 간격 - stride) 체류 기록을 비움 (다른 방문)
   caution_sec: 0          # AI-16 주의(CAUTION·LOITERING). 0이면 끔. 문 앞 체류가 이 초를 넘으면 CAUTION으로 POST,
-                          #   그 뒤 위 SUSPECT 조건을 채우면 같은 event_id로 상향 PATCH. COM-5 후보 비교로 정한 값은 20
+                          #   그 뒤 위 SUSPECT 조건을 채우면 같은 event_id로 상향 PATCH. 켤 때 값은 10 (COM-5 P2·P4·P5:
+                          #   10초면 I1 대부분이 CAUTION으로 먼저 열리고 상향, 20초면 SUSPECT가 먼저라 상향이 거의 없음, #103)
   caution_bridge_sec: 2.0 #   문 앞 체류에서 이 초 이하 끊김은 이어진 것으로
   door_k: 3.0             #   '문 앞' = 발 위치(사람 박스 아래쪽 가운데)가 도어락에서 몸통 길이 × door_k 안 (#89)
   torso_sec: 1.0          #   몸통 길이 = 최근 이 초 동안 관측값의 중앙값 (#89)
