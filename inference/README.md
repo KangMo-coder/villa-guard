@@ -56,6 +56,7 @@ python inference/worker.py --dry-run --camera-id cam-01 --camera-config inferenc
 | `--start-at 2026-11-16T20:00:00+09:00` | 영상 0초의 실제 시각 (기본 지금) |
 | `--no-clip` · `--no-heartbeat` | 클립·heartbeat 끄기 |
 | `--out` | 클립·`worker.log`·`sent.jsonl`(보낸 이벤트 기록) 폴더, 기본 `inference/runs_worker/` |
+| `--replay-zone zone-201-door` | 재생할 때 보낼 영역 id. windows.csv의 `zone_id`(만든 실행의 영역, 예: `com5-P1-door`)가 카메라 설정에 없으면 이 값으로 바꿉니다. 없으면 카메라의 세대 전용 영역이 하나일 때 그 영역으로 바꾸고, 로그에 `[재생] 영역 [...] → ...`가 남습니다. 실서버 카메라로 재생할 때 확인하세요 |
 
 `--camera-id`는 백엔드 DB의 카메라 id입니다. 이벤트의 `zone_id`는 카메라 설정의 영역 id라서, 시연 영상의 구도와 맞는 영역·도어락 위치가 백엔드 시드(또는 A06)에 있어야 합니다.
 
