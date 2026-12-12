@@ -347,6 +347,11 @@
 | [Should] 클립 30일 삭제 대상 | `event idx_event_clip_retention (clip_deleted_at, clip_uploaded_at)` | BE-19 |
 | 주민 접근 권한 확인 | `zone_unit` PK `(zone_id, unit_id)` | 모든 주민 API |
 
+홈 현황(U02, BE-14)의 두 조회는 `schema-test.sh`에 없고 이벤트 30,000건에서 `EXPLAIN`으로 따로 확인했습니다. 새 인덱스는 만들지 않습니다.
+
+- 미확인 개수: `zone_unit (unit_id, zone_id)` → `event idx_event_zone_started`로 세대 이벤트만 읽고 응답·신고가 있는 것을 뺌
+- 최근 판정 1건: `operator_verdict`를 모두 읽은 뒤 신고·이벤트를 키로 찾음. 판정은 운영자가 한 건씩 남겨 행이 적음
+
 세대별 최근 이벤트:
 
 ```sql
@@ -414,6 +419,7 @@ ORDER BY v.created_at;
 
 | 버전 | 일자 | 내용 | 작성 |
 |---|---|---|---|
+| v0.17 | 2026-12-12 | BE-14 U02 홈 현황 반영: 4장에 미확인 개수·최근 판정 조회. 스키마 변경 없음 | 서호진 |
 | v0.14 | 2026-12-10 | BE-21 영역 수정 시 카메라 잠금 반영: 3.5 수신 상태 컬럼 8개는 엔티티로 쓰지 않음(`insertable`·`updatable = false`), 영역 생성·수정이 camera 행을 `FOR UPDATE`로 읽음. 스키마 변경 없음 | 남주연 |
 | v0.13 | 2026-12-10 | BE-18 카메라 heartbeat 수신 반영: 3.5 수신 상태 컬럼을 채우는 규칙(`last_heartbeat_at`은 서버 수신 시각, `last_frame_at` 유지·덮어쓰기, `null_frame_since` 채우기·지우기, `last_fps` 반올림·NULL), 1.2 수신 상태 컬럼만 UPDATE, `camera_health` 테이블로 빼지 않음. 끊김 판단 컬럼은 아직 구현 전. 스키마 변경 없음 | 서호진 |
 | v0.12 | 2026-12-09 | BE-19 클립 30일 삭제 반영: 3.8 `clip_deleted_at` 기록 주체·기준 시각(`clip_uploaded_at`)·`clip_key` 유지·모드(기본 off), 4장 삭제 대상 행의 작업 ID. 스키마 변경 없음 | 남주연 |

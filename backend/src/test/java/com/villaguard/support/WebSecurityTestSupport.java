@@ -24,6 +24,7 @@ import com.villaguard.operator.VerdictService;
 import com.villaguard.operator.ZoneService;
 import com.villaguard.resident.EventResponseService;
 import com.villaguard.resident.MyEventService;
+import com.villaguard.resident.MyHomeService;
 import com.villaguard.security.JwtConfig;
 import com.villaguard.security.JwtTokenProvider;
 import com.villaguard.security.SecurityConfig;
@@ -139,6 +140,10 @@ public abstract class WebSecurityTestSupport {
 	/** 주민 이벤트 목록 컨트롤러(U03)의 서비스 */
 	@MockitoBean
 	protected MyEventService myEventService;
+
+	/** 주민 홈 현황 컨트롤러(U02)의 서비스 */
+	@MockitoBean
+	protected MyHomeService myHomeService;
 
 	// BE-10 이벤트 상세(U04·A07·A08)와 주민 응답·오탐 신고(U04·U05) 서비스
 	@MockitoBean
