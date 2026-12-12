@@ -150,10 +150,10 @@ class NotificationDispatchDbTest extends MySqlTestSupport {
 		return pending(eventId, userId, nextAttemptAt, createdAt, "SUSPECT");
 	}
 
-	/** level은 알림 작업을 만든 때의 등급(notification.level). null이면 V2를 모르는 이전 버전 앱이 만든 행과 같다 */
+	/** level은 알림 작업을 만든 때의 등급(notification.level). 주민 알림은 필수 (ck_notification_level) */
 	private long pending(String eventId, long userId, LocalDateTime nextAttemptAt, LocalDateTime createdAt,
 			String level) {
-		String dedupKey = "RESIDENT_INTRUSION:" + eventId + ":" + userId + ((level != null) ? ":" + level : "");
+		String dedupKey = "RESIDENT_INTRUSION:" + eventId + ":" + userId + ":" + level;
 		this.jdbc.update("""
 				INSERT INTO notification (type, level, event_id, recipient_user_id, chat_id, next_attempt_at, dedup_key, created_at)
 				VALUES ('RESIDENT_INTRUSION', ?, ?, ?, ?, ?, ?, ?)""", level, eventId, userId, CHATS.get(userId),
@@ -163,11 +163,15 @@ class NotificationDispatchDbTest extends MySqlTestSupport {
 
 	/** PENDING 운영자 실제 의심 응답 알림 행 (BE-16). 수신 사용자·등급 없음, chat_id는 만들 때의 설정값 */
 	private long operatorPending(String eventId, LocalDateTime nextAttemptAt) {
+		return operatorPending(eventId, nextAttemptAt, NOW_SECONDS.minusMinutes(1));
+	}
+
+	private long operatorPending(String eventId, LocalDateTime nextAttemptAt, LocalDateTime createdAt) {
 		String dedupKey = "OPERATOR_SUSPICIOUS:" + eventId;
 		this.jdbc.update("""
 				INSERT INTO notification (type, event_id, chat_id, next_attempt_at, dedup_key, created_at)
 				VALUES ('OPERATOR_SUSPICIOUS', ?, ?, ?, ?, ?)""", eventId, OPERATOR_CHAT, nextAttemptAt, dedupKey,
-				NOW_SECONDS.minusMinutes(1));
+				createdAt);
 		return this.jdbc.queryForObject("SELECT id FROM notification WHERE dedup_key = ?", Long.class, dedupKey);
 	}
 
@@ -254,16 +258,6 @@ class NotificationDispatchDbTest extends MySqlTestSupport {
 		assertThat(text.getValue()).startsWith("주의 상황 감지\n")
 			.contains("행동: 침입 시도")
 			.doesNotContain("침입 의심 감지");
-	}
-
-	@Test
-	@DisplayName("level이 없는 행(이전 버전 앱이 만든 행)은 이벤트 등급으로 제목을 정한다")
-	void titleFallsBackToEventLevel() {
-		pending(event(Duration.ofSeconds(30)), 3L, NOW_SECONDS.minusSeconds(1), NOW_SECONDS.minusMinutes(1), null);
-
-		newDispatcher().runOnce();
-
-		then(this.client).should().sendMessage(eq(920100003L), contains("침입 의심 감지"));
 	}
 
 	@Test
@@ -525,15 +519,51 @@ class NotificationDispatchDbTest extends MySqlTestSupport {
 	}
 
 	@Test
-	@DisplayName("운영자 알림도 감지 시각부터 24시간이 넘으면 보내지 않고 FAILED (주민 알림과 같은 규칙)")
-	void staleOperatorAlertIsFailed() {
-		long id = operatorPending(event(Duration.ofHours(24).plusSeconds(1)), NOW_SECONDS.minusSeconds(1));
+	@DisplayName("감지 30시간 뒤에 들어온 주민 알림은 방금 만들어졌어도 보내지 않고 FAILED (주민 알림은 감지 시각 기준)")
+	void residentAlertCreated30HoursAfterDetectionIsFailed() {
+		long id = pending(event(Duration.ofHours(30)), 3L, NOW_SECONDS.minusSeconds(1), NOW_SECONDS.minusMinutes(1));
 
 		newDispatcher().runOnce();
 
 		then(this.client).should(never()).sendMessage(anyLong(), anyString());
 		assertThat(row(id)).containsEntry("status", "FAILED")
 			.containsEntry("last_error", NotificationSendService.STALE_ERROR)
+			.containsEntry("attempt_count", 0);
+	}
+
+	@Test
+	@DisplayName("감지 30시간 뒤의 실제 의심 응답으로 만든 운영자 알림은 보내고, 감지 시각에 날짜가 붙는다")
+	void operatorAlertCreated30HoursAfterDetectionIsSent() {
+		long id = operatorPending(event(Duration.ofHours(30)), NOW_SECONDS.minusSeconds(1));
+
+		newDispatcher().runOnce();
+
+		then(this.client).should().sendMessage(eq(OPERATOR_CHAT), contains("201호 현관 · 11월 4일 17시 45분 감지"));
+		assertThat(row(id)).containsEntry("status", "SENT");
+	}
+
+	@Test
+	@DisplayName("운영자 알림은 만든 시각부터 정확히 24시간이면 보낸다")
+	void operatorAlertExactly24HoursAfterCreationIsSent() {
+		long id = operatorPending(event(Duration.ofHours(30)), NOW_SECONDS.minusSeconds(1), NOW_SECONDS.minusHours(24));
+
+		newDispatcher().runOnce();
+
+		then(this.client).should().sendMessage(eq(OPERATOR_CHAT), contains("주민 실제 의심 응답"));
+		assertThat(row(id)).containsEntry("status", "SENT");
+	}
+
+	@Test
+	@DisplayName("운영자 알림은 만든 시각부터 24시간 1초면 보내지 않고 FAILED, 운영자용 문구, 횟수 그대로")
+	void staleOperatorAlertIsFailed() {
+		long id = operatorPending(event(Duration.ofHours(30)), NOW_SECONDS.minusSeconds(1),
+				NOW_SECONDS.minusHours(24).minusSeconds(1));
+
+		newDispatcher().runOnce();
+
+		then(this.client).should(never()).sendMessage(anyLong(), anyString());
+		assertThat(row(id)).containsEntry("status", "FAILED")
+			.containsEntry("last_error", NotificationSendService.OPERATOR_STALE_ERROR)
 			.containsEntry("attempt_count", 0);
 	}
 

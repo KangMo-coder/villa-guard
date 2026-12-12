@@ -19,7 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
  * <ol>
  * <li>가져오기: 보낼 시각이 된 PENDING 알림(주민 침입·운영자 실제 의심 응답)을 FOR UPDATE SKIP LOCKED로 잠그고 next_attempt_at을 지금 + 2분으로 미뤄(예약) 커밋한다.
  * 서버가 보내는 중에 죽으면 행은 PENDING 그대로라 2분 뒤에 다시 잡힌다</li>
- * <li>발송 직전 확인: 이벤트 감지 시각(started_at)부터 24시간이 넘었으면 보내지 않고 FAILED(운영자 알림도 같음).
+ * <li>발송 직전 확인: 주민 알림은 이벤트 감지 시각(started_at), 운영자 알림은 알림 작업을 만든 시각(created_at)부터 24시간이 넘었으면 보내지 않고 FAILED.
  * 주민 알림은 users.telegram_chat_id를 다시 읽어 NULL(해제)이면 FAILED, 바뀌었으면 행의 chat_id를 현재 값으로.
  * 운영자 알림은 행의 chat_id(만들 때의 설정값)로 보낸다. 예약 조건 안에서 판단하므로 다른 작업자가 보내는 중인 행을 바꾸지 않는다</li>
  * <li>결과 기록: PENDING이고 예약 시각이 그대로인 행만 바꾼다. 예약이 풀려 다른 작업자가 다시 잡았으면 0행.
@@ -38,14 +38,18 @@ public class NotificationSendService {
 	static final String UNLINKED_ERROR = "텔레그램 연결 해제됨";
 
 	/**
-	 * 이벤트 감지 시각(started_at)부터 이 시간이 넘도록 못 보냈으면 보내지 않고 FAILED. 정확히 24시간이면 보낸다 (D-10 v2.14).
-	 * 장애가 길어져도 늦게라도 보내되 끝없이 쌓이지 않게 하는 상한. 알림 작업을 만든 시각(created_at)이 아니라 감지 시각 기준이라,
-	 * 워커 장애로 이벤트가 늦게 도착해 알림 작업이 뒤늦게 만들어져도 오래전 일을 알리지 않는다
+	 * 기준 시각부터 이 시간이 넘도록 못 보냈으면 보내지 않고 FAILED. 정확히 24시간이면 보낸다 (D-10).
+	 * 장애가 길어져도 늦게라도 보내되 끝없이 쌓이지 않게 하는 상한.
+	 * 주민 알림은 감지 시각(started_at) 기준이라, 워커 장애로 이벤트가 늦게 도착해 알림 작업이 뒤늦게 만들어져도 오래전 일을 알리지 않는다.
+	 * 운영자 알림은 알림 작업을 만든 시각(created_at) 기준이라, 감지 하루 뒤에 들어온 실제 의심 응답도 알린다
 	 */
 	static final Duration STALE_AFTER = Duration.ofHours(24);
 
-	/** 감지 후 24시간이 지나 보내지 않았을 때 last_error */
+	/** 주민 알림: 감지 후 24시간이 지나 보내지 않았을 때 last_error */
 	static final String STALE_ERROR = "감지 후 24시간 안에 보내지 못함";
+
+	/** 운영자 알림: 만든 뒤 24시간이 지나 보내지 않았을 때 last_error */
+	static final String OPERATOR_STALE_ERROR = "응답 알림을 만든 뒤 24시간 안에 보내지 못함";
 
 	/** notification.last_error VARCHAR(500) */
 	private static final int LAST_ERROR_MAX = 500;
@@ -73,7 +77,7 @@ public class NotificationSendService {
 	}
 
 	/**
-	 * 발송 직전 확인. 보낼 수 있으면 보낼 값을 돌려준다. 예약이 풀렸거나 이미 처리됐으면, 또는 24시간 지남·연결 해제(FAILED로 기록,
+	 * 발송 직전 확인. 보낼 수 있으면 보낼 값을 돌려준다. 예약이 풀렸거나 이미 처리됐으면, 또는 24시간 지남(기준은 STALE_AFTER)·연결 해제(FAILED로 기록,
 	 * 보내지 않았으므로 attempt_count는 그대로)면 비어 있다.
 	 */
 	@Transactional(isolation = Isolation.READ_COMMITTED)
@@ -84,8 +88,11 @@ public class NotificationSendService {
 		}
 		Event event = notification.getEvent();
 		LocalDateTime now = seconds(LocalDateTime.now(this.clock));
-		if (event.getStartedAt().plus(STALE_AFTER).isBefore(now)) {
-			this.repository.markFailed(id, reservedUntil, 0, STALE_ERROR);
+		// 운영자 알림은 응답이 감지 하루 뒤에도 올 수 있어 알림 작업을 만든 시각부터, 주민 알림은 감지 시각부터 센다
+		boolean operatorAlert = notification.getType() == NotificationType.OPERATOR_SUSPICIOUS;
+		LocalDateTime staleFrom = operatorAlert ? notification.getCreatedAt() : event.getStartedAt();
+		if (staleFrom.plus(STALE_AFTER).isBefore(now)) {
+			this.repository.markFailed(id, reservedUntil, 0, operatorAlert ? OPERATOR_STALE_ERROR : STALE_ERROR);
 			return Optional.empty();
 		}
 		Long chatId = switch (notification.getType()) {

@@ -150,6 +150,8 @@ class EntityMappingTest extends MySqlTestSupport {
 		this.em.persist(new OperatorVerdict(event, operator, VerdictType.INCONCLUSIVE, "테스트 판정 근거"));
 		Notification notification = new Notification(NotificationType.RESIDENT_INTRUSION, event, null, resident,
 				123456789L, "RESIDENT_INTRUSION:" + eventId + ":" + resident.getId());
+		// 주민 알림은 level 필수 (ck_notification_level). 시드 주민은 텔레그램 미연결이라 residentIntrusion()을 쓸 수 없어 필드에 직접 넣는다
+		ReflectionTestUtils.setField(notification, "level", EventLevel.SUSPECT);
 		this.em.persist(notification);
 		flushAndClear();
 
@@ -210,6 +212,7 @@ class EntityMappingTest extends MySqlTestSupport {
 		Event event = this.em.find(Event.class, "e0000000-0000-4000-8000-000000000002");
 		Notification notification = new Notification(NotificationType.RESIDENT_INTRUSION, event, null, resident,
 				123456789L, "RESIDENT_INTRUSION:update-test");
+		ReflectionTestUtils.setField(notification, "level", event.getLevel());
 		this.em.persist(notification);
 		flushAndClear();
 
