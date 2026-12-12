@@ -84,6 +84,21 @@ SPRING_PROFILES_ACTIVE=local ./gradlew bootRun         # Windows PowerShell: $en
   - V1.3(시연 영역)은 V2(BE-4 후속)보다 먼저 배포돼야 합니다. V2가 먼저 적용된 DB에 V1.3이 오면 순서가 어긋나 검증이 실패합니다.
   - 같은 번호를 두 사람이 동시에 쓰면 충돌하니 PR 전에 main의 마지막 번호를 확인합니다.
   - V2가 생긴 뒤에 V1.2(샘플)를 배포 DB에 새로 넣으면 순서가 어긋나 검증이 실패합니다. 배포에 샘플을 넣고 싶으면 따로 정합니다.
+- **V3(알림 등급 CHECK, BE-15) 뒤에는 BE-13 이전 jar로 되돌리지 않습니다.** 그 jar는 `notification.level`을 넣지 않아 주민 알림 INSERT가 CHECK에 걸리고, 같은 트랜잭션의 이벤트 저장도 실패합니다. BE-13이 들어간 jar로는 되돌릴 수 있습니다. Flyway 기본 설정(`ignore-migration-patterns: *:future`)이라 jar가 모르는 V3가 DB에 있어도 경고만 남기고 기동합니다.
+- V3를 배포하기 전에 배포 DB에서 순서대로 확인합니다.
+
+    ```sql
+    -- 1. MySQL 버전: 8.0.16 이상이어야 CHECK가 적용됨 (배포는 8.4)
+    SELECT VERSION();
+    -- 2. 적용된 버전: 마지막이 2이고 success가 모두 1
+    SELECT version, success FROM flyway_schema_history ORDER BY installed_rank;
+    -- 3. V3가 이벤트 등급으로 채울 행: 있어도 됨
+    SELECT COUNT(*) FROM notification WHERE type = 'RESIDENT_INTRUSION' AND level IS NULL;
+    -- 4. V3를 실패시키는 행: 0이어야 배포
+    SELECT COUNT(*) FROM notification WHERE level IS NOT NULL AND level NOT IN ('CAUTION', 'SUSPECT');
+    ```
+- V3 뒤에 CHECK 때문에 알림 저장이 막히는 **급한 상황에서만** 배포 DB에서 `ALTER TABLE notification DROP CHECK ck_notification_level;`로 풉니다. 다시 걸 때는 V3 파일의 `UPDATE`(빈 level 채우기) → `ALTER TABLE` 순서로 수동으로 실행합니다.
+  - `flyway_schema_history`의 V3 행은 지우지 않습니다. 그대로 둬야 다음 기동 때 V3를 다시 적용하지 않습니다.
 - JPA는 테이블을 만들지 않습니다(`ddl-auto: none`). `ddl-auto`로 만들면 CHECK 제약이 빠지기 때문입니다(tables.md 1.1 A5).
 
 ## 환경 변수 (배포)
@@ -306,7 +321,7 @@ contracts 1.2·api-conventions 4장: API 시각은 ISO 8601 한국 시간 초 �
 - 발송 직전 확인과 실제 발송 사이에 주민이 연결을 해제하면, 그 알림 한 건은 **이전 chat으로 갈 수 있습니다**.
 - CAUTION 알림을 받을지(`caution_alert_enabled`)는 **알림 작업을 만든 시점(이벤트 수신 때)** 기준입니다. 그 뒤에 설정을 끄더라도 이미 만든 알림은 보냅니다.
 - 감지 시각부터 24시간이 넘도록 못 보낸 주민 알림은 보내지 않습니다(장애가 그만큼 길었거나 워커 장애로 이벤트가 늦게 도착한 경우, D-10). 운영자 알림은 만든 시각부터 24시간입니다(BE-22). 24시간은 `NotificationSendService.STALE_AFTER` 상수입니다. 못 보낸 알림 건수 안내는 범위에서 빼고 보고서에 한계로 남깁니다 (D-10).
-- 알림 제목은 알림 행을 만든 시점의 등급(`notification.level`, V2)으로 정합니다. 그래서 상향 전에 만든 CAUTION 알림이 상향 뒤에 나가도 '주의 상황 감지'입니다. `notification.level`이 NULL인 행(V2를 모르는 이전 버전 앱이 만든 행)은 이벤트 등급(`event.level`)을 씁니다. 5분 재발송 제한도 같은 규칙으로 비교합니다. 행동 줄은 이벤트의 지금 `action`이라 상향 뒤에 나가는 CAUTION 알림에는 바뀐 행동이 보입니다.
+- 알림 제목은 알림 행을 만든 시점의 등급(`notification.level`, V2)으로 정합니다. 그래서 상향 전에 만든 CAUTION 알림이 상향 뒤에 나가도 '주의 상황 감지'입니다. 주민 알림은 `notification.level`이 항상 있습니다(V3 CHECK). 5분 재발송 제한도 이 등급으로 비교합니다. 행동 줄은 이벤트의 지금 `action`이라 상향 뒤에 나가는 CAUTION 알림에는 바뀐 행동이 보입니다.
 
 ### 연결 끊김 복구와 로그 (BE-20)
 

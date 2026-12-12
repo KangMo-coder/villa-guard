@@ -8,7 +8,7 @@
 |---|---|
 | `docs/tables.md` | 이 문서. 테이블별 컬럼·타입·키·인덱스와 근거 |
 | `docs/erd.png` | ERD 그림 (원본 `docs/erd.mmd`, Mermaid) |
-| `docs/schema.sql` | 이 문서와 같은 내용의 DDL (V1 시점 기준 문서). 앱이 적용하는 파일은 `backend/src/main/resources/db/migration/V1__schema.sql`(내용 같음). 이후 변경은 같은 폴더에 V2부터 추가 (BE-7). V2: `notification.level`(BE-13) |
+| `docs/schema.sql` | 이 문서와 같은 내용의 DDL (V1 시점 기준 문서). 앱이 적용하는 파일은 `backend/src/main/resources/db/migration/V1__schema.sql`(내용 같음). 이후 변경은 같은 폴더에 V2부터 추가 (BE-7). V2: `notification.level`(BE-13), V3: `notification.level` CHECK(BE-15) |
 | `docs/schema-test.sh` | DDL 제약·인덱스 검증 테스트 (80개 항목) |
 
 ---
@@ -295,7 +295,7 @@
 |---|---|---|---|
 | id | BIGINT | PK, AUTO_INCREMENT | |
 | type | VARCHAR(30) | NN, CHECK | 아래 표 |
-| level | VARCHAR(10) | CHECK는 V3에서 | 알림 작업을 만든 때의 등급 `CAUTION` \| `SUSPECT`. `RESIDENT_INTRUSION`만 값이 있고 운영자 알림(`OPERATOR_SUSPICIOUS` 등)은 NULL. 5분 재발송 제한 비교와 알림 제목에 씀(이벤트 등급은 상향으로 바뀔 수 있음). V2에서 NULL 허용으로 추가하고 기존 행은 이벤트 등급으로 채움. "`RESIDENT_INTRUSION`이면 필수, `CAUTION`·`SUSPECT`만" CHECK는 V3에서 |
+| level | VARCHAR(10) | CHECK | 알림 작업을 만든 때의 등급 `CAUTION` \| `SUSPECT`. `RESIDENT_INTRUSION`만 값이 있고 운영자 알림(`OPERATOR_SUSPICIOUS` 등)은 NULL. 5분 재발송 제한 비교와 알림 제목에 씀(이벤트 등급은 상향으로 바뀔 수 있음). V2에서 NULL 허용으로 추가하고 기존 행은 이벤트 등급으로 채움. V3에서 남은 빈 행을 한 번 더 채우고 CHECK(`ck_notification_level`)를 겁니다: `RESIDENT_INTRUSION`이면 필수, 값은 `CAUTION`·`SUSPECT`만 |
 | event_id | CHAR(36) | FK → event | 유형에 따라 필수 (CHECK) |
 | camera_id | VARCHAR(64) | FK → camera | 카메라 중단·복구 알림에 필수 (CHECK) |
 | recipient_user_id | BIGINT | FK → users | 주민 알림일 때만 |
@@ -321,12 +321,13 @@
 - **발송 작업자의 예약 (BE-9)**: `SELECT ... FOR UPDATE SKIP LOCKED LIMIT 20`으로 가져와 `next_attempt_at`을 지금 + 2분으로 미뤄(예약) 커밋한 뒤 트랜잭션 밖에서 보냅니다. 결과는 `PENDING`이고 `next_attempt_at`이 예약 시각 그대로인 행만 바꿔서, 예약이 풀려 다른 작업자가 다시 잡은 행은 덮어쓰지 않습니다. 시각은 컬럼 정밀도(초)에 맞게 잘라 씁니다. 서버가 보내는 중에 죽으면 2분 뒤 다시 잡히고, 텔레그램이 이미 받은 뒤였다면 한 번 더 갈 수 있습니다.
 - **`last_error`**: 텔레그램 오류 설명이나 "텔레그램 연결 해제됨"·"감지 후 24시간 안에 보내지 못함"·"응답 알림을 만든 뒤 24시간 안에 보내지 못함"만 넣고(403은 앞에 "봇 차단: "을 붙여 알림이 안 가는 세대를 찾을 수 있게 함) 토큰·`chat_id`는 넣지 않습니다(500자에서 자름). 성공해도 지우지 않아 재시도 뒤 성공한 것을 알 수 있습니다.
 - **발송 직전 수신처 확인**: 행을 만들 때 `chat_id`를 복사해 두고, 보내기 직전에 `users.telegram_chat_id`를 다시 읽습니다. NULL(연결 해제)이면 보내지 않고 `FAILED`, 바뀌었으면 현재 값으로 보냅니다. 주민 알림만 해당합니다. 운영자 알림은 행의 `chat_id`(만들 때의 설정값)로 보냅니다(BE-16, 문서 근거 없음: 설정은 재시작해야 바뀌어서 다시 읽지 않음).
-- **5분 재발송 제한(D-10)**: 같은 영역에서 감지 시각(`started_at`) 앞뒤 5분 안에 **같은 등급의 알림 작업이 생성된 이벤트**가 있는지로 판단합니다(`event`와 `notification`을 조인, 알림 상태(발송 대기·성공·실패)와 관계없이). "직전 이벤트"와 비교하면 3분 간격으로 감지가 이어질 때 첫 알림 뒤로 알림이 전혀 가지 않기 때문입니다. 앞뒤를 보는 이유는 지연 도착 이벤트 때문입니다. 경계는 제외하므로 정확히 5분 차이면 발송합니다(contracts 5장). 등급은 알림 작업을 만든 때의 등급(`level`)입니다. 이벤트 등급으로 비교하면 CAUTION 알림 뒤 상향된 이벤트가 CAUTION 비교에서 빠져 근처의 새 CAUTION 이벤트에 다시 알림이 가기 때문입니다. `level`이 NULL인 행(V2를 모르는 이전 버전 앱이 만든 행, V3 전까지만 있음)은 이벤트 등급으로 비교합니다(발송 문구의 등급과 같은 규칙). 등급 상향 알림도 그 이벤트의 `started_at`으로 비교합니다(한계는 contracts 5장). 인덱스 `idx_event_zone_started`로 영역·감지 시각 범위의 이벤트를 찾고 `idx_notification_event`로 그 이벤트의 알림 행에서 등급을 확인합니다. (결정 문서 v2.9 D-10으로 확정)
+- **5분 재발송 제한(D-10)**: 같은 영역에서 감지 시각(`started_at`) 앞뒤 5분 안에 **같은 등급의 알림 작업이 생성된 이벤트**가 있는지로 판단합니다(`event`와 `notification`을 조인, 알림 상태(발송 대기·성공·실패)와 관계없이). "직전 이벤트"와 비교하면 3분 간격으로 감지가 이어질 때 첫 알림 뒤로 알림이 전혀 가지 않기 때문입니다. 앞뒤를 보는 이유는 지연 도착 이벤트 때문입니다. 경계는 제외하므로 정확히 5분 차이면 발송합니다(contracts 5장). 등급은 알림 작업을 만든 때의 등급(`level`)입니다. 이벤트 등급으로 비교하면 CAUTION 알림 뒤 상향된 이벤트가 CAUTION 비교에서 빠져 근처의 새 CAUTION 이벤트에 다시 알림이 가기 때문입니다. 주민 알림은 `level`이 항상 있습니다(V3 CHECK). 등급 상향 알림도 그 이벤트의 `started_at`으로 비교합니다(한계는 contracts 5장). 인덱스 `idx_event_zone_started`로 영역·감지 시각 범위의 이벤트를 찾고 `idx_notification_event`로 그 이벤트의 알림 행에서 등급을 확인합니다. (결정 문서 v2.9 D-10으로 확정)
 - **동시 요청 처리(BE-4)**: 이벤트 생성은 먼저 그 영역 행을 `SELECT ... FOR UPDATE`로 잠그고 READ COMMITTED 트랜잭션에서 5분 제한을 판단합니다. 같은 영역의 이벤트 생성이 한 줄로 처리되고, 잠금을 기다린 요청도 앞 요청이 커밋한 알림 작업을 보므로 알림 작업이 두 번 생기지 않습니다(MySQL 기본인 REPEATABLE READ에서는 첫 조회 시점으로 결과가 고정되어 못 볼 수 있음). 이벤트 갱신(PATCH)은 이벤트 행을 `SELECT ... FOR UPDATE`로 잠급니다. 등급 상향(PATCH)은 이벤트 행을 잠근 뒤 영역 행을 잠가(이벤트 → 영역 순서) 같은 영역의 이벤트 생성과 한 줄로 처리합니다. 영역 → 이벤트 순서로 잠그는 곳은 없어 교착이 생기지 않습니다.
 - **`dedup_key` 중복 처리**: 응답을 다시 SUSPICIOUS로 바꿔 키가 겹쳐도 사용자 응답 저장이 롤백되지 않게 중복을 멱등하게 처리합니다. CHECK까지 무시하는 `INSERT IGNORE`는 쓰지 않습니다.
 - **운영자 실제 의심 응답 알림 (BE-16, D-06, D-10)**: 저장한 응답이 `SUSPICIOUS`일 때(처음이든 바꿨든) 응답 저장과 같은 트랜잭션에서 만듭니다. 응답 저장은 이벤트 행을 먼저 `SELECT ... FOR UPDATE`로 잠그므로, 같은 `dedup_key` 행이 있는지 먼저 확인하고 없을 때만 넣습니다. 잠금을 기다린 요청은 앞 요청이 커밋한 행을 보므로(잠금 뒤 첫 일반 조회에서 스냅샷이 만들어짐) 동시에 응답해도 1행이고, 유니크 위반 예외로 응답 저장이 롤백되지 않습니다. `SUSPICIOUS` → `UNSURE` → `SUSPICIOUS`, 같은 세대 다른 사용자, 다른 세대의 응답도 1회입니다. `recipient_user_id`·`level`은 NULL입니다. 5분 재발송 제한은 적용하지 않고, 5분 비교 대상(`RESIDENT_INTRUSION`)에도 들어가지 않습니다. **문서 근거 없음 (BE-16에서 정함)**: 운영자 수신처 설정(`TELEGRAM_OPERATOR_CHAT_ID`)이 비어 있으면 만들지 않습니다(응답 저장은 성공). 문구와 링크(`{FRONT_URL}/admin/?event=<event_id>`)는 backend/README "운영자 알림 (BE-16)" 절에 둡니다.
 - **`dedup_key` 등급 접미사 (V2)**: 주민 알림 키 끝에 알림 등급(`:CAUTION`·`:SUSPECT`)을 붙여 상향 때 같은 이벤트·사용자에 두 행이 생길 수 있게 합니다. V2 이전에 만든 행은 접미사 없이 그대로 두며 새 키와 문자열이 달라 겹치지 않습니다. 중복 방지용이고 키를 해석하는 코드는 없습니다.
-- **발송 문구의 등급**: 제목은 `level`로 정합니다(상향 뒤에 늦게 나가는 CAUTION 알림도 '주의 상황 감지'). 행동 줄은 이벤트의 지금 `action`입니다. `level`이 NULL인 행(V2를 모르는 이전 버전 앱으로 되돌린 동안 만든 행, V3 전까지만 있음)은 이벤트 등급을 씁니다. 이 규칙은 5분 재발송 제한 비교에도 똑같이 씁니다.
+- **발송 문구의 등급**: 제목은 `level`로 정합니다(상향 뒤에 늦게 나가는 CAUTION 알림도 '주의 상황 감지'). 행동 줄은 이벤트의 지금 `action`입니다. 5분 재발송 제한 비교에도 같은 `level`을 씁니다.
+- **`level` CHECK (V3, BE-15)**: 앱은 enum 이름(대문자)만 넣습니다. collation이 대소문자를 구분하지 않아 소문자는 CHECK로 막지 않습니다.
 - MVP는 세대당 대표 계정 1개라 세대 알림은 사용자당 등급별 최대 1행입니다(CAUTION 알림 뒤 상향하면 CAUTION·SUSPECT 2행). 다인 세대가 되면 연결된 사용자마다 만듭니다.
 
 ---
@@ -414,6 +415,7 @@ ORDER BY v.created_at;
 
 | 버전 | 일자 | 내용 | 작성 |
 |---|---|---|---|
+| v0.16 | 2026-12-12 | BE-15 알림 등급 CHECK 반영: 3.13 `level`에 V3 CHECK(`ck_notification_level`, `RESIDENT_INTRUSION`이면 필수, `CAUTION`·`SUSPECT`만, 운영자 알림은 NULL 허용), CHECK 전에 빈 행을 이벤트 등급으로 채움, 소문자는 막지 않음 | 서호진 |
 | v0.15 | 2026-12-12 | BE-22 운영자 알림 24시간 기준 변경 반영: 3.13 24시간 정리에서 운영자 알림은 `created_at`부터 셈(주민 알림은 `started_at` 그대로), 운영자용 `last_error` 문구, BE-16 한계 삭제. 스키마 변경 없음 | 서호진 |
 | v0.14 | 2026-12-10 | BE-21 영역 수정 시 카메라 잠금 반영: 3.5 수신 상태 컬럼 8개는 엔티티로 쓰지 않음(`insertable`·`updatable = false`), 영역 생성·수정이 camera 행을 `FOR UPDATE`로 읽음. 스키마 변경 없음 | 남주연 |
 | v0.13 | 2026-12-10 | BE-18 카메라 heartbeat 수신 반영: 3.5 수신 상태 컬럼을 채우는 규칙(`last_heartbeat_at`은 서버 수신 시각, `last_frame_at` 유지·덮어쓰기, `null_frame_since` 채우기·지우기, `last_fps` 반올림·NULL), 1.2 수신 상태 컬럼만 UPDATE, `camera_health` 테이블로 빼지 않음. 끊김 판단 컬럼은 아직 구현 전. 스키마 변경 없음 | 서호진 |
