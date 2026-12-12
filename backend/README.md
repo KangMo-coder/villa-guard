@@ -390,6 +390,24 @@ docker compose logs -f --since 1m app | grep --line-buffered -E "알림 발송|�
 - 세대는 확인하지 않습니다. 사용자 단위 값이고, 주민은 DB CHECK(`ck_users_role_unit`)로 세대가 항상 있습니다. 역할(RESIDENT)은 `SecurityConfig`가 `/api/me/**`에서 확인합니다.
 - 테스트: `AlertSettingsControllerTest`(응답 형식·검증·권한), `AlertSettingsApiDbTest`(저장, 텔레그램 연결 유지, 동시 연결과의 잠금, 켜고 끈 뒤 CAUTION 이벤트의 알림 작업)
 
+## 주민 홈 현황 (U02, BE-14)
+
+`GET /api/me/home` 하나로 주민 웹 홈에 필요한 값을 모두 줍니다. 코드는 `resident` 패키지의 `MyHome*`, 명세는 openapi `getMyHome`입니다.
+
+| 값 | 가져오는 곳 |
+|---|---|
+| `unit` | `GET /api/me`와 같은 조회(`UserRepository.findWithUnitById`) |
+| `unconfirmed_count` | `MyHomeRepository.countUnconfirmed`: 우리 세대 응답도 오탐 신고도 없는 이벤트 |
+| `recent_events` | `MyEventService.list`(U03)의 앞 2개 |
+| `latest_review` | `MyHomeRepository.findLatestReviews`: 신고가 있는 이벤트 중 판정 시각이 가장 늦은 것 |
+| `telegram` | `TelegramLinkService.status` |
+
+- 읽기 전용 트랜잭션 하나이고 열람 기록(`event_view`)은 남기지 않습니다. 조회는 최대 10번이며 이벤트 수가 늘어도 같습니다.
+- 다른 세대가 먼저 신고한 이벤트는 우리 세대가 응답할 수 없어 미확인에서 뺍니다. 그래서 U03 목록의 `confirmed: false` 수와 다를 수 있습니다.
+- 카메라 수신 상태는 넣지 않습니다. 끊김 판단(`health_status`)이 구현되지 않아 늘 정상으로 보이기 때문입니다.
+- 배포할 때는 이 API가 들어간 jar를 홈 화면이 있는 주민 웹보다 먼저 올립니다. jar를 이전 것으로 되돌리면 주민 웹도 같이 되돌립니다.
+- 테스트: `MyHomeControllerTest`(응답 형식·권한), `MyHomeServiceDbTest`(값 계산, 열람 기록을 남기지 않는지)
+
 ## 운영자 알림 (BE-16)
 
 주민이 U04에서 '실제 의심 상황이에요'(`SUSPICIOUS`)로 응답하면 운영자 텔레그램으로 알립니다. 같은 이벤트에서는 한 번만 보냅니다(D-06, D-10, architecture.md 흐름 B 4번). 코드는 `notification/OperatorAlertService`이고, 응답 저장(`EventResponseService.respond`)이 응답을 저장한 뒤 부릅니다. API 명세는 바뀌지 않습니다(api-conventions 8.1, 서버 내부 작업).

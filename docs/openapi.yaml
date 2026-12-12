@@ -122,6 +122,85 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
 
+  /api/me/home:
+    get:
+      tags: [주민]
+      summary: U02 내 세대 현황
+      description: |
+        홈 화면에 필요한 값을 한 번에 돌려줍니다. 파라미터는 없습니다.
+        허용 역할: RESIDENT. 운영자나 세대가 없는 주민이 호출하면 `403 FORBIDDEN`입니다. 이 API는 아무것도 기록하지 않습니다(열람 기록은 U04).
+        이벤트 범위는 U03 목록과 같습니다. 로그인한 주민의 세대에 매핑된 세대 전용(PRIVATE) 영역만 보고 공용(COMMON) 영역은 넣지 않습니다(D-04).
+        - `unconfirmed_count`: 우리 세대가 응답하지 않았고(D-08) 오탐 신고도 없는 이벤트 수. 주의(CAUTION) 이벤트도 세며 열람 여부와는 관계없습니다. 다른 세대가 먼저 신고한 이벤트는 우리 세대가 응답할 수 없어서 세지 않습니다(U03 목록의 `confirmed: false` 수와 다를 수 있음)
+        - `recent_events`: U03 목록의 앞 2개와 같은 항목, 같은 순서
+        - `latest_review`: 오탐 신고가 있는 이벤트 중 판정 시각이 가장 늦은 것. U03 목록처럼 같은 영역의 다른 세대가 신고한 이벤트의 판정도 보입니다. 신고 없이 운영자가 판정한 이벤트는 넣지 않습니다(D-06). 판정 근거는 상세(U04)에서 봅니다
+        - `telegram`: `GET /api/me/telegram`과 같은 값
+      operationId: getMyHome
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 내 세대 현황
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyHome'
+              examples:
+                normal:
+                  summary: 이벤트와 검토 결과가 있음
+                  value:
+                    unit:
+                      unit_id: 2
+                      name: 201호
+                      building_id: 1
+                      building_name: 샘플빌라
+                    unconfirmed_count: 1
+                    recent_events:
+                      - event_id: 3a7d1c4b-9e2f-4a8b-b1c6-5d0e7f2a9b34
+                        started_at: '2026-11-03T22:14:05+09:00'
+                        zone_id: zone-201-door
+                        zone_name: 201호 현관
+                        level: SUSPECT
+                        action: INTRUSION_ATTEMPT
+                        viewed: false
+                        confirmed: false
+                        response: null
+                        report_status: null
+                        verdict: null
+                      - event_id: 8f1c2a7e-3b9d-4f4e-9a51-2c6d0e7b1a10
+                        started_at: '2026-11-02T18:05:12+09:00'
+                        zone_id: zone-201-door
+                        zone_name: 201호 현관
+                        level: SUSPECT
+                        action: INTRUSION_ATTEMPT
+                        viewed: true
+                        confirmed: true
+                        response: NORMAL
+                        report_status: REVIEWED
+                        verdict: FALSE_POSITIVE
+                    latest_review:
+                      event_id: 8f1c2a7e-3b9d-4f4e-9a51-2c6d0e7b1a10
+                      started_at: '2026-11-02T18:05:12+09:00'
+                      zone_name: 201호 현관
+                      verdict: FALSE_POSITIVE
+                      reviewed_at: '2026-11-03T09:05:00+09:00'
+                    telegram: { status: LINKED, linked_at: '2026-11-01T21:00:00+09:00', expires_at: null }
+                empty:
+                  summary: 이벤트가 없고 텔레그램 미연결
+                  value:
+                    unit:
+                      unit_id: 2
+                      name: 201호
+                      building_id: 1
+                      building_name: 샘플빌라
+                    unconfirmed_count: 0
+                    recent_events: []
+                    latest_review: null
+                    telegram: { status: NOT_LINKED, linked_at: null, expires_at: null }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
   /api/me/events:
     get:
       tags: [주민]
@@ -1727,6 +1806,76 @@ components:
               type: array
               items:
                 $ref: '#/components/schemas/MyEventSummary'
+
+    MyHome:
+      type: object
+      description: U02 내 세대 현황
+      required: [unit, unconfirmed_count, recent_events, latest_review, telegram]
+      properties:
+        unit:
+          type: object
+          description: 내 세대. `GET /api/me`의 `unit`과 같음
+          required: [unit_id, name, building_id, building_name]
+          properties:
+            unit_id:
+              type: integer
+              format: int64
+              examples: [2]
+            name:
+              type: string
+              examples: ["201호"]
+            building_id:
+              type: integer
+              format: int64
+              examples: [1]
+            building_name:
+              type: string
+              examples: ["샘플빌라"]
+        unconfirmed_count:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 우리 세대가 응답하지 않았고 오탐 신고도 없는 이벤트 수
+          examples: [1]
+        recent_events:
+          type: array
+          maxItems: 2
+          description: 최근 감지 순. 이벤트가 없으면 빈 배열
+          items:
+            $ref: '#/components/schemas/MyEventSummary'
+        latest_review:
+          description: 가장 최근에 판정된 오탐 신고 이벤트(판정 시각 기준). 없으면 `null`
+          oneOf:
+            - $ref: '#/components/schemas/MyLatestReview'
+            - type: 'null'
+        telegram:
+          $ref: '#/components/schemas/TelegramLinkStatus'
+
+    MyLatestReview:
+      type: object
+      description: U02 최근 운영자 검토 결과
+      required: [event_id, started_at, zone_name, verdict, reviewed_at]
+      properties:
+        event_id:
+          type: string
+          format: uuid
+          examples: ["8f1c2a7e-3b9d-4f4e-9a51-2c6d0e7b1a10"]
+        started_at:
+          type: string
+          format: date-time
+          description: 감지 시각
+          examples: ["2026-11-02T18:05:12+09:00"]
+        zone_name:
+          type: string
+          description: 위치 표시명
+          examples: ["201호 현관"]
+        verdict:
+          $ref: '#/components/schemas/Verdict'
+        reviewed_at:
+          type: string
+          format: date-time
+          description: 판정 시각
+          examples: ["2026-11-03T09:05:00+09:00"]
 
     TelegramLinkStatusValue:
       type: string

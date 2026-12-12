@@ -348,6 +348,11 @@
 | [Should] 클립 30일 삭제 대상 | `event idx_event_clip_retention (clip_deleted_at, clip_uploaded_at)` | BE-19 |
 | 주민 접근 권한 확인 | `zone_unit` PK `(zone_id, unit_id)` | 모든 주민 API |
 
+홈 현황(U02, BE-14)의 두 조회는 `schema-test.sh`에 없고 이벤트 30,000건에서 `EXPLAIN`으로 따로 확인했습니다. 새 인덱스는 만들지 않습니다.
+
+- 미확인 개수: `zone_unit (unit_id, zone_id)` → `event idx_event_zone_started`로 세대 이벤트만 읽고 응답·신고가 있는 것을 뺌
+- 최근 판정 1건: `operator_verdict`를 모두 읽은 뒤 신고·이벤트를 키로 찾음. 판정은 운영자가 한 건씩 남겨 행이 적음
+
 세대별 최근 이벤트:
 
 ```sql
@@ -415,6 +420,7 @@ ORDER BY v.created_at;
 
 | 버전 | 일자 | 내용 | 작성 |
 |---|---|---|---|
+| v0.17 | 2026-12-12 | BE-14 U02 홈 현황 반영: 4장에 미확인 개수·최근 판정 조회. 스키마 변경 없음 | 서호진 |
 | v0.16 | 2026-12-12 | BE-15 알림 등급 CHECK 반영: 3.13 `level`에 V3 CHECK(`ck_notification_level`, `RESIDENT_INTRUSION`이면 필수, `CAUTION`·`SUSPECT`만, 운영자 알림은 NULL 허용), CHECK 전에 빈 행을 이벤트 등급으로 채움, 소문자는 막지 않음 | 서호진 |
 | v0.15 | 2026-12-12 | BE-22 운영자 알림 24시간 기준 변경 반영: 3.13 24시간 정리에서 운영자 알림은 `created_at`부터 셈(주민 알림은 `started_at` 그대로), 운영자용 `last_error` 문구, BE-16 한계 삭제. 스키마 변경 없음 | 서호진 |
 | v0.14 | 2026-12-10 | BE-21 영역 수정 시 카메라 잠금 반영: 3.5 수신 상태 컬럼 8개는 엔티티로 쓰지 않음(`insertable`·`updatable = false`), 영역 생성·수정이 camera 행을 `FOR UPDATE`로 읽음. 스키마 변경 없음 | 남주연 |

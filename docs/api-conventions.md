@@ -224,7 +224,7 @@ ErrorResponse:
 | Must | U03 | `GET /api/me/events` | 내 세대 이벤트 목록·필터. 열람·응답·신고·검토 상태 포함 | BE-12 (#78) · 서호진 |
 | Should | 워커 | `POST /api/cameras/{camera_id}/heartbeat` | contracts 3.5 그대로. 카메라 끊김 알림의 입력 | BE-9 |
 | Should | U07 | `GET /api/me/settings`, `PATCH /api/me/settings` | 주의 알림 설정 (추가) | BE-14 (#90) |
-| Should | U02 | `GET /api/me/home` | 내 세대 현황(카메라 수신 상태, 미확인 수, 최근 이벤트) (추가) | 작업 명세 미배정 · 서호진 |
+| Should | U02 | `GET /api/me/home` | 내 세대 현황(건물·세대, 미확인 수, 최근 이벤트 2개, 최근 검토 결과, 텔레그램 연결 상태) (추가) | BE-14 (#90) |
 | Should | U04·A07 | 필드 `repeat_analysis` | 반복 이벤트 분석 결과 (아래 참고) | BE-11 |
 | Could | A02 | `GET /api/operator/dashboard` | 전체 현황(카메라 수신 상태, 미열람·검토 대기·미매핑 수) (추가) | 작업 명세 미배정 · 서호진 |
 | 선택 | 텔레그램 | `POST /api/telegram/webhook` | 텔레그램 서버가 호출. webhook으로 바꿀 때만 (아래 참고) (추가) | BE-9 |
@@ -265,7 +265,7 @@ ErrorResponse:
 
 화면에 보여 줄 상태는 DB 컬럼에서 계산해 enum 하나로 내려줍니다. FE가 여러 컬럼을 조합하지 않아도 되게 하기 위해서입니다.
 
-**카메라 수신 상태** (`connection_status`, U02·A02·A05)
+**카메라 수신 상태** (`connection_status`, A02·A05)
 
 위 줄부터 차례로 판단합니다. 한 번도 heartbeat가 없는 카메라도 `health_status` 기본값은 `NORMAL`이라 `NOT_CONNECTED`를 먼저 봐야 합니다.
 
@@ -277,7 +277,7 @@ ErrorResponse:
 
 마지막 수신 시각은 `last_frame_at`을 줍니다.
 
-**텔레그램 연결 상태** (`status`, U07 `GET /api/me/telegram`)
+**텔레그램 연결 상태** (`status`, U07 `GET /api/me/telegram`, U02 `GET /api/me/home`의 `telegram`)
 
 위 줄부터 차례로 판단합니다. "최근 코드"는 그 사용자의 `telegram_link_code` 중 가장 늦게 만든 것입니다.
 
@@ -308,7 +308,7 @@ ErrorResponse:
 - [x] A03 운영 상태는 화면에서 뺍니다(남주연 확인): `building` 테이블에 상태 컬럼이 없고 화면 정의서 v0.6도 '운영 상태 항목 제외'입니다. BE-8
 - [x] 오탐 신고 경로(남주연): `/report`로 분리. `NORMAL` 응답과 신고를 한 트랜잭션으로 저장하고 `/response`는 `SUSPICIOUS`·`UNSURE`만 받음. #55
 - [x] 내보내기 응답 형식(남주연): ZIP 하나(`events.json` 또는 `events.csv` + 학습 동의한 클립 `clips/<event_id>.mp4`). 필드 이름은 화면 정의서 8.1 기준. #55
-- [x] U02·A02 현황 API 담당(작업 명세 미배정): 카메라 수신 상태를 함께 보여 주므로 서호진 담당(10/23 BE 합의)
+- [x] U02·A02 현황 API 담당: 서호진(10/23 BE 합의). U02는 BE-14(#90)에서 구현하며 카메라 수신 상태는 끊김 판단이 없어 넣지 않고 텔레그램 연결 상태를 줌. A02는 작업 명세 미배정
 - [x] U03 목록 담당(BE-12, #78): 이벤트 수신(BE-4)의 영역–세대 매핑 조회를 그대로 쓸 수 있어 서호진 담당(10/23 BE 합의). A07(Should)은 BE-8에 두고 Must 완료 후 필요하면 담당을 다시 조정합니다. 작업 명세는 강원모가 반영
 - [ ] `repeat_analysis` 필드 모양과 결과 저장 위치(서호진, BE-11): #45에서 "반복 분석 결과 저장 위치는 BE-11에서 정함"으로 남겨 둠. Should라 Must 명세가 끝난 뒤 정하며 그 전까지 상세 응답에는 `null`로 둠
 - [x] 현재 응답·신고·검토 상태 계산(서호진·남주연): U03 목록과 상세가 같은 기준으로 `confirmed`·`report_status`(신고 없으면 `null`)를 줌. 현재 응답은 `user_response`에서 id가 가장 큰 행. U03·U04의 주민 응답은 그 세대 사용자들의 응답 중 가장 최근 행(세대 기준, tables.md 3.10). 주민에게는 신고한 이벤트의 판정만 보임(D-06). #55

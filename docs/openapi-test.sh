@@ -50,6 +50,7 @@ planned = [
     ("get",   "/api/me",                                "서호진 #49"),
     ("post",  "/api/events",                            "서호진 Must"),
     ("patch", "/api/events/{event_id}",                 "서호진 Must"),
+    ("get",   "/api/me/home",                           "서호진 Should (U02)"),
     ("get",   "/api/me/events",                         "서호진 Must (U03)"),
     ("post",  "/api/me/telegram",                       "서호진 Must (U07)"),
     ("get",   "/api/me/telegram",                       "서호진 Must (U07)"),
