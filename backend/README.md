@@ -389,7 +389,7 @@ docker compose logs -f --since 1m app | grep --line-buffered -E "알림 발송|�
 - **트랜잭션**: `onResponseSaved`는 `MANDATORY`라 트랜잭션 없이 부르면 예외입니다. 응답 저장이 실패하면 알림 행도 남지 않습니다.
 - 5분 재발송 제한(D-10)은 주민 알림 규칙이라 운영자 알림에는 적용하지 않습니다. 운영자 알림 행은 주민 알림의 5분 비교에도 들어가지 않습니다.
 - **24시간 정리 (BE-22)**: 운영자 알림은 감지 시각이 아니라 알림을 만든 시각(`created_at`, 응답을 저장한 때)부터 24시간을 셉니다. 주민은 신고 전까지 언제든 응답할 수 있어서, 감지 다음 날 들어온 '실제 의심' 응답도 운영자에게 갑니다. 만든 뒤 24시간이 넘도록 못 보내면 `FAILED`("응답 알림을 만든 뒤 24시간 안에 보내지 못함")이고, 이벤트당 1회라 다시 만들지 않습니다.
-- 테스트: `OperatorAlertDbTest`(만들기 규칙, 응답 저장을 거치는 흐름), `OperatorAlertDisabledDbTest`(설정이 비었을 때, 트랜잭션 밖 호출), `OperatorAlertConcurrencyDbTest`(동시 응답), `NotificationDispatchDbTest`(운영자 알림 발송), `NotificationMessageFormatterTest`(문구)
+- 테스트: `OperatorAlertDbTest`(만들기 규칙, 응답 저장을 거치는 흐름), `OperatorAlertDisabledDbTest`(설정이 비었을 때, 트랜잭션 밖 호출), `OperatorAlertConcurrencyDbTest`(동시 응답), `NotificationDispatchDbTest`(운영자 알림 발송), `OperatorAlertFlowDbTest`(감지 25시간 뒤 응답부터 발송까지의 흐름), `NotificationMessageFormatterTest`(문구)
 
 문서에 근거가 없어 이 작업에서 정한 규칙 (결정 문서·화면 명세에 없음):
 
