@@ -419,7 +419,7 @@ def replay_zone(rows, cfg, override, log):
 
 
 def load_frames(path, video, zone_id):
-    """--replay-frames: rescore_poses.py features_frames.csv → [(t, 영역 id, 문 앞)] (영역은 windows.csv의 영역)"""
+    """--replay-frames: rescore_poses.py features_frames.csv → [(t, 영역 id, 문 앞)] (영역은 재생 영역, --replay-zone 반영)"""
     stem = os.path.splitext(video)[0]
     out = []
     with open(path, newline="", encoding="utf-8-sig") as f:
