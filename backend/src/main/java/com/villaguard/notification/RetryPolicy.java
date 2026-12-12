@@ -15,7 +15,7 @@ import com.villaguard.telegram.TelegramApiException;
  * <li>설정 문제(401·404): 1분 쉰다. 토큰을 고치면 쌓인 알림이 늦게라도 나간다(D-10 v2.13)</li>
  * <li>최종 실패(400·403 봇 차단 등): 그 알림만 FAILED. 403이어도 연결은 자동으로 해제하지 않는다</li>
  * </ul>
- * 시도 횟수로 FAILED가 되는 규칙은 없다. 오래 못 보낸 알림은 발송 직전 확인에서 24시간 기준으로 정리한다(NotificationSendService).
+ * 시도 횟수로 FAILED가 되는 규칙은 없다. 오래 못 보낸 알림은 발송 직전 확인에서 24시간 기준(주민 알림은 감지 시각, 운영자 알림은 만든 시각부터)으로 정리한다(NotificationSendService).
  */
 public final class RetryPolicy {
 

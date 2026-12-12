@@ -175,6 +175,37 @@ class BackendUpgradeTest(unittest.TestCase):
         self.assertEqual(self.state.notifications, [ev["event_id"]])
         self.assertTrue(all(st < 400 for _, _, st, _ in self.state.log))
 
+    def test_replay_zone_frames_caution_upgrade(self):
+        """녹화 흐름(#105): windows.csv 영역(com5-P1-door) → 카메라 영역으로 바꾼 뒤 프레임 체류 → CAUTION → 상향"""
+        rows = synth_rows("demo.mp4", 70, [(25, 40)], zone="com5-P1-door")
+        wpath = os.path.join(self.tmp, "windows.csv")
+        write_windows(wpath, rows)
+        fpath = os.path.join(self.tmp, "features_frames.csv")
+        with open(fpath, "w", encoding="utf-8") as f:
+            f.write("video,t,present,in_zone,door_zone\n")
+            for t, _, d in frames(45, lambda t: True):
+                f.write(f"demo.mp4,{t},1,1,{int(d)}\n")
+        settings = os.path.join(self.tmp, "settings.yaml")
+        import yaml
+        with open(os.path.join(INF, "settings.yaml"), encoding="utf-8") as f:
+            s = yaml.safe_load(f)
+        s["alarm"]["caution_sec"] = 10
+        with open(settings, "w", encoding="utf-8") as f:
+            yaml.safe_dump(s, f, allow_unicode=True)
+        os.environ["WORKER_API_KEY"] = KEY
+        sink = worker.main(["--backend", self.base, "--camera-id", CAM, "--fast", "--no-heartbeat",
+                            "--settings", settings, "--replay-windows", wpath, "--replay-video", "demo.mp4",
+                            "--replay-frames", fpath, "--out", os.path.join(self.tmp, "out"),
+                            "--outbox", os.path.join(self.tmp, "outbox"),
+                            "--start-at", "2026-12-07T10:00:00+09:00"])
+        self.assertEqual((sink.n_open, sink.n_upgrade, sink.n_close), (1, 1, 1))
+        (ev,) = self.state.events.values()
+        self.assertEqual(ev["zone_id"], ZONE)
+        self.assertEqual((ev["level"], ev["action"], ev["status"]), ("SUSPECT", "INTRUSION_ATTEMPT", "ENDED"))
+        self.assertEqual(ev["patches"][0]["level"], "SUSPECT")
+        self.assertEqual(self.state.notifications, [ev["event_id"]])
+        self.assertTrue(all(st < 400 for _, _, st, _ in self.state.log))
+
 
 if __name__ == "__main__":
     unittest.main()
