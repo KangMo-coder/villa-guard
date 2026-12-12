@@ -319,6 +319,7 @@ cp -r ~/dist-new/. ~/villa-guard/web/
 rm -rf ~/dist-new
 ```
 
+- `<작업>`은 배포마다 다른 이름을 씁니다. 같은 이름 폴더가 이미 있으면 그 안에 `web/`이 하나 더 생겨 백업이 섞입니다.
 - `rm -rf ~/villa-guard/web/*`를 쓰지 않는 것은 `web/admin/`(운영자 웹, 6.3)까지 지우지 않기 위해서입니다.
 - `web/`은 nginx 컨테이너에 폴더째 연결(`./web:/usr/share/nginx/html:ro`)되어 있어 nginx를 다시 시작하지 않아도 바로 반영됩니다.
 - 레포의 `infra/deploy/web/index.html`(선배포용)은 바꾸지 않습니다. 서버 `web/`만 교체합니다.
@@ -358,7 +359,7 @@ scp -i ~/.ssh/villa-guard-key.pem -r D:\dev\villa-guard\frontend\admin\dist ubun
 서버에서
 
 ```bash
-cp -a ~/villa-guard/web ~/web-before-<작업>   # 6.2와 함께 올리면 백업은 한 번만
+cp -a ~/villa-guard/web ~/web-before-<작업>   # 6.2와 함께 올리면 백업은 한 번만, 이름은 6.2와 같은 규칙
 mkdir -p ~/villa-guard/web/admin
 rm -rf ~/villa-guard/web/admin/*      # 예전 운영자 index.html·assets 지우기
 cp -r ~/dist-admin/. ~/villa-guard/web/admin/
@@ -457,7 +458,7 @@ docker run --rm --network host amazon/aws-cli s3api head-object --bucket "$B" --
 
 | 항목 | 결과 |
 |---|---|
-| 배포 기준 | 주민 웹만 main ba21d5c(U07 스위치 #115). 앱 jar는 2026-12-11 배포 그대로(8.2) |
+| 배포 기준 | 주민 웹만 main ba21d5c(#115 포함). 앱 jar는 2026-12-11 배포 그대로(8.2) |
 | 백업 | `~/web-before-u07` (6.2) |
 | 알림 목록 페이지 넘기기 | 알림이 4건뿐이라 `manual-test` CAUTION 이벤트 20건을 넣어 확인하고 삭제. 스위치가 꺼져 있어 알림은 가지 않음 |
 | U07 스위치 | 설정 화면 "주의 알림도 받기". 켜고 새로고침해도 켜짐 유지 |
