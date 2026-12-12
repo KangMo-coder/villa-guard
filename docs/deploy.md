@@ -1,6 +1,6 @@
 # 배포 가이드 (BE-5)
 
-> 상태: 실제 백엔드 1차 배포 완료 (2026-11-11, main 기준). 2026-11-13 BE-10·FE-5를 넣어 다시 배포하고 프론트 빌드를 올림(8.8). 2026-11-20 운영자 웹을 올리고 1차 통합을 진행함(8.7). 2026-12-12 주민 웹(U07)까지 반영(8.1).
+> 상태: 실제 백엔드 1차 배포 완료 (2026-11-11, main 기준). 2026-11-13 BE-10·FE-5를 넣어 다시 배포하고 프론트 빌드를 올림(8.9). 2026-11-20 운영자 웹을 올리고 1차 통합을 진행함(8.8). 2026-12-12 주민 웹(U07)까지 반영(8.2). 2026-12-13 앱 jar에 BE-22·BE-15(V3)·BE-14(U02 API)를 반영(8.1).
 > 이 문서에는 IP, RDS 엔드포인트, 버킷 이름, 계정 ID, IAM 사용자 이름, 비밀번호, 비밀번호 해시, VPC 대역을 적지 않습니다. `<서버 IP>`처럼 자리만 표시합니다.
 
 ## 1. 목적과 범위
@@ -249,11 +249,28 @@ docker run --rm -it mysql:8.4 mysql -h <RDS 엔드포인트> -u villa_app -p vil
 
 서버에 이미 `~/villa-guard`가 있으므로 `scp -r`로 폴더를 다시 올리지 않고 바뀐 파일만 올립니다.
 
+올리기 전에 서버에서 시작 시각을 적어 두고 지금 jar를 백업합니다. 시작 시각은 RDS 시점 복원이 필요할 때 기준이 됩니다.
+
+```bash
+TZ=Asia/Seoul date
+cd ~/villa-guard
+cp app.jar app.jar.before-<작업>   # 되돌릴 때 씀
+```
+
+- `<작업>`은 배포마다 다른 이름을 씁니다(예: be15). 같은 이름을 다시 쓰면 앞 백업을 덮어씁니다.
+
+마이그레이션이 있는 배포는 배포 DB에서 backend/README "스키마 변경 (Flyway)" 절의 확인 SELECT를 먼저 실행하고(V3 기준이라 다음 마이그레이션 때는 그 파일에 맞게 바꿈), 보내지 않은 알림이 있는지 봅니다. `PENDING`이 있으면 다시 시작한 뒤 발송될 수 있습니다.
+
+```sql
+SELECT id, type, level, created_at FROM notification WHERE status = 'PENDING';
+```
+
 ```powershell
 # backend에서 (main 최신 기준). -plain jar는 만들지 않음
 ./gradlew test
 ./gradlew bootJar
 copy build\libs\villa-guard-0.0.1-SNAPSHOT.jar ..\infra\deploy\app.jar
+(Get-FileHash ..\infra\deploy\app.jar -Algorithm SHA256).Hash
 scp -i ~/.ssh/villa-guard-key.pem D:\dev\villa-guard\infra\deploy\app.jar ubuntu@<서버 IP>:~/villa-guard/
 # .env.example이 바뀐 경우만
 scp -i ~/.ssh/villa-guard-key.pem D:\dev\villa-guard\infra\deploy\.env.example ubuntu@<서버 IP>:~/villa-guard/
@@ -263,14 +280,17 @@ scp -i ~/.ssh/villa-guard-key.pem D:\dev\villa-guard\infra\deploy\nginx.conf ubu
 
 ```bash
 cd ~/villa-guard
+sha256sum app.jar                # 내 PC의 Get-FileHash 값과 같은지 보고(대소문자는 무시) 다음 줄 실행
 docker compose up -d --build app
 docker compose logs -f app       # 오류 없는지 보고 Ctrl+C
+docker compose logs --since 5m app | grep -E "Migrating schema|Successfully applied|텔레그램|Started|ERROR"   # 시작 확인
 ```
 
 - `.env.example`에 새 키가 생겼으면 `.env`에 옮겨 적고 `sed -i 's/\r$//' .env`를 한 번 더 실행합니다.
 - 환경 변수(`.env`)만 바꿨으면 `docker compose up -d --force-recreate app`으로 컨테이너를 다시 만듭니다.
 - `nginx.conf`를 바꿨으면 올린 뒤 `docker compose restart nginx`로 설정을 다시 읽게 하고(`web/`과 달리 바로 반영되지 않음), `docker compose logs nginx`에 오류가 없는지 확인합니다.
 - 운영자 웹(6.3)을 먼저 `web/admin/`에 올린 뒤 `nginx.conf`를 올리고 nginx를 다시 시작합니다. 반대로 하면 그 사이 `/admin/`이 500이 납니다.
+- 앱은 떴는데(`Started` 로그) `/health`만 502면 `docker compose restart nginx`를 실행합니다.
 
 ### 6.1 텔레그램 붙이기
 
@@ -454,18 +474,39 @@ docker run --rm --network host amazon/aws-cli s3api head-object --bucket "$B" --
 
 ## 8. 배포 확인 기록
 
-### 8.1 주민 웹 다시 배포: U07 스위치 (2026-12-12, main ba21d5c)
+### 8.1 다시 배포: BE-22·BE-15(V3)·BE-14 U02 (2026-12-13, main 7a6310a)
 
 | 항목 | 결과 |
 |---|---|
-| 배포 기준 | 주민 웹만 main ba21d5c(#115 포함). 앱 jar는 2026-12-11 배포 그대로(8.2) |
+| 배포 기준 | main 7a6310a: BE-22 #118, BE-15 #119, BE-14 #120. 앱 jar만 바꿈. 주민 웹은 2026-12-12(8.2), 운영자 웹은 2026-12-11(8.3) 배포 그대로 |
+| 테스트 | 706개, 실패·skipped 0 |
+| 미리 확인 (2026-12-12) | 로컬 V3 실험에 쓴 jar와 서버 jar의 SHA-256이 같음. 서버 `.env`의 Flyway 설정은 `SPRING_FLYWAY_ENABLED`뿐(나머지는 기본값). RDS 자동 백업 보존 1일, 최근 복원 가능 시간과 시점 복원 화면 확인(실제 복원은 새 DB가 생겨 하지 않음) |
+| 배포 전 확인 | 시작 시각 2026-12-12 23:59. MySQL 8.4.11, Flyway V2까지 모두 성공, `CAUTION`·`SUSPECT`가 아닌 `level` 0건, `PENDING` 알림 없음, `manual-test` 이벤트 0건 |
+| 백업 | `app.jar.before-be15` |
+| jar | 내 PC와 서버의 SHA-256이 같은 것을 보고 다시 시작 |
+| Flyway | V3 "notification level check" 적용(0.557초) |
+| 시작 | 로그 "텔레그램 HTTP 클라이언트 (HTTP/1.1, 연결 5초, 발송 10초, polling 35초)", "텔레그램 polling 시작", `Started`. `/health` 200 |
+| DB | `flyway_schema_history` V3 success, `ck_notification_level` enforced YES, `level`이 빈 주민 알림 0건 |
+| 홈 API | 주민 토큰으로 `GET /api/me/home` 정상(다섯 항목). `telegram` 값이 `GET /api/me/telegram`과 같음 |
+| 알림 흐름 | SUSPECT 이벤트 → 주민 알림 → 응답 전 `unconfirmed_count` 1 → '실제 의심 상황이에요' 응답 → 운영자 알림 → `unconfirmed_count` 0 |
+| 운영자 알림 24시간 기준 (BE-22) | 25시간 전 감지 이벤트의 주민 알림은 `FAILED`("감지 후 24시간 안에 보내지 못함", attempt 0). '실제 의심' 응답 뒤 운영자 알림만 발송되고 감지 시각에 날짜가 붙음 |
+| 푸시 | 휴대폰이나 PC에서 텔레그램을 보고 있으면 배너 없이 숫자만 뜸. 앱을 닫고 잠그면 진동과 함께 도착(서버 발송 뒤 약 15초) |
+| 정리 | `manual-test` 이벤트 3건과 관련 행 삭제(`user_response` 2, `event_view` 1, `notification` 5) (7.1) |
+
+- 메모리는 이번에 재지 않았습니다.
+
+### 8.2 주민 웹 다시 배포: U07 스위치 (2026-12-12, main ba21d5c)
+
+| 항목 | 결과 |
+|---|---|
+| 배포 기준 | 주민 웹만 main ba21d5c(#115 포함). 앱 jar는 2026-12-11 배포 그대로(8.3) |
 | 백업 | `~/web-before-u07` (6.2) |
 | 알림 목록 페이지 넘기기 | 알림이 4건뿐이라 `manual-test` CAUTION 이벤트 20건을 넣어 확인하고 삭제. 스위치가 꺼져 있어 알림은 가지 않음 |
 | U07 스위치 | 설정 화면 "주의 알림도 받기". 켜고 새로고침해도 켜짐 유지 |
 | 주의 알림 | 켠 상태에서 CAUTION 이벤트 → 텔레그램 주의 알림 도착 |
 | 정리 | 확인 뒤 스위치를 끄고 테스트 이벤트 삭제(7.1) |
 
-### 8.2 다시 배포: BE-18·BE-20·BE-21과 주민·운영자 웹 (2026-12-11, main 8b8d357)
+### 8.3 다시 배포: BE-18·BE-20·BE-21과 주민·운영자 웹 (2026-12-11, main 8b8d357)
 
 | 항목 | 결과 |
 |---|---|
@@ -481,7 +522,7 @@ docker run --rm --network host amazon/aws-cli s3api head-object --bucket "$B" --
 | 메모리 | app 437.9MiB (상한 768MiB) |
 | 정리 | `app.jar.before-be16` 삭제 |
 
-### 8.3 새벽 배포: U07·BE-16·BE-19 (2026-12-10, main 1110add)
+### 8.4 새벽 배포: U07·BE-16·BE-19 (2026-12-10, main 1110add)
 
 | 항목 | 결과 |
 |---|---|
@@ -496,9 +537,9 @@ docker run --rm --network host amazon/aws-cli s3api head-object --bucket "$B" --
 | 운영자 알림 | 주민 `SUSPICIOUS` 응답 → 운영자 알림. 응답을 바꿨다가 다시 `SUSPICIOUS`로 보내도 추가 알림 없음. 링크로 운영자 웹 첫 화면 |
 | 메모리 | app 472.5MiB |
 
-- 확인 중 텔레그램 연결이 막혀 약 20분 동안 발송·polling이 실패했습니다. 앱을 다시 시작하자 풀렸고, 재시작 뒤 이미 도착했던 운영자 알림이 한 번 더 갔습니다. 원인은 HTTP/2 연결이 풀에 남는 문제였고 BE-20(#110·#111)에서 고쳤습니다(8.2).
+- 확인 중 텔레그램 연결이 막혀 약 20분 동안 발송·polling이 실패했습니다. 앱을 다시 시작하자 풀렸고, 재시작 뒤 이미 도착했던 운영자 알림이 한 번 더 갔습니다. 원인은 HTTP/2 연결이 풀에 남는 문제였고 BE-20(#110·#111)에서 고쳤습니다(8.3).
 
-### 8.4 등급 상향 테스트 (2026-12-05, 앱 jar는 2026-12-02 배포 그대로)
+### 8.5 등급 상향 테스트 (2026-12-05, 앱 jar는 2026-12-02 배포 그대로)
 
 | 항목 | 결과 |
 |---|---|
@@ -511,7 +552,7 @@ docker run --rm --network host amazon/aws-cli s3api head-object --bucket "$B" --
 | 메모리 | app 513.6MiB |
 | 정리 | `manual-test` 데이터 삭제(7.1) |
 
-### 8.5 BE-13 등급 상향 배포 (2026-12-02, main 00135e3)
+### 8.6 BE-13 등급 상향 배포 (2026-12-02, main 00135e3)
 
 | 항목 | 결과 |
 |---|---|
@@ -526,18 +567,18 @@ docker run --rm --network host amazon/aws-cli s3api head-object --bucket "$B" --
 | 알림 링크 | 휴대폰 링크로 상세 열람 |
 | 정리 | `manual-test` 이벤트 2건과 관련 행 삭제(7.1) |
 
-### 8.6 Must 시연 미팅 (2026-12-01)
+### 8.7 Must 시연 미팅 (2026-12-01)
 
 | 항목 | 결과 |
 |---|---|
 | 역할 | 운영자·주민 계정을 휴대폰 두 대로 나눠 확인 |
 | 메모리 | app 483.7MiB / 768MiB, 서버 available 1.0GiB, 스왑 0 |
 
-### 8.7 운영자 웹 배포와 1차 통합 (2026-11-20)
+### 8.8 운영자 웹 배포와 1차 통합 (2026-11-20)
 
 | 항목 | 결과 |
 |---|---|
-| 배포 기준 | 운영자 웹·`nginx.conf`는 main f78195b, 앱 jar는 2026-11-13 배포 그대로(8.8) |
+| 배포 기준 | 운영자 웹·`nginx.conf`는 main f78195b, 앱 jar는 2026-11-13 배포 그대로(8.9) |
 | 운영자 웹 | 새벽에 6.3 순서대로 올림(`web/admin/`에 먼저 올린 뒤 `nginx.conf` 올리고 nginx 다시 시작) |
 | `/admin/` | 운영자 로그인 화면 표시. 그때는 이벤트가 없어 목록이 빈 상태 |
 | 1차 통합 흐름 | 워커 → 이벤트 수신 → 텔레그램 알림 → 주민 웹 상세·응답·신고 → 운영자 판정까지 막힌 단계 없음 |
@@ -548,9 +589,9 @@ docker run --rm --network host amazon/aws-cli s3api head-object --bucket "$B" --
 | 메모리 | 재지 못함 (아래) |
 | 그 밖 | 같은 날 낮에 인스턴스가 꺼져 있어 다시 켬, 원인 확인 중 |
 
-- 메모리는 이번에 재지 못했습니다. 다음 시연 때 `docker stats --no-stream`과 `free -h`로 재고, app이 650MiB를 넘으면 `docker-compose.yml`의 메모리 상한을 조정합니다(8.8 기준).
+- 메모리는 이번에 재지 못했습니다. 다음 시연 때 `docker stats --no-stream`과 `free -h`로 재고, app이 650MiB를 넘으면 `docker-compose.yml`의 메모리 상한을 조정합니다(8.9 기준).
 
-### 8.8 다시 배포 (2026-11-13, main d4a7acc: BE-10·FE-5)
+### 8.9 다시 배포 (2026-11-13, main d4a7acc: BE-10·FE-5)
 
 | 항목 | 결과 |
 |---|---|
@@ -574,7 +615,7 @@ docker run --rm --network host amazon/aws-cli s3api head-object --bucket "$B" --
 - 서버 전체는 약 1GiB 여유가 있고, 먼저 걸리는 것은 app 컨테이너 상한(768MiB)입니다. 리허설 중 `docker stats`로 보고 650MiB를 넘으면 `docker-compose.yml` 상한을 1GiB로 올립니다.
 - 클립 확인 (2026-11-14): 15초 720p H.264 mp4(약 10MB) 업로드 201, 휴대폰 U04에서 재생. 업로드 뒤 app 426MiB/768MiB, 서버 used 855MiB·available 1.0GiB, 스왑 0. 확인한 이벤트와 S3 클립은 7.1 방법으로 지움.
 
-### 8.9 실제 백엔드 1차 배포 (2026-11-11, main 기준)
+### 8.10 실제 백엔드 1차 배포 (2026-11-11, main 기준)
 
 | 항목 | 결과 |
 |---|---|
@@ -588,7 +629,7 @@ docker run --rm --network host amazon/aws-cli s3api head-object --bucket "$B" --
 | 알림 발송 | 워커 키로 수동 이벤트 1건(`zone-201-door`, `model_version` `manual-test`) → 휴대폰에 "침입 의심 감지", "N분 전"이 발송 시각 기준으로 맞게 표시 |
 | 알림 링크 | 프론트 빌드 전이라 선배포용 페이지가 열리고 401로 "DB 연결에 문제"가 보임 (4장 `web/index.html`과 같은 이유) |
 
-- 위 테스트 이벤트는 배포 DB에 남아 있어 `resident201`의 이벤트 목록(U03)에 보입니다. (2026-11-13 삭제, 8.8)
+- 위 테스트 이벤트는 배포 DB에 남아 있어 `resident201`의 이벤트 목록(U03)에 보입니다. (2026-11-13 삭제, 8.9)
 
 메모리 (실제 백엔드, 요청 없는 상태, 텔레그램 꺼짐)
 
@@ -601,7 +642,7 @@ docker run --rm --network host amazon/aws-cli s3api head-object --bucket "$B" --
 
 - app이 650MiB를 넘으면 `docker-compose.yml`의 메모리 상한을 1GiB로 올리는 것을 검토합니다.
 
-### 8.10 선배포 확인 기록 (2026-10-30)
+### 8.11 선배포 확인 기록 (2026-10-30)
 
 | 항목 | 결과 |
 |---|---|
@@ -648,9 +689,11 @@ docker run --rm --network host amazon/aws-cli s3api head-object --bucket "$B" --
 - [x] 프론트 빌드(FE-5)를 `web/`에 올려 선배포용 index.html 교체
 - [x] BE-10(U04·응답·신고)·FE-5 머지 뒤 다시 배포, 텔레그램 켠 상태로 메모리 재측정
 - [ ] 필요하면 `/api/operator/export`에만 `proxy_buffering off`
-- [x] 리허설 때 워커 클립 업로드 201·재생 확인 (앱 경로는 2026-11-14 수동 업로드로 확인(8.8), 워커 업로드는 2026-11-20 1차 통합에서 확인(8.7))
+- [x] 리허설 때 워커 클립 업로드 201·재생 확인 (앱 경로는 2026-11-14 수동 업로드로 확인(8.9), 워커 업로드는 2026-11-20 1차 통합에서 확인(8.8))
 - [x] 운영자 웹(#87) 배포 뒤 `/admin/`에서 `operator01` 로그인·판정 확인
-- [x] 다음 시연 때 `docker stats --no-stream`·`free -h`로 메모리 재측정 (app 650MiB 넘으면 `docker-compose.yml` 상한 1GiB로, 8.8·8.9). 2026-12-01~12-11에 네 번 재서 모두 650MiB 아래(8.6·8.4·8.3·8.2)
+- [x] 다음 시연 때 `docker stats --no-stream`·`free -h`로 메모리 재측정 (app 650MiB 넘으면 `docker-compose.yml` 상한 1GiB로, 8.9·8.10). 2026-12-01~12-11에 네 번 재서 모두 650MiB 아래(8.7·8.5·8.4·8.3)
 - [ ] 최종 발표도 녹화 영상으로 하기로 해서 자동 정지 예외는 필요 없음. 녹화하는 날 서버가 켜져 있으면 되므로 녹화 1시간 전에 켜고 `/health` 확인 (D-14)
-- [ ] 녹화 전 실제 워커로 heartbeat 204·`cam-01` `last_heartbeat_at` 갱신 확인 (8.2)
+- [ ] 녹화 전 실제 워커로 heartbeat 204·`cam-01` `last_heartbeat_at` 갱신 확인 (8.3)
 - [ ] 2026-11-20 낮 인스턴스 정지 원인 확인 (EC2 콘솔 상태 전환 사유)
+- [ ] 녹화 때 휴대폰·PC에서 텔레그램을 닫아 두고 잠금 화면 푸시 확인 (8.1)
+- [ ] 주민 웹 U02 홈 화면은 홈 화면 PR이 머지된 뒤 배포 예정. 기록은 그때 8장에 추가
