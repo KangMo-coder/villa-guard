@@ -279,12 +279,12 @@ contracts 1.2·api-conventions 4장: API 시각은 ISO 8601 한국 시간 초 �
 
 ### 발송 작업자
 
-- `NotificationDispatcher`가 1초마다 `PENDING`이고 보낼 시각이 된 알림을 최대 20개 가져와 보냅니다. 주민 알림(`RESIDENT_INTRUSION`)과 운영자 실제 의심 응답 알림(`OPERATOR_SUSPICIOUS`, BE-16, 아래 "운영자 알림" 절)이고, 카메라 중단·복구 알림은 아직 가져가지 않습니다. 오래된 `PENDING`도 보냅니다(D-10 v2.13). 이벤트 감지 시각(`started_at`)부터 24시간이 넘은 것만 보내지 않고 `FAILED`로 정리합니다(D-10 v2.14). 텔레그램이 꺼져 있으면 만들지 않고, 테스트는 `app.telegram.dispatcher-enabled: false`로 끕니다.
+- `NotificationDispatcher`가 1초마다 `PENDING`이고 보낼 시각이 된 알림을 최대 20개 가져와 보냅니다. 주민 알림(`RESIDENT_INTRUSION`)과 운영자 실제 의심 응답 알림(`OPERATOR_SUSPICIOUS`, BE-16, 아래 "운영자 알림" 절)이고, 카메라 중단·복구 알림은 아직 가져가지 않습니다. 오래된 `PENDING`도 보냅니다(D-10 v2.13). 24시간이 넘은 것만 보내지 않고 `FAILED`로 정리합니다(D-10). 주민 알림은 이벤트 감지 시각(`started_at`), 운영자 알림은 알림을 만든 시각(`created_at`)부터 셉니다. 텔레그램이 꺼져 있으면 만들지 않고, 테스트는 `app.telegram.dispatcher-enabled: false`로 끕니다.
 
 | 단계 | 트랜잭션 (READ COMMITTED) | 내용 |
 |---|---|---|
 | 가져오기 | `SELECT ... FOR UPDATE SKIP LOCKED LIMIT 20` → `next_attempt_at` = 지금 + 2분(예약) → 커밋 | 다른 작업자가 잠근 행은 건너뜀. 예약한 행은 2분 동안 다시 안 잡힘 |
-| 발송 직전 확인 | 행마다. 이벤트 `started_at`과, 주민 알림이면 `users.telegram_chat_id`를 다시 읽음 | 감지 후 24시간이 넘었으면 `FAILED`("감지 후 24시간 안에 보내지 못함", 운영자 알림도 같음). 주민 알림은 해제(NULL)면 `FAILED`("텔레그램 연결 해제됨"), 바뀌었으면 행의 `chat_id`를 현재 값으로. 운영자 알림은 행의 `chat_id`(만들 때의 설정값)로 보냄. `FAILED`는 보내지 않았으므로 `attempt_count`는 그대로 |
+| 발송 직전 확인 | 행마다. 주민 알림이면 이벤트 `started_at`과 `users.telegram_chat_id`, 운영자 알림이면 행의 `created_at`을 다시 읽음 | 주민 알림은 감지 후 24시간이 넘었으면 `FAILED`("감지 후 24시간 안에 보내지 못함"), 운영자 알림은 만든 뒤 24시간이 넘었으면 `FAILED`("응답 알림을 만든 뒤 24시간 안에 보내지 못함"). 주민 알림은 해제(NULL)면 `FAILED`("텔레그램 연결 해제됨"), 바뀌었으면 행의 `chat_id`를 현재 값으로. 운영자 알림은 행의 `chat_id`(만들 때의 설정값)로 보냄. `FAILED`는 보내지 않았으므로 `attempt_count`는 그대로 |
 | 보내기 | 트랜잭션 밖 | 문구는 보내기 직전 시각으로 만듦. 50ms 간격, 같은 채팅은 1초 간격 |
 | 결과 기록 | 행마다. `PENDING`이고 `next_attempt_at` = 예약 시각인 행만 | 예약이 풀려 다른 작업자가 다시 잡은 행이면 0행이라 덮어쓰지 않음 |
 
@@ -305,7 +305,7 @@ contracts 1.2·api-conventions 4장: API 시각은 ISO 8601 한국 시간 초 �
 - `sendMessage`는 요청 시간 제한 10초를 씁니다(polling `getUpdates`는 35초, 아래 "연결 끊김 복구와 로그" 절). 텔레그램이 메시지를 이미 받았는데 응답이 늦어 시간 초과가 나면 일시적 실패로 보고 다시 보내므로, **재시도 때 같은 알림이 한 번 더 갈 수 있습니다**.
 - 발송 직전 확인과 실제 발송 사이에 주민이 연결을 해제하면, 그 알림 한 건은 **이전 chat으로 갈 수 있습니다**.
 - CAUTION 알림을 받을지(`caution_alert_enabled`)는 **알림 작업을 만든 시점(이벤트 수신 때)** 기준입니다. 그 뒤에 설정을 끄더라도 이미 만든 알림은 보냅니다.
-- 감지 시각부터 24시간이 넘도록 못 보낸 알림은 보내지 않습니다(장애가 그만큼 길었거나 워커 장애로 이벤트가 늦게 도착한 경우, D-10 v2.14). 24시간은 `NotificationSendService.STALE_AFTER` 상수입니다. 못 보낸 알림 건수 안내는 Should로 남겨 둡니다.
+- 감지 시각부터 24시간이 넘도록 못 보낸 주민 알림은 보내지 않습니다(장애가 그만큼 길었거나 워커 장애로 이벤트가 늦게 도착한 경우, D-10). 운영자 알림은 만든 시각부터 24시간입니다(BE-22). 24시간은 `NotificationSendService.STALE_AFTER` 상수입니다. 못 보낸 알림 건수 안내는 범위에서 빼고 보고서에 한계로 남깁니다 (D-10).
 - 알림 제목은 알림 행을 만든 시점의 등급(`notification.level`, V2)으로 정합니다. 그래서 상향 전에 만든 CAUTION 알림이 상향 뒤에 나가도 '주의 상황 감지'입니다. `notification.level`이 NULL인 행(V2를 모르는 이전 버전 앱이 만든 행)은 이벤트 등급(`event.level`)을 씁니다. 5분 재발송 제한도 같은 규칙으로 비교합니다. 행동 줄은 이벤트의 지금 `action`이라 상향 뒤에 나가는 CAUTION 알림에는 바뀐 행동이 보입니다.
 
 ### 연결 끊김 복구와 로그 (BE-20)
@@ -382,13 +382,14 @@ docker compose logs -f --since 1m app | grep --line-buffered -E "알림 발송|�
 | 단계 | 내용 |
 |---|---|
 | 만들기 | 응답 저장과 같은 트랜잭션에서 `notification` 행(`OPERATOR_SUSPICIOUS`, PENDING)을 만듦. `recipient_user_id`·`level`은 NULL, `dedup_key`는 `OPERATOR_SUSPICIOUS:<event_id>` (tables.md 3.13) |
-| 보내기 | 주민 알림과 같은 발송 작업자(위 "발송 작업자" 절). 재시도·장애 시 쉬기·같은 채팅 1초 간격·24시간 정리가 같음 |
+| 보내기 | 주민 알림과 같은 발송 작업자(위 "발송 작업자" 절). 재시도·장애 시 쉬기·같은 채팅 1초 간격이 같음. 24시간 정리는 만든 시각부터 셈(아래) |
 
 - **언제 만드나**: 저장한 응답이 `SUSPICIOUS`일 때만입니다. 처음이든 '잘 모르겠어요'에서 바꿨든 같습니다. 같은 이벤트에 운영자 알림 행이 이미 있으면 만들지 않으므로, `SUSPICIOUS` → `UNSURE` → `SUSPICIOUS`, 같은 세대 다른 사용자, 다른 세대의 응답도 모두 1회입니다. 오탐 신고(NORMAL)와 신고 뒤 응답(409)은 만들지 않습니다.
 - **동시 응답**: 응답 저장은 이벤트 행을 먼저 잠급니다(`SELECT ... FOR UPDATE`). 잠금을 기다린 요청은 앞 요청이 커밋한 알림 행을 보고 만들지 않습니다. 그래서 유니크 위반을 잡지 않고 행이 있는지 먼저 확인합니다. 키가 겹쳐 응답 저장이 롤백되는 일이 없습니다(tables.md 3.13).
 - **트랜잭션**: `onResponseSaved`는 `MANDATORY`라 트랜잭션 없이 부르면 예외입니다. 응답 저장이 실패하면 알림 행도 남지 않습니다.
 - 5분 재발송 제한(D-10)은 주민 알림 규칙이라 운영자 알림에는 적용하지 않습니다. 운영자 알림 행은 주민 알림의 5분 비교에도 들어가지 않습니다.
-- 테스트: `OperatorAlertDbTest`(만들기 규칙, 응답 저장을 거치는 흐름), `OperatorAlertDisabledDbTest`(설정이 비었을 때, 트랜잭션 밖 호출), `OperatorAlertConcurrencyDbTest`(동시 응답), `NotificationDispatchDbTest`(운영자 알림 발송), `NotificationMessageFormatterTest`(문구)
+- **24시간 정리 (BE-22)**: 운영자 알림은 감지 시각이 아니라 알림을 만든 시각(`created_at`, 응답을 저장한 때)부터 24시간을 셉니다. 주민은 신고 전까지 언제든 응답할 수 있어서, 감지 다음 날 들어온 '실제 의심' 응답도 운영자에게 갑니다. 만든 뒤 24시간이 넘도록 못 보내면 `FAILED`("응답 알림을 만든 뒤 24시간 안에 보내지 못함")이고, 이벤트당 1회라 다시 만들지 않습니다.
+- 테스트: `OperatorAlertDbTest`(만들기 규칙, 응답 저장을 거치는 흐름), `OperatorAlertDisabledDbTest`(설정이 비었을 때, 트랜잭션 밖 호출), `OperatorAlertConcurrencyDbTest`(동시 응답), `NotificationDispatchDbTest`(운영자 알림 발송), `OperatorAlertFlowDbTest`(감지 25시간 뒤 응답부터 발송까지의 흐름), `NotificationMessageFormatterTest`(문구)
 
 문서에 근거가 없어 이 작업에서 정한 규칙 (결정 문서·화면 명세에 없음):
 
@@ -403,12 +404,11 @@ docker compose logs -f --since 1m app | grep --line-buffered -E "알림 발송|�
     운영자 웹: {FRONT_URL}/admin/?event={event_id}
     ```
 
-- **링크 `/admin/?event=`**: 운영자 웹은 아직 `?event=`를 읽지 않아 지금은 첫 화면(오탐 신고 목록)이 열립니다. 운영자 웹이 읽게 되면 그 이벤트가 바로 열립니다(FE 후속).
+- **링크 `/admin/?event=`**: 운영자 웹이 `?event=` 값을 읽어 침입 이벤트 화면에서 그 이벤트 상세를 엽니다(#101). 로그인 전이면 로그인한 뒤에 열리고, 없는 이벤트(404)면 오탐 신고 목록으로 갑니다.
 
 한계:
 
-- **24시간 규칙**: 발송 작업자의 24시간 정리는 감지 시각(`started_at`) 기준이라 운영자 알림에도 같이 적용됩니다. 주민은 신고 전까지 언제든 응답할 수 있으므로, 감지 후 24시간이 지나서 들어온 '실제 의심' 응답은 행이 만들어지지만 처음 발송 직전 확인에서 `FAILED`("감지 후 24시간 안에 보내지 못함")가 되어 운영자에게 가지 않습니다. 이벤트당 1회라 그 뒤 다시 '실제 의심'을 보내도 새로 만들지 않습니다.
-- 예전 버전(운영자 알림을 모르는 앱)으로 되돌리면 그 앱의 발송 작업자는 `RESIDENT_INTRUSION`만 가져가서 운영자 알림 행은 `PENDING`으로 남습니다. 다시 올리면 나가고, 감지 후 24시간이 지났으면 `FAILED`입니다. 스키마 변경은 없습니다(V1에 type·CHECK가 있음).
+- 예전 버전(운영자 알림을 모르는 앱)으로 되돌리면 그 앱의 발송 작업자는 `RESIDENT_INTRUSION`만 가져가서 운영자 알림 행은 `PENDING`으로 남습니다. 다시 올리면 나가고, 만든 뒤 24시간이 지났으면 `FAILED`입니다. 스키마 변경은 없습니다(V1에 type·CHECK가 있음).
 
 ## 카메라 수신 상태 (BE-18)
 
