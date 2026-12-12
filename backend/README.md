@@ -97,6 +97,8 @@ SPRING_PROFILES_ACTIVE=local ./gradlew bootRun         # Windows PowerShell: $en
     -- 4. V3를 실패시키는 행: 0이어야 배포
     SELECT COUNT(*) FROM notification WHERE level IS NOT NULL AND level NOT IN ('CAUTION', 'SUSPECT');
     ```
+- V3 뒤에 CHECK 때문에 알림 저장이 막히는 **급한 상황에서만** 배포 DB에서 `ALTER TABLE notification DROP CHECK ck_notification_level;`로 풉니다. 다시 걸 때는 V3 파일의 `UPDATE`(빈 level 채우기) → `ALTER TABLE` 순서로 수동으로 실행합니다.
+  - `flyway_schema_history`의 V3 행은 지우지 않습니다. 그대로 둬야 다음 기동 때 V3를 다시 적용하지 않습니다.
 - JPA는 테이블을 만들지 않습니다(`ddl-auto: none`). `ddl-auto`로 만들면 CHECK 제약이 빠지기 때문입니다(tables.md 1.1 A5).
 
 ## 환경 변수 (배포)
