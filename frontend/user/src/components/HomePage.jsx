@@ -3,31 +3,16 @@ import { getHome } from "../api/home.js";
 import common from "../common.module.css";
 import { useResource } from "../hooks/useResource.js";
 import { formatTime, label, telegramStatuses, verdicts } from "../labels.js";
-import { unviewedEventsPath } from "../lib/eventLinks.js";
 import { EventCard } from "./EventCard.jsx";
 import styles from "./HomePage.module.css";
 import eventStyles from "./EventCard.module.css";
 import { ReviewEntry } from "./ReviewEntry.jsx";
 import { Icon } from "./Icon.jsx";
 import { StatusPanel } from "./StatusPanel.jsx";
-import { getEvents } from "../api/events.js";
-
-// 요청을 취소할 수 있게 전달하는 값
-const loadUnviewed = (signal) => {
-  return getEvents({ page: 0, size: 1, viewed: false }, signal);
-};
 
 export const HomePage = () => {
   const { data, loading, error, reload } = useResource(getHome);
-  const {
-    data: unviewed,
-    loading: unviewedLoading,
-    error: unviewedError,
-    reload: reloadUnviewed,
-  } = useResource(loadUnviewed);
-  const firstUnviewed = unviewed?.items[0];
-  const unviewedCount = unviewed?.total_count ?? 0;
-  const noUnviewed = unviewed?.total_count === 0;
+  const latestEvent = data?.recent_events[0];
 
   return (
     <main id="main" className={common.page}>
@@ -55,40 +40,24 @@ export const HomePage = () => {
 
         {data && (
           <>
-            <section
-              className={noUnviewed ? styles.summaryCard : styles.section}
-              aria-labelledby="home-unviewed"
-            >
-              <div className={noUnviewed ? styles.cardHeader : styles.sectionHeading}>
-                {noUnviewed && (
-                  <span className={styles.cardIcon}>
-                    <Icon name="inbox" size={20} />
-                  </span>
-                )}
-                <h2 id="home-unviewed">
-                  미확인 {unviewed && <span>{unviewedCount}건</span>}
-                </h2>
+            <section className={styles.summaryCard} aria-labelledby="home-unconfirmed">
+              <div className={styles.cardHeader}>
+                <span className={styles.cardIcon}>
+                  <Icon name="inbox" size={20} />
+                </span>
+                <h2 id="home-unconfirmed">응답이 필요한 이벤트 {data.unconfirmed_count}건</h2>
               </div>
-              <StatusPanel
-                loading={unviewedLoading}
-                error={unviewedError}
-                errorTitle="미확인 알림을 불러오지 못했어요"
-                errorDescription={unviewedError?.message}
-                onRetry={reloadUnviewed}
-              >
-                {firstUnviewed ? (
-                  <>
-                    <EventCard event={firstUnviewed} />
-                    {unviewedCount > 1 && (
-                      <Link to={unviewedEventsPath} className={styles.sectionLink}>
-                        그 외 {unviewedCount - 1}개 <Icon name="chevron" size={16} />
-                      </Link>
-                    )}
-                  </>
-                ) : (
-                  <p className={styles.meta}>미확인 알림이 없어요.</p>
-                )}
-              </StatusPanel>
+            </section>
+
+            <section className={styles.section} aria-labelledby="home-recent">
+              <div className={styles.sectionHeading}>
+                <h2 id="home-recent">최근 알림</h2>
+              </div>
+              {latestEvent ? (
+                <EventCard event={latestEvent} />
+              ) : (
+                <p className={styles.meta}>최근 알림이 없어요.</p>
+              )}
             </section>
 
             <section

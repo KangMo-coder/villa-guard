@@ -108,25 +108,6 @@
   gap: 4px 12px;
 }
 
-.sectionHeading h2 span {
-  color: #254761;
-  white-space: nowrap;
-}
-
-.sectionLink {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 44px;
-  color: var(--muted);
-  font-size: 13px;
-  font-weight: 700;
-}
-
-.sectionLink:hover {
-  text-decoration: underline;
-}
-
 .reviewCard {
   gap: 10px;
 }
