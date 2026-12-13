@@ -11,7 +11,7 @@ import {
   useLocation,
 } from "react-router";
 import { useSession } from "./hooks/useSession.js";
-import { eventDetailPath, legacyEventPath, unviewedEventsPath } from "./lib/eventLinks.js";
+import { eventDetailPath, legacyEventPath, unansweredEventsPath, unviewedEventsPath } from "./lib/eventLinks.js";
 import { LoginPage } from "./components/LoginPage.jsx";
 import { HomePage } from "./components/HomePage.jsx";
 import { Icon } from "./components/Icon.jsx";
@@ -45,11 +45,12 @@ const ResidentLayout = () => {
       </main>
     );
   if (!user) {
-    const unviewed = location.pathname === "/events" &&
-      new URLSearchParams(location.search).get("viewed") === "false";
-    const returnTo = unviewed
-      ? unviewedEventsPath
-      : eventDetailPath(location.pathname) || location.pathname;
+    const filters = new URLSearchParams(location.search);
+    let returnTo = eventDetailPath(location.pathname) || location.pathname;
+    if (location.pathname === "/events") {
+      if (filters.get("unanswered") === "true") returnTo = unansweredEventsPath;
+      else if (filters.get("viewed") === "false") returnTo = unviewedEventsPath;
+    }
     return (
       <Navigate
         to="/login"

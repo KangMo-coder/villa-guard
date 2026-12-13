@@ -1,5 +1,4 @@
 .homeContent,
-.section,
 .summaryCard {
   display: grid;
   gap: 12px;
@@ -42,10 +41,10 @@
   font-weight: 500;
 }
 
-.sectionHeading h2,
+.eventGroupHeading h2,
 .summaryCard h2 {
   color: var(--foreground);
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 700;
   line-height: 1.45;
 }
@@ -57,10 +56,10 @@
   background: var(--card);
 }
 
+.eventGroupHeading h2,
 .summaryCard h2 {
   flex: 1;
   min-width: 0;
-  font-size: 16px;
 }
 
 .cardHeader {
@@ -79,33 +78,63 @@
   color: var(--foreground);
 }
 
-.status {
+.cardHeader .telegramIcon {
+  flex-basis: 36px;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+}
+
+.cardHeader .telegramIcon svg {
+  width: 20px;
+  height: 20px;
+}
+
+.eventEmpty {
+  padding: 12px 16px;
+}
+
+.eventCount {
   flex-shrink: 0;
-  padding: 4px 8px;
-  border-radius: 8px;
-  background: var(--secondary);
   color: var(--muted);
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 1.5;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
-.status[data-status="LINKED"] {
-  background: #e3f3eb;
-  color: #276b4d;
+.eventGroup {
+  overflow: hidden;
 }
 
-.status[data-status="PENDING"] {
-  background: #f8eddb;
-  color: #784813;
+.eventGroupHeading {
+  padding: 12px 16px;
 }
 
-.sectionHeading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px 12px;
+.eventGroup .cardAction {
+  padding-inline: 16px;
+  border-top: 0;
+}
+
+.eventGroupHeading,
+.eventGroup .cardAction {
+  position: relative;
+}
+
+.eventGroupHeading::after,
+.eventGroup .cardAction::before {
+  position: absolute;
+  inset-inline: 16px;
+  border-top: 1px solid var(--border);
+  content: "";
+  pointer-events: none;
+}
+
+.eventGroupHeading::after {
+  bottom: 0;
+}
+
+.eventGroup .cardAction::before {
+  top: 0;
 }
 
 .reviewCard {
@@ -114,6 +143,12 @@
 
 .reviewResult {
   padding-inline: 8px;
+}
+
+.reviewMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
 }
 
 .meta,

@@ -2,17 +2,20 @@ import { Link } from "react-router";
 import { getHome } from "../api/home.js";
 import common from "../common.module.css";
 import { useResource } from "../hooks/useResource.js";
-import { formatTime, label, telegramStatuses, verdicts } from "../labels.js";
+import { formatTime, label, verdicts } from "../labels.js";
+import { unansweredEventsPath } from "../lib/eventLinks.js";
 import { EventCard } from "./EventCard.jsx";
 import styles from "./HomePage.module.css";
 import eventStyles from "./EventCard.module.css";
 import { ReviewEntry } from "./ReviewEntry.jsx";
 import { Icon } from "./Icon.jsx";
 import { StatusPanel } from "./StatusPanel.jsx";
+import { TelegramIcon, TelegramStatusBadge } from "./TelegramPresentation.jsx";
+import { Card } from "./ui/card.jsx";
 
 export const HomePage = () => {
   const { data, loading, error, reload } = useResource(getHome);
-  const latestEvent = data?.recent_events[0];
+  const unansweredEvents = data?.unanswered_events?.slice(0, 1) ?? [];
 
   return (
     <main id="main" className={common.page}>
@@ -40,24 +43,52 @@ export const HomePage = () => {
 
         {data && (
           <>
-            <section className={styles.summaryCard} aria-labelledby="home-unconfirmed">
-              <div className={styles.cardHeader}>
-                <span className={styles.cardIcon}>
-                  <Icon name="inbox" size={20} />
-                </span>
-                <h2 id="home-unconfirmed">응답이 필요한 이벤트 {data.unconfirmed_count}건</h2>
-              </div>
+            <section aria-labelledby="home-unconfirmed">
+              <Card className={styles.eventGroup}>
+                <div className={`${styles.cardHeader} ${styles.eventGroupHeading}`}>
+                  <span className={styles.cardIcon}><Icon name="inbox" size={20} /></span>
+                  <h2 id="home-unconfirmed">응답 대기 알림</h2>
+                  <span className={styles.eventCount}>{data.unconfirmed_count}건</span>
+                </div>
+                {unansweredEvents.map((event) => (
+                  <EventCard key={event.event_id} event={event} summary returnTo="/home" />
+                ))}
+                {data.unconfirmed_count > unansweredEvents.length && (
+                  <Link to={unansweredEventsPath} className={styles.cardAction}>
+                    그 외 {data.unconfirmed_count - unansweredEvents.length}건
+                    <Icon name="chevron" size={16} />
+                  </Link>
+                )}
+                {data.unconfirmed_count === 0 && (
+                  <div className={styles.eventEmpty}>
+                    <p className={styles.meta}>미응답 이벤트가 없어요.</p>
+                  </div>
+                )}
+              </Card>
             </section>
 
-            <section className={styles.section} aria-labelledby="home-recent">
-              <div className={styles.sectionHeading}>
-                <h2 id="home-recent">최근 알림</h2>
-              </div>
-              {latestEvent ? (
-                <EventCard event={latestEvent} />
-              ) : (
-                <p className={styles.meta}>최근 알림이 없어요.</p>
-              )}
+            <section aria-labelledby="home-recent">
+              <Card className={styles.eventGroup}>
+                <div className={`${styles.cardHeader} ${styles.eventGroupHeading}`}>
+                  <span className={styles.cardIcon}><Icon name="bell" size={20} /></span>
+                  <h2 id="home-recent">최근 알림</h2>
+                  <span className={styles.eventCount}>{data.recent_events.length}건</span>
+                </div>
+                {data.recent_events[0] && (
+                  <EventCard event={data.recent_events[0]} summary returnTo="/home" />
+                )}
+                {data.recent_events.length > 1 && (
+                  <Link to="/events" state={{ returnTo: "/home" }} className={styles.cardAction}>
+                    그 외 {data.recent_events.length - 1}건
+                    <Icon name="chevron" size={16} />
+                  </Link>
+                )}
+                {data.recent_events.length === 0 && (
+                  <div className={styles.eventEmpty}>
+                    <p className={styles.meta}>최근 알림이 없어요.</p>
+                  </div>
+                )}
+              </Card>
             </section>
 
             <section
@@ -79,17 +110,20 @@ export const HomePage = () => {
                         text={label(verdicts, data.latest_review.verdict)}
                       />
                     </dl>
-                    <p className={styles.meta}>
-                      {data.latest_review.zone_name} ·{" "}
-                      <time dateTime={data.latest_review.reviewed_at}>
-                        {formatTime(data.latest_review.reviewed_at)}
-                      </time>{" "}
-                      검토
+                    <p className={`${styles.meta} ${styles.reviewMeta}`}>
+                      <span>{data.latest_review.zone_name}</span>
+                      <span>
+                        <time dateTime={data.latest_review.reviewed_at}>
+                          {formatTime(data.latest_review.reviewed_at)}
+                        </time>{" "}
+                        검토
+                      </span>
                     </p>
 
                   </div>
                   <Link
                     to={`/events/${data.latest_review.event_id}`}
+                    state={{ returnTo: "/home" }}
                     className={styles.cardAction}
                   >
                     검토 상세 보기 <Icon name="chevron" size={16} />
@@ -105,16 +139,9 @@ export const HomePage = () => {
               aria-labelledby="home-telegram"
             >
               <div className={styles.cardHeader}>
-                <span className={styles.cardIcon}>
-                  <Icon name="bell" size={20} />
-                </span>
+                <TelegramIcon className={styles.telegramIcon} />
                 <h2 id="home-telegram">텔레그램 연결</h2>
-                <span
-                  className={styles.status}
-                  data-status={data.telegram.status}
-                >
-                  {label(telegramStatuses, data.telegram.status)}
-                </span>
+                <TelegramStatusBadge status={data.telegram.status} />
               </div>
               {data.telegram.status === "LINKED" && data.telegram.linked_at && (
                 <p className={styles.meta}>

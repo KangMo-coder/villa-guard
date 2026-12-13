@@ -31,6 +31,7 @@ const find = (events, id) => {
 };
 
 const newestFirst = (a, b) => new Date(b.started_at) - new Date(a.started_at);
+const isUnanswered = (event) => !event.confirmed && !event.report;
 const eventListItem = (event) => ({
   ...event,
   viewed: Boolean(event.my_view),
@@ -42,6 +43,7 @@ export const listEvents = (filters) => {
   const items = read().filter((event) =>
     (!filters.level || filters.level.split(',').includes(event.level)) &&
     (!filters.action || filters.action.split(',').includes(event.action)) &&
+    (filters.unanswered !== 'true' || isUnanswered(event)) &&
     (!filters.viewed || Boolean(event.my_view) === (filters.viewed === 'true')) &&
     (!filters.from || new Date(event.started_at) >= new Date(filters.from)) &&
     (!filters.to || new Date(event.started_at) < new Date(filters.to))
@@ -53,13 +55,15 @@ export const listEvents = (filters) => {
 
 export const readHome = (unit) => {
   const events = read().sort(newestFirst);
+  const unanswered = events.filter(isUnanswered);
   const reviewed = events
     .filter((event) => event.report_status === 'REVIEWED' && event.verdict)
     .sort((a, b) => new Date(b.verdict.created_at) - new Date(a.verdict.created_at))[0];
 
   return {
     unit,
-    unconfirmed_count: events.filter((event) => !event.confirmed && !event.report).length,
+    unconfirmed_count: unanswered.length,
+    unanswered_events: unanswered.slice(0, 3).map(eventListItem),
     recent_events: events.slice(0, 2).map(eventListItem),
     latest_review: reviewed ? {
       event_id: reviewed.event_id,

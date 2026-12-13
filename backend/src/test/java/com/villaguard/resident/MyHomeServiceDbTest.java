@@ -120,7 +120,10 @@ class MyHomeServiceDbTest extends MySqlTestSupport {
 			}
 			MyHomeServiceDbTest.this.fx.response("f0000000-0000-4000-8000-000000000001", USER_A1, "SUSPICIOUS");
 
-			assertThat(home().unconfirmedCount()).isEqualTo(102);
+			MyHomeResponse result = home();
+			assertThat(result.unconfirmedCount()).isEqualTo(102);
+			assertThat(result.unansweredEvents()).extracting(MyEventItem::eventId)
+				.containsExactly(id("02"), id("03"), id("04"));
 		}
 
 		@Test

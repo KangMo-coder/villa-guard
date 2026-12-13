@@ -34,10 +34,11 @@ public class MyEventController {
 			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime to,
 			@RequestParam(name = "level", required = false) List<EventLevel> levels,
 			@RequestParam(name = "action", required = false) List<EventAction> actions,
-			@RequestParam(required = false) Boolean viewed, @RequestParam(defaultValue = "0") int page,
+			@RequestParam(required = false) Boolean viewed, @RequestParam(defaultValue = "false") boolean unanswered,
+			@RequestParam(defaultValue = "0") int page,
 			@RequestParam(defaultValue = "" + PageQuery.DEFAULT_SIZE) int size) {
 		PageQuery.validate(page, size);
-		return this.myEventService.list(new MyEventFilter(from, to, levels, actions, viewed), authUser, page, size);
+		return this.myEventService.list(new MyEventFilter(from, to, levels, actions, viewed, unanswered), authUser, page, size);
 	}
 
 }

@@ -252,6 +252,7 @@ const DetailContent = ({ initialEvent, reload, onResponseLocked }) => {
 export const EventDetailPage = () => {
   const { eventId } = useParams();
   const location = useLocation();
+  const fromHome = location.state?.returnTo === "/home";
   const [responseNotice, setResponseNotice] = useState(null);
   const load = useCallback((signal) => getEvent(eventId, signal), [eventId]);
   const { data, error, loading, reload } = useResource(load);
@@ -262,9 +263,9 @@ export const EventDetailPage = () => {
 
   return (
     <main id="main" className={`${common.page} ${styles.detailPage}`}>
-      <Link to="/events" className={common.backLink}>
+      <Link to={fromHome ? "/home" : "/events"} className={common.backLink}>
         <Icon name="arrow" size={18} />
-        알림 내역
+        {fromHome ? "홈" : "알림 내역"}
       </Link>
       <h1 id="page-title" className={`${common.pageTitle} ${styles.pageTitle}`} tabIndex={-1}>
         이벤트 상세

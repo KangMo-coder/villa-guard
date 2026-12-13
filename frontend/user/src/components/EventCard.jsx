@@ -4,6 +4,7 @@ import {
   actions,
   formatTime,
   label,
+  levels,
   reportStatuses,
   responses,
   verdicts,
@@ -14,7 +15,40 @@ import { Button } from "./Button.jsx";
 import { ReviewEntry } from "./ReviewEntry.jsx";
 import { Icon } from "./Icon.jsx";
 
-export const EventCard = ({ event }) => {
+export const EventCard = ({ event, summary = false, returnTo }) => {
+  const detailPath = `/events/${event.event_id}`;
+  const eventTime = formatTime(event.started_at);
+  const detailLabel = `${event.zone_name} ${eventTime} 상세 보기`;
+  const viewStatusLabel = event.viewed ? "열람 완료" : "미열람";
+  const viewStatusBadge = (
+    <span className={`${styles.viewStatus} ${event.viewed ? styles.viewedStatus : styles.unreadStatus}`}>
+      {viewStatusLabel}
+    </span>
+  );
+
+  if (summary) {
+    return (
+      <Link
+        to={detailPath}
+        state={returnTo ? { returnTo } : undefined}
+        className={styles.summaryLink}
+        aria-label={`${detailLabel}, ${label(levels, event.level)}, ${viewStatusLabel}`}
+      >
+        <span className={`${styles.cardHeader} ${styles.summaryBadges}`}>
+          {viewStatusBadge}
+          <span className={styles.summaryLevel}><LevelBadge level={event.level} /></span>
+        </span>
+        <span className={styles.summaryBody}>
+          <span className={styles.summaryText}>
+            <strong>{event.zone_name}</strong>
+            <time className={styles.eventTime} dateTime={event.started_at}>{eventTime}</time>
+          </span>
+          <Icon name="chevron" size={16} />
+        </span>
+      </Link>
+    );
+  }
+
   const suspect = event.level === "SUSPECT";
   const titleId = `event-title-${event.event_id}`;
   const reviewStatus = event.report_status
@@ -34,15 +68,13 @@ export const EventCard = ({ event }) => {
       aria-labelledby={titleId}
     >
       <div className={styles.cardHeader}>
-        <span className={`${styles.viewStatus} ${event.viewed ? styles.viewedStatus : styles.unreadStatus}`}>
-          {event.viewed ? "열람 완료" : "미열람"}
-        </span>
+        {viewStatusBadge}
         <LevelBadge level={event.level} />
       </div>
 
       <h2 id={titleId} className={styles.eventLocation}>{event.zone_name}</h2>
       <time className={styles.eventTime} dateTime={event.started_at}>
-        {formatTime(event.started_at)}
+        {eventTime}
       </time>
 
       {!(suspect && event.action === "INTRUSION_ATTEMPT") && (
@@ -68,8 +100,8 @@ export const EventCard = ({ event }) => {
 
       <Button asChild variant="secondary" className={styles.cardLink}>
         <Link
-          to={`/events/${event.event_id}`}
-          aria-label={`${event.zone_name} ${formatTime(event.started_at)} 상세 보기`}
+          to={detailPath}
+          aria-label={detailLabel}
         >
           상세 보기 <Icon name="chevron" size={18} />
         </Link>
