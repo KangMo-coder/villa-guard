@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router";
 import { useSession } from "../hooks/useSession.js";
 import { demoEnabled } from "../api/client.js";
-import { eventDetailPath } from "../lib/eventLinks.js";
+import { eventDetailPath, unviewedEventsPath } from "../lib/eventLinks.js";
 import { Button } from "./Button.jsx";
 import { Input } from "./ui/input.jsx";
 import { Card } from "./ui/card.jsx";
@@ -29,11 +29,9 @@ export const LoginPage = () => {
   const [busy, setBusy] = useState(false);
   const [busyAction, setBusyAction] = useState(null);
   const locked = useRef(false);
-  const returnTo =
-    eventDetailPath(location.state?.returnTo) ||
-    (location.state?.returnTo === "/settings/telegram"
-      ? "/settings/telegram"
-      : "/events");
+  const requestedPath = location.state?.returnTo;
+  const returnTo = eventDetailPath(requestedPath) ||
+    (["/events", "/settings/telegram", unviewedEventsPath].includes(requestedPath) ? requestedPath : "/home");
 
   if (user) return <Navigate to={returnTo} replace />;
 

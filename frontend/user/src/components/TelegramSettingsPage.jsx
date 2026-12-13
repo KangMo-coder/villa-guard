@@ -5,6 +5,7 @@ import {
   getTelegramLink,
   startTelegramLink,
 } from "../api/telegram.js";
+import { telegramStatuses } from "../labels.js";
 import { useSession } from "../hooks/useSession.js";
 import common from "../common.module.css";
 import styles from "./TelegramSettingsPage.module.css";
@@ -12,13 +13,6 @@ import { Button } from "./Button.jsx";
 import { Icon, Ring } from "./Icon.jsx";
 
 import { getAlertSettings, updateCautionAlert } from "../api/setting.js";
-
-const labels = {
-  NOT_LINKED: "미연결",
-  PENDING: "연결 대기",
-  EXPIRED: "시간 만료",
-  LINKED: "연결됨",
-};
 
 function TelegramIcon() {
   return (
@@ -45,11 +39,9 @@ function ConnectionNote() {
   );
 }
 
-function TelegramConnection() {
-  const [status, setStatus] = useState(null);
+function TelegramConnection({ status, setStatus, busy, setBusy }) {
   const [deepLink, setDeepLink] = useState(null);
   const [error, setError] = useState(null);
-  const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const locked = useRef(false);
 
@@ -74,7 +66,7 @@ function TelegramConnection() {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [busy, refresh]); // A new request starts after every action or manual refresh.
+  }, [busy, refresh, setStatus]); // A new request starts after every action or manual refresh.
 
   const start = async () => {
     if (locked.current) return;
@@ -149,7 +141,7 @@ function TelegramConnection() {
             className={`${styles.status} ${styles[status.status] || ""}`}
             role="status"
           >
-            {labels[status.status] || "확인 필요"}
+            {telegramStatuses[status.status] || "확인 필요"}
           </span>
         )}
       </div>
@@ -294,9 +286,13 @@ function TelegramConnection() {
 
 export function TelegramSettingsPage() {
   const { demo } = useSession();
+  const [connectionStatus, setConnectionStatus] = useState(null);
+  const [connectionBusy, setConnectionBusy] = useState(false);
   const [enabled, setEnabled] = useState(null);
   const [saving, setSaving] = useState(false);
   const [alertError, setAlertError] = useState("");
+  const linked = !demo && connectionStatus?.status === "LINKED";
+  const canChangeAlerts = linked && !connectionBusy && enabled !== null && !saving;
 
   useEffect(() => {
     if (demo) return;
@@ -305,7 +301,7 @@ export function TelegramSettingsPage() {
 
     getAlertSettings(controller.signal)
       .then((settings) => {
-        setEnabled(settings.caution_alert_enabled);
+        if (!controller.signal.aborted) setEnabled(settings.caution_alert_enabled === true);
       })
       .catch(() => {
         if (!controller.signal.aborted) {
@@ -316,6 +312,7 @@ export function TelegramSettingsPage() {
   }, [demo]);
 
   const handleAlertChange = async (event) => {
+    if (!canChangeAlerts) return;
     const nextEnabled = event.target.checked;
 
     setSaving(true);
@@ -362,7 +359,12 @@ export function TelegramSettingsPage() {
           <ConnectionNote />
         </section>
       ) : (
-        <TelegramConnection />
+        <TelegramConnection
+          status={connectionStatus}
+          setStatus={setConnectionStatus}
+          busy={connectionBusy}
+          setBusy={setConnectionBusy}
+        />
       )}
 
       <section
@@ -383,8 +385,8 @@ export function TelegramSettingsPage() {
             role="switch"
             aria-labelledby="caution-alert-heading"
             aria-describedby="caution-alert-description caution-alert-note"
-            checked={enabled ?? false}
-            disabled={demo || enabled === null || saving}
+            checked={linked && enabled === true}
+            disabled={!canChangeAlerts}
             onChange={handleAlertChange}
           />
         </div>

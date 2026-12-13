@@ -2,6 +2,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiError, getToken, isDemo, request, setToken, startDemoSession, tokenKey } from '../src/api/client.js';
 import { login } from '../src/api/auth.js';
+import { getHome } from '../src/api/home.js';
 import { getEvents, submitReport } from '../src/api/events.js';
 import { listEvents, readEvent, report, respond } from '../src/api/demo.js';
 import { kstDayStart } from '../src/lib/dateFilters.js';
@@ -236,4 +237,27 @@ test('demo date, action and viewed filters and page counts match the contract', 
   assert.equal(result.items.length, 1);
   assert.equal(result.items[0].zone_type, 'PRIVATE');
   assert.equal(listEvents({ action: 'WALL_CLIMBING' }).total_count, 0);
+});
+
+test('U02 loads its summary from the resident home endpoint alone', async () => {
+  setToken('real-resident-token');
+  const signal = new AbortController().signal;
+  const payload = {
+    unit: { unit_id: 2, name: '201호', building_id: 1, building_name: '샘플빌라' },
+    unconfirmed_count: 1,
+    recent_events: [{ event_id: eventId, viewed: false, confirmed: false }],
+    latest_review: null,
+    telegram: { status: 'NOT_LINKED', linked_at: null, expires_at: null },
+  };
+  const paths = [];
+  globalThis.fetch = async (path, options) => {
+    paths.push(path);
+    assert.equal(options.headers.Authorization, 'Bearer real-resident-token');
+    assert.equal(options.method, 'GET');
+    assert.equal(options.signal, signal);
+    return Response.json(payload);
+  };
+
+  assert.deepEqual(await getHome(signal), payload);
+  assert.deepEqual(paths, ['/api/me/home']);
 });

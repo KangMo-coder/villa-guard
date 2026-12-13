@@ -1,0 +1,165 @@
+.homeContent,
+.section,
+.summaryCard {
+  display: grid;
+  gap: 12px;
+}
+
+.homeContent {
+  margin-top: 16px;
+  gap: 18px;
+}
+
+.pageHeading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.unit {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.unitIcon {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.buildingName {
+  min-width: 0;
+  font-weight: 500;
+}
+
+.unitNumber {
+  flex-shrink: 0;
+  font-weight: 500;
+}
+
+.sectionHeading h2,
+.summaryCard h2 {
+  color: var(--foreground);
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+.summaryCard {
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--card);
+}
+
+.summaryCard h2 {
+  flex: 1;
+  min-width: 0;
+  font-size: 16px;
+}
+
+.cardHeader {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cardIcon {
+  display: grid;
+  flex: 0 0 36px;
+  place-items: center;
+  height: 36px;
+  border-radius: 11px;
+  background: var(--secondary);
+  color: var(--foreground);
+}
+
+.status {
+  flex-shrink: 0;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--secondary);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+.status[data-status="LINKED"] {
+  background: #e3f3eb;
+  color: #276b4d;
+}
+
+.status[data-status="PENDING"] {
+  background: #f8eddb;
+  color: #784813;
+}
+
+.sectionHeading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.sectionHeading h2 span {
+  color: #254761;
+  white-space: nowrap;
+}
+
+.sectionLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.sectionLink:hover {
+  text-decoration: underline;
+}
+
+.reviewCard {
+  gap: 10px;
+}
+
+.reviewResult {
+  padding-inline: 8px;
+}
+
+.meta,
+.meta time {
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.meta,
+.meta time {
+  color: var(--muted);
+}
+
+.cardAction {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 4px;
+  border-top: 1px solid var(--border);
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.cardAction:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

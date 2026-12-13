@@ -35,3 +35,10 @@ export const formatTime = (value) =>
         hour12: false,
       }).format(new Date(value))
     : "확인 중";
+
+export const telegramStatuses = {
+  NOT_LINKED: "미연결",
+  PENDING: "연결 대기",
+  EXPIRED: "시간 만료",
+  LINKED: "연결됨",
+};

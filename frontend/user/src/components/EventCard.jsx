@@ -11,6 +11,7 @@ import {
 import { LevelBadge } from "./LevelBadge.jsx";
 import { Card } from "./ui/card.jsx";
 import { Button } from "./Button.jsx";
+import { ReviewEntry } from "./ReviewEntry.jsx";
 import { Icon } from "./Icon.jsx";
 
 export const EventCard = ({ event }) => {
@@ -61,13 +62,7 @@ export const EventCard = ({ event }) => {
             <dt>내 응답</dt>
             <dd>{event.response ? label(responses, event.response) : "미응답"}</dd>
           </div>
-          <div className={styles.reviewEntry} data-review-state={reviewState}>
-            <dt>
-              <span className={styles.reviewDot} aria-hidden="true" />
-              운영자 검토
-            </dt>
-            <dd>{review}</dd>
-          </div>
+          <ReviewEntry state={reviewState} text={review} />
         </dl>
       </section>
 
