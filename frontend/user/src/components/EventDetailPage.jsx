@@ -196,24 +196,26 @@ const DetailContent = ({ initialEvent, reload, onResponseLocked }) => {
 
       {(!responseLocked || event.report) && (
         <Card className={styles.reportCard}>
-          <CardHeader className={styles.cardHeader}>
+          <CardHeader className={`${styles.cardHeader} ${styles.reportHeading}`}>
             <CardTitle className={styles.sectionTitle}>오탐 신고</CardTitle>
-          </CardHeader>
-          <CardContent className={styles.cardContent}>
             {busy ? (
-              <Button variant="secondary" disabled>
+              <Button variant="secondary" className={styles.reportAction} disabled>
                 응답 저장 중…
               </Button>
             ) : !responseLocked ? (
-              <Button asChild variant="secondary">
+              <Button asChild variant="secondary" className={styles.reportAction}>
                 <Link to={`/events/${event.event_id}/report`}>
                   오탐 신고하기
                   <Icon name="chevron" size={18} />
                 </Link>
               </Button>
             ) : null}
-            {event.report && <ReportDescription detail={event.report.detail} />}
-          </CardContent>
+          </CardHeader>
+          {event.report && (
+            <CardContent className={styles.cardContent}>
+              <ReportDescription detail={event.report.detail} />
+            </CardContent>
+          )}
         </Card>
       )}
 
@@ -250,6 +252,7 @@ const DetailContent = ({ initialEvent, reload, onResponseLocked }) => {
 export const EventDetailPage = () => {
   const { eventId } = useParams();
   const location = useLocation();
+  const fromHome = location.state?.returnTo === "/home";
   const [responseNotice, setResponseNotice] = useState(null);
   const load = useCallback((signal) => getEvent(eventId, signal), [eventId]);
   const { data, error, loading, reload } = useResource(load);
@@ -260,9 +263,9 @@ export const EventDetailPage = () => {
 
   return (
     <main id="main" className={`${common.page} ${styles.detailPage}`}>
-      <Link to="/events" className={common.backLink}>
+      <Link to={fromHome ? "/home" : "/events"} className={common.backLink}>
         <Icon name="arrow" size={18} />
-        알림 내역
+        {fromHome ? "홈" : "알림 내역"}
       </Link>
       <h1 id="page-title" className={`${common.pageTitle} ${styles.pageTitle}`} tabIndex={-1}>
         이벤트 상세

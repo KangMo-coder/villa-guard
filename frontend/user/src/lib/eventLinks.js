@@ -11,3 +11,6 @@ export const eventDetailPath = (pathname) => {
 export const legacyEventPath = (hash) => typeof hash === 'string' && hash.startsWith('#event=')
   ? eventDetailPath(`/events/${hash.slice(7)}`)
   : null;
+
+export const unansweredEventsPath = '/events?unanswered=true';
+export const unviewedEventsPath = '/events?viewed=false';

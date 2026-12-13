@@ -1,6 +1,3 @@
-.backLink {
-  margin-bottom: 20px;
-}
 .pageHeading {
   margin-bottom: 24px;
 }
@@ -262,6 +259,10 @@
 .alertError svg {
   flex-shrink: 0;
   margin-top: 2px;
+}
+
+.actions > .alertError {
+  margin: 0;
 }
 
 .alertCard input.toggle[type="checkbox"]:disabled {

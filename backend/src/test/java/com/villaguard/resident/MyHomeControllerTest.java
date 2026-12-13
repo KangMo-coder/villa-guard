@@ -52,16 +52,17 @@ class MyHomeControllerTest extends WebSecurityTestSupport {
 				"201호 현관", VerdictType.FALSE_POSITIVE, OffsetDateTime.parse("2026-12-13T09:05:00+09:00"));
 		given(this.myHomeService.get(new AuthUser(RESIDENT_ID, Role.RESIDENT, UNIT_ID)))
 			.willReturn(new MyHomeResponse(UNIT, 3, List.of(event), review,
-					TelegramLinkStatus.linked(LocalDateTime.of(2026, 12, 10, 21, 0, 0))));
+					TelegramLinkStatus.linked(LocalDateTime.of(2026, 12, 10, 21, 0, 0)), List.of(event)));
 
 		this.mockMvc.perform(get(URL).header(HttpHeaders.AUTHORIZATION, bearer(this.resident)))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$").value(aMapWithSize(5)))
+			.andExpect(jsonPath("$").value(aMapWithSize(6)))
 			.andExpect(jsonPath("$.unit.unit_id").value(UNIT_ID))
 			.andExpect(jsonPath("$.unit.name").value("201호"))
 			.andExpect(jsonPath("$.unit.building_id").value(BUILDING_ID))
 			.andExpect(jsonPath("$.unit.building_name").value("샘플빌라"))
 			.andExpect(jsonPath("$.unconfirmed_count").value(3))
+			.andExpect(jsonPath("$.unanswered_events[0].event_id").value(EVENT_ID))
 			.andExpect(jsonPath("$.recent_events").value(hasSize(1)))
 			.andExpect(jsonPath("$.recent_events[0].event_id").value(EVENT_ID))
 			.andExpect(jsonPath("$.recent_events[0].started_at").value("2026-12-13T22:14:05+09:00"))
@@ -80,11 +81,12 @@ class MyHomeControllerTest extends WebSecurityTestSupport {
 	@DisplayName("이벤트와 검토 결과가 없으면 빈 배열과 null (키는 그대로 있다)")
 	void emptyValues() throws Exception {
 		given(this.myHomeService.get(any()))
-			.willReturn(new MyHomeResponse(UNIT, 0, List.of(), null, TelegramLinkStatus.notLinked()));
+			.willReturn(new MyHomeResponse(UNIT, 0, List.of(), null, TelegramLinkStatus.notLinked(), List.of()));
 
 		this.mockMvc.perform(get(URL).header(HttpHeaders.AUTHORIZATION, bearer(this.resident)))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.unconfirmed_count").value(0))
+			.andExpect(jsonPath("$.unanswered_events").value(hasSize(0)))
 			.andExpect(jsonPath("$.recent_events").isArray())
 			.andExpect(jsonPath("$.recent_events").isEmpty())
 			.andExpect(jsonPath("$").value(hasEntry("latest_review", null)))

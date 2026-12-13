@@ -16,6 +16,11 @@ import com.villaguard.event.EventLevel;
  * @param viewed 로그인한 사용자 본인의 열람 여부
  */
 public record MyEventFilter(OffsetDateTime from, OffsetDateTime to, List<EventLevel> levels,
-		List<EventAction> actions, Boolean viewed) {
+		List<EventAction> actions, Boolean viewed, boolean unanswered) {
+
+	public MyEventFilter(OffsetDateTime from, OffsetDateTime to, List<EventLevel> levels,
+			List<EventAction> actions, Boolean viewed) {
+		this(from, to, levels, actions, viewed, false);
+	}
 
 }

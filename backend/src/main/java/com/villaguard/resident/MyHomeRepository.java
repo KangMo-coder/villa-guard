@@ -3,6 +3,7 @@ package com.villaguard.resident;
 import java.util.List;
 
 import com.villaguard.event.Event;
+import com.villaguard.event.EventRepository;
 import com.villaguard.event.OperatorVerdict;
 
 import org.springframework.data.domain.Limit;
@@ -25,10 +26,7 @@ public interface MyHomeRepository extends Repository<Event, String> {
 			join e.zone z
 			join ZoneUnit zu on zu.id.zoneId = z.id and zu.id.unitId = :unitId
 			where z.type = com.villaguard.camera.ZoneType.PRIVATE
-			  and not exists (select 1 from FpReport f where f.event.id = e.id)
-			  and not exists (
-			        select 1 from UserResponse r where r.event.id = e.id and r.user.unitId = :unitId)
-			""")
+			""" + " and " + EventRepository.UNANSWERED)
 	long countUnconfirmed(@Param("unitId") Long unitId);
 
 	/**

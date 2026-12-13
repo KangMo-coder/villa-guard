@@ -165,6 +165,67 @@
   background: #dee2e6;
 }
 
+.summaryLink {
+  display: block;
+  position: relative;
+  isolation: isolate;
+  min-height: 64px;
+  padding: 10px 24px;
+}
+
+.summaryLink + .summaryLink {
+  border-top: 1px solid var(--border);
+}
+
+.summaryBody {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.summaryText {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+
+.summaryText strong {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.summaryBadges {
+  margin-bottom: 6px;
+}
+
+.summaryLevel {
+  display: inline-flex;
+  margin-left: auto;
+}
+
+.summaryBadges .viewStatus {
+  white-space: nowrap;
+}
+
+.summaryLink svg {
+  flex-shrink: 0;
+}
+
+.summaryLink:hover::before {
+  position: absolute;
+  z-index: -1;
+  inset: 4px 16px;
+  border-radius: 8px;
+  background: var(--secondary);
+  content: "";
+  pointer-events: none;
+}
+
+.summaryLink:focus-visible {
+  outline-offset: -3px;
+}
+
 @media (max-width: 374px) {
   .eventCard {
     padding: 18px;

@@ -60,6 +60,12 @@ public interface EventRepository extends JpaRepository<Event, String> {
 			@Param("levels") Collection<EventLevel> levels, @Param("actions") Collection<EventAction> actions,
 			@Param("viewed") Boolean viewed, @Param("viewerId") Long viewerId, Pageable pageable);
 
+	String UNANSWERED = """
+			  not exists (select 1 from FpReport f where f.event.id = e.id)
+			  and not exists (
+			        select 1 from UserResponse r where r.event.id = e.id and r.user.unitId = :unitId)
+			""";
+
 	/**
 	 * U03 조건 (search와 count가 같이 씀). 그 세대에 매핑된 세대 전용 영역만 본다.
 	 * 공용 영역은 매핑을 만들지 않지만(tables.md 1.2) 잘못 들어가도 보이지 않게 영역 유형도 확인한다 (D-04).
@@ -77,7 +83,8 @@ public interface EventRepository extends JpaRepository<Event, String> {
 			            select 1 from EventView v where v.id.eventId = e.id and v.id.userId = :viewerId))
 			       or (:viewed = false and not exists (
 			            select 1 from EventView v2 where v2.id.eventId = e.id and v2.id.userId = :viewerId)))
-			""";
+			  and (:unanswered = false or (
+			""" + UNANSWERED + "))";
 
 	/**
 	 * U03 내 세대 이벤트 목록. 영역을 함께 불러온다. 정렬은 Pageable로(started_at 최신순, 같으면 id).
@@ -92,7 +99,7 @@ public interface EventRepository extends JpaRepository<Event, String> {
 	Page<Event> searchForUnit(@Param("unitId") Long unitId, @Param("from") LocalDateTime from,
 			@Param("to") LocalDateTime to, @Param("levels") Collection<EventLevel> levels,
 			@Param("actions") Collection<EventAction> actions, @Param("viewed") Boolean viewed,
-			@Param("viewerId") Long viewerId, Pageable pageable);
+			@Param("viewerId") Long viewerId, @Param("unanswered") boolean unanswered, Pageable pageable);
 
 	/**
 	 * [Should] 클립 30일 삭제 대상 id (D-11, BE-19). 업로드 시각이 cutoff 이전이고 아직 지우지 않은 클립을 오래된 순으로.

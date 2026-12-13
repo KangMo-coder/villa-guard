@@ -25,7 +25,11 @@ public class MyHomeService {
 
 	private static final int RECENT_EVENTS = 2;
 
+	private static final int UNANSWERED_PREVIEW_SIZE = 3;
+
 	private static final MyEventFilter ALL = new MyEventFilter(null, null, null, null, null);
+
+	private static final MyEventFilter UNANSWERED = new MyEventFilter(null, null, null, null, null, true);
 
 	private final UserRepository userRepository;
 
@@ -57,8 +61,11 @@ public class MyHomeService {
 			.findFirst()
 			.map(LatestReview::from)
 			.orElse(null);
-		return new MyHomeResponse(MeResponse.from(user).unit(), this.homeRepository.countUnconfirmed(unitId),
-				recentEvents, latestReview, this.telegramLinkService.status(resident.userId()));
+		long unansweredCount = this.homeRepository.countUnconfirmed(unitId);
+		List<MyEventItem> unansweredEvents = unansweredCount == 0 ? List.of()
+				: this.eventService.list(UNANSWERED, resident, 0, UNANSWERED_PREVIEW_SIZE).items();
+		return new MyHomeResponse(MeResponse.from(user).unit(), unansweredCount,
+				recentEvents, latestReview, this.telegramLinkService.status(resident.userId()), unansweredEvents);
 	}
 
 }

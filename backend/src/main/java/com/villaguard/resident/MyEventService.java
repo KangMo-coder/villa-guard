@@ -62,7 +62,7 @@ public class MyEventService {
 		List<EventAction> actions = orAll(filter.actions(), EventAction.values());
 
 		Page<Event> events = this.eventRepository.searchForUnit(resident.unitId(), from, to, levels, actions,
-				filter.viewed(), resident.userId(), PageQuery.of(page, size, NEWEST_FIRST));
+				filter.viewed(), resident.userId(), filter.unanswered(), PageQuery.of(page, size, NEWEST_FIRST));
 
 		// 응답·신고·판정·열람은 페이지 단위로 한 번씩만 조회 (N+1 방지)
 		List<String> eventIds = events.stream().map(Event::getId).toList();
