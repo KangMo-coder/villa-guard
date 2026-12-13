@@ -261,6 +261,10 @@
   margin-top: 2px;
 }
 
+.actions > .alertError {
+  margin: 0;
+}
+
 .alertCard input.toggle[type="checkbox"]:disabled {
   opacity: 0.55;
   cursor: not-allowed;

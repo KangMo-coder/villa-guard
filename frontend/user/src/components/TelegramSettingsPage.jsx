@@ -403,7 +403,10 @@ export function TelegramSettingsPage() {
         </div>
         {connectionCheckFailed ? (
           <div className={styles.actions}>
-            <p role="alert">텔레그램 조회에 실패해 주의 알림 상태를 확인할 수 없어요.</p>
+            <p className={styles.alertError} role="alert">
+              <Icon name="info" size={16} />
+              <span>주의 알림 상태를 확인할 수 없어요.</span>
+            </p>
             <Button variant="secondary" onClick={refreshConnection}>다시 시도</Button>
           </div>
         ) : (
