@@ -62,16 +62,23 @@ TIMELINE_H = 36
 class FrameReader:
     """영상에서 원하는 프레임을 읽는다. 최근 프레임은 캐시에 두어 뒤로 가기도 빠르게."""
 
-    def __init__(self, path, max_width=1280, cache_size=100):
+    def __init__(self, path, max_width=1280, cache_size=100, use_hw=True):
+        # 가능하면 GPU 디코딩 (4K 영상 재생이 빨라짐). 열리지만 첫 프레임을 못 읽는 경우가 있어
+        # (예: Windows에서 HEVC 하드웨어 디코딩 실패) 첫 프레임까지 읽어 보고 안 되면 일반 방식으로
         self.cap = None
-        try:  # 가능하면 GPU 디코딩 (4K 영상 재생이 빨라짐). 지원 안 되면 일반 방식
-            self.cap = cv2.VideoCapture(path, cv2.CAP_FFMPEG,
-                                        [cv2.CAP_PROP_HW_ACCELERATION, cv2.VIDEO_ACCELERATION_ANY])
-        except Exception:
-            pass
-        if self.cap is None or not self.cap.isOpened():
-            self.cap = cv2.VideoCapture(path)
-        if not self.cap.isOpened():
+        for hw in ([True, False] if use_hw else [False]):
+            cap = self._open(path, hw)
+            if cap is None:
+                continue
+            ok, _ = cap.read()
+            if ok:
+                cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                self.cap = cap
+                break
+            cap.release()
+            if hw:
+                print(f"GPU 디코딩 실패 → 일반 디코딩으로 다시 엽니다: {os.path.basename(path)}")
+        if self.cap is None:
             raise IOError(f"영상을 열 수 없습니다: {path}")
         self.n = int(self.cap.get(cv2.CAP_PROP_FRAME_COUNT))
         self.fps = self.cap.get(cv2.CAP_PROP_FPS) or 30.0
@@ -80,6 +87,18 @@ class FrameReader:
         self.next_idx = 0
         self.cache = OrderedDict()
         self.cache_size = cache_size
+
+    @staticmethod
+    def _open(path, hw):
+        try:
+            if hw:
+                cap = cv2.VideoCapture(path, cv2.CAP_FFMPEG,
+                                       [cv2.CAP_PROP_HW_ACCELERATION, cv2.VIDEO_ACCELERATION_ANY])
+            else:
+                cap = cv2.VideoCapture(path)
+        except Exception:
+            return None
+        return cap if cap.isOpened() else None
 
     def get(self, i):
         i = max(0, min(i, self.n - 1))
@@ -267,6 +286,7 @@ def main():
     ap.add_argument("--keep-overlap", action="store_true",
                     help="새 구간을 저장할 때 겹치는 같은 action 구간을 덮어쓰지 않고 둘 다 남김")
     ap.add_argument("--labeler", default="", help="작업자 이름. 새로 저장하는 구간의 labeler 열에 들어감")
+    ap.add_argument("--no-hw", action="store_true", help="GPU 디코딩을 쓰지 않음 (HEVC 영상이 안 열리거나 화면이 깨질 때)")
     ap.add_argument("--max-width", type=int, default=1280, help="화면 표시 최대 너비 (4K 영상이면 축소)")
     args = ap.parse_args()
 
@@ -318,7 +338,7 @@ def main():
             click["x"] = x
 
     def open_video(vi):
-        r = FrameReader(videos[vi], args.max_width)
+        r = FrameReader(videos[vi], args.max_width, use_hw=not args.no_hw)
         name = os.path.basename(videos[vi])
         fps_map[name] = r.fps
         all_segs.setdefault(name, [])
