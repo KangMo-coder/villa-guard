@@ -302,6 +302,7 @@ curl -s -H "$A" localhost/api/<바뀐 경로> | grep -c '"<새 필드>"'   # 1�
 unset A J
 ```
 
+- 비밀번호에 `"`나 `\`가 들어 있으면 printf로 만든 JSON이 깨져 로그인이 실패합니다(토큰 길이 0).
 - 예: 2026-12-14 배포는 `/api/me/home`의 `unanswered_events`로 확인했습니다(8.1).
 
 되돌리기 (주민 웹도 같이 올렸으면 6.2의 되돌리기를 먼저)
@@ -510,6 +511,8 @@ UNION ALL SELECT 'event',         COUNT(*) FROM event         WHERE model_versio
 START TRANSACTION;
 ```
 
+블록을 통째로 붙여 넣지 말고 한 줄씩 실행하고, 줄마다 영향 행 수를 위에서 본 행 수와 비교합니다.
+
 ```sql
 DELETE FROM operator_verdict WHERE event_id IN (SELECT id FROM event WHERE model_version = 'manual-test');
 DELETE FROM fp_report        WHERE event_id IN (SELECT id FROM event WHERE model_version = 'manual-test');
@@ -565,7 +568,7 @@ docker run --rm --network host amazon/aws-cli s3api head-object --bucket "$B" --
 | 배포 기준 | main 7a6310a: BE-22 #118, BE-15 #119, BE-14 #120. 앱 jar만 바꿈. 주민 웹은 2026-12-12(8.3), 운영자 웹은 2026-12-11(8.4) 배포 그대로 |
 | 테스트 | 706개, 실패·skipped 0 |
 | 미리 확인 (2026-12-12) | 로컬 V3 실험에 쓴 jar와 서버 jar의 SHA-256이 같음. 서버 `.env`의 Flyway 설정은 `SPRING_FLYWAY_ENABLED`뿐(나머지는 기본값). RDS 자동 백업 보존 1일, 최근 복원 가능 시간과 시점 복원 화면 확인(실제 복원은 새 DB가 생겨 하지 않음) |
-| 배포 전 확인 | 시작 시각 2026-12-12 23:59. MySQL 8.4.11, Flyway V2까지 모두 성공, `CAUTION`·`SUSPECT`가 아닌 `level` 0건, `PENDING` 알림 없음, `manual-test` 이벤트 0건 |
+| 배포 전 확인 | 시작 시각 2026-12-12 23:59(자정을 넘겨 진행). MySQL 8.4.11, Flyway V2까지 모두 성공, `CAUTION`·`SUSPECT`가 아닌 `level` 0건, `PENDING` 알림 없음, `manual-test` 이벤트 0건 |
 | 백업 | `app.jar.before-be15` |
 | jar | 내 PC와 서버의 SHA-256이 같은 것을 보고 다시 시작 |
 | Flyway | V3 "notification level check" 적용(0.557초) |
