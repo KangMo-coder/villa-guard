@@ -28,3 +28,38 @@
 .skipLink:focus {
   top: 0;
 }
+
+.bottomNav {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+  gap: 4px;
+  border-top: 1px solid var(--border);
+  background: var(--card);
+}
+
+.navLink {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 4px;
+  min-height: 52px;
+  padding: 4px;
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.navLink[aria-current="page"],
+.navLink:hover {
+  color: var(--foreground);
+  background: var(--background);
+}
+
+.navLink[aria-current="page"] {
+  font-weight: 800;
+}

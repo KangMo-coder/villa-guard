@@ -267,6 +267,12 @@ paths:
           description: 열람 여부. 생략하면 전체
           schema:
             type: boolean
+        - name: unanswered
+          in: query
+          description: true이면 세대 응답과 오탐 신고가 없는 이벤트만 조회
+          schema:
+            type: boolean
+            default: false
       responses:
         '200':
           description: 내 세대 이벤트 목록
@@ -1837,6 +1843,12 @@ components:
           minimum: 0
           description: 우리 세대가 응답하지 않았고 오탐 신고도 없는 이벤트 수
           examples: [1]
+        unanswered_events:
+          type: array
+          maxItems: 3
+          description: 최근 감지 순 미응답 이벤트. 없으면 빈 배열
+          items:
+            $ref: '#/components/schemas/MyEventSummary'
         recent_events:
           type: array
           maxItems: 2

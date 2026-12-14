@@ -1,7 +1,7 @@
 import common from "../common.module.css";
 import styles from "./EventListPage.module.css";
 import { useCallback, useEffect, useState } from "react";
-import { useSearchParams } from "react-router";
+import { Link, useLocation, useSearchParams } from "react-router";
 import { getEvents } from "../api/events.js";
 import { getTelegramLink } from "../api/telegram.js";
 import { useResource } from "../hooks/useResource.js";
@@ -19,7 +19,7 @@ import { Pagination } from "./ui/pagination.jsx";
 
 const PAGE_SIZE = 5;
 
-const filterKeys = ["from", "to", "level", "action", "viewed"];
+const filterKeys = ["from", "to", "level", "action", "viewed", "unanswered"];
 const telegramLabels = {
   LINKED: "연결",
   NOT_LINKED: "미연결",
@@ -30,6 +30,7 @@ const telegramLabels = {
 export const EventListPage = () => {
   const { user, demo } = useSession();
   const [params, setParams] = useSearchParams();
+  const { state } = useLocation();
   const [filterError, setFilterError] = useState("");
   const filterString = params.toString();
   const load = useCallback(
@@ -75,21 +76,22 @@ export const EventListPage = () => {
       const value = fields.get(key);
       if (value) next.set(key, value);
     }
+    if (params.get("unanswered") === "true") next.set("unanswered", "true");
     if (from) next.set("from", kstDayStart(from));
     if (to) next.set("to", kstDayStart(to, 1));
-    setParams(next);
+    setParams(next, { state });
   };
 
   const resetFilters = (event) => {
     event.currentTarget.form?.reset();
     setFilterError("");
-    setParams({});
+    setParams({}, { state });
   };
 
   const changePage = (page) => {
     const next = new URLSearchParams(params);
     next.set("page", String(page));
-    setParams(next);
+    setParams(next, { state });
     document.getElementById("page-title")?.focus();
   };
 
@@ -97,8 +99,8 @@ export const EventListPage = () => {
     if (!data || data.page === 0 || data.page * data.size < data.total_count) return;
     const next = new URLSearchParams(filterString);
     next.set("page", String(Math.max(0, Math.ceil(data.total_count / data.size) - 1)));
-    setParams(next, { replace: true });
-  }, [data, filterString, setParams]);
+    setParams(next, { replace: true, state });
+  }, [data, filterString, setParams, state]);
 
   const endDate =
     params.get("to") && !Number.isNaN(new Date(params.get("to")).getTime())
@@ -108,12 +110,19 @@ export const EventListPage = () => {
         )
       : "";
   const hasFilters = filterKeys.some((key) => params.has(key));
+  const isUnansweredList = params.get("unanswered") === "true";
 
   return (
     <main id="main" className={common.page}>
+      {(isUnansweredList || state?.returnTo === "/home") && (
+        <Link to="/home" className={common.backLink}>
+          <Icon name="arrow" size={18} />
+          홈
+        </Link>
+      )}
       <div className={styles.pageHeading}>
         <h1 id="page-title" className={common.pageTitle} tabIndex={-1}>
-          알림 내역
+          {isUnansweredList ? "미응답 알림" : "알림 내역"}
         </h1>
 
         <Button
@@ -270,7 +279,7 @@ export const EventListPage = () => {
                     : "새 감지 알림이 도착하면 이곳에서 확인할 수 있어요."}
                 </p>
                 {params.size > 0 && (
-                  <Button variant="secondary" onClick={() => setParams({})}>
+                  <Button variant="secondary" onClick={() => setParams({}, { state })}>
                     전체 알림 보기
                   </Button>
                 )}

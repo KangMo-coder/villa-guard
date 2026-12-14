@@ -1,0 +1,181 @@
+.homeContent,
+.summaryCard {
+  display: grid;
+  gap: 12px;
+}
+
+.homeContent {
+  margin-top: 16px;
+  gap: 18px;
+}
+
+.pageHeading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.unit {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.unitIcon {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.buildingName {
+  min-width: 0;
+  font-weight: 500;
+}
+
+.unitNumber {
+  flex-shrink: 0;
+  font-weight: 500;
+}
+
+.eventGroupHeading h2,
+.summaryCard h2 {
+  color: var(--foreground);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+.summaryCard {
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--card);
+}
+
+.eventGroupHeading h2,
+.summaryCard h2 {
+  flex: 1;
+  min-width: 0;
+}
+
+.cardHeader {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cardIcon {
+  display: grid;
+  flex: 0 0 36px;
+  place-items: center;
+  height: 36px;
+  border-radius: 11px;
+  background: var(--secondary);
+  color: var(--foreground);
+}
+
+.cardHeader .telegramIcon {
+  flex-basis: 36px;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+}
+
+.cardHeader .telegramIcon svg {
+  width: 20px;
+  height: 20px;
+}
+
+.eventEmpty {
+  padding: 12px 16px;
+}
+
+.eventCount {
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.eventGroup {
+  overflow: hidden;
+}
+
+.eventGroupHeading {
+  padding: 12px 16px;
+}
+
+.eventGroup .cardAction {
+  padding-inline: 16px;
+  border-top: 0;
+}
+
+.eventGroupHeading,
+.eventGroup .cardAction {
+  position: relative;
+}
+
+.eventGroupHeading::after,
+.eventGroup .cardAction::before {
+  position: absolute;
+  inset-inline: 16px;
+  border-top: 1px solid var(--border);
+  content: "";
+  pointer-events: none;
+}
+
+.eventGroupHeading::after {
+  bottom: 0;
+}
+
+.eventGroup .cardAction::before {
+  top: 0;
+}
+
+.reviewCard {
+  gap: 10px;
+}
+
+.reviewResult {
+  padding-inline: 8px;
+}
+
+.reviewMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+
+.meta,
+.meta time {
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.meta,
+.meta time {
+  color: var(--muted);
+}
+
+.cardAction {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 4px;
+  border-top: 1px solid var(--border);
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.cardAction:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

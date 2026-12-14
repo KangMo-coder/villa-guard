@@ -30,17 +30,50 @@ const find = (events, id) => {
   return event;
 };
 
+const newestFirst = (a, b) => new Date(b.started_at) - new Date(a.started_at);
+const isUnanswered = (event) => !event.confirmed && !event.report;
+const eventListItem = (event) => ({
+  ...event,
+  viewed: Boolean(event.my_view),
+  response: event.current_response?.response || null,
+  verdict: event.verdict?.verdict || null,
+});
+
 export const listEvents = (filters) => {
   const items = read().filter((event) =>
     (!filters.level || filters.level.split(',').includes(event.level)) &&
     (!filters.action || filters.action.split(',').includes(event.action)) &&
+    (filters.unanswered !== 'true' || isUnanswered(event)) &&
     (!filters.viewed || Boolean(event.my_view) === (filters.viewed === 'true')) &&
     (!filters.from || new Date(event.started_at) >= new Date(filters.from)) &&
     (!filters.to || new Date(event.started_at) < new Date(filters.to))
-  ).sort((a, b) => new Date(b.started_at) - new Date(a.started_at));
+  ).sort(newestFirst);
   const page = Number(filters.page || 0);
   const size = Number(filters.size || 20);
-  return { items: items.slice(page * size, (page + 1) * size).map((event) => ({ ...event, viewed: Boolean(event.my_view), response: event.current_response?.response || null, verdict: event.verdict?.verdict || null })), page, size, total_count: items.length };
+  return { items: items.slice(page * size, (page + 1) * size).map(eventListItem), page, size, total_count: items.length };
+};
+
+export const readHome = (unit) => {
+  const events = read().sort(newestFirst);
+  const unanswered = events.filter(isUnanswered);
+  const reviewed = events
+    .filter((event) => event.report_status === 'REVIEWED' && event.verdict)
+    .sort((a, b) => new Date(b.verdict.created_at) - new Date(a.verdict.created_at))[0];
+
+  return {
+    unit,
+    unconfirmed_count: unanswered.length,
+    unanswered_events: unanswered.slice(0, 3).map(eventListItem),
+    recent_events: events.slice(0, 2).map(eventListItem),
+    latest_review: reviewed ? {
+      event_id: reviewed.event_id,
+      started_at: reviewed.started_at,
+      zone_name: reviewed.zone_name,
+      verdict: reviewed.verdict.verdict,
+      reviewed_at: reviewed.verdict.created_at,
+    } : null,
+    telegram: { status: 'NOT_LINKED', linked_at: null, expires_at: null },
+  };
 };
 
 export const readEvent = (id) => {

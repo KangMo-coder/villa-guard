@@ -4,14 +4,17 @@ import { useEffect } from "react";
 import {
   Link,
   Navigate,
+  NavLink,
   Outlet,
   Route,
   Routes,
   useLocation,
 } from "react-router";
 import { useSession } from "./hooks/useSession.js";
-import { eventDetailPath, legacyEventPath } from "./lib/eventLinks.js";
+import { eventDetailPath, legacyEventPath, unansweredEventsPath, unviewedEventsPath } from "./lib/eventLinks.js";
 import { LoginPage } from "./components/LoginPage.jsx";
+import { HomePage } from "./components/HomePage.jsx";
+import { Icon } from "./components/Icon.jsx";
 import { EventListPage } from "./components/EventListPage.jsx";
 import { EventDetailPage } from "./components/EventDetailPage.jsx";
 import { ReportPage } from "./components/ReportPage.jsx";
@@ -20,6 +23,12 @@ import { StatusPanel } from "./components/StatusPanel.jsx";
 import { Button } from "./components/Button.jsx";
 import { AccountMenu } from "./components/AccountMenu.jsx";
 import { TelegramSettingsPage } from "./components/TelegramSettingsPage.jsx";
+
+const residentTabs = [
+  { path: "/home", label: "홈", icon: "home" },
+  { path: "/events", label: "알림 내역", icon: "bell" },
+  { path: "/settings/telegram", label: "설정", icon: "tool" },
+];
 
 const ResidentLayout = () => {
   const { user, loading, error, signOut, retry, demo } = useSession();
@@ -36,12 +45,17 @@ const ResidentLayout = () => {
       </main>
     );
   if (!user) {
-    const eventPath = eventDetailPath(location.pathname);
+    const filters = new URLSearchParams(location.search);
+    let returnTo = eventDetailPath(location.pathname) || location.pathname;
+    if (location.pathname === "/events") {
+      if (filters.get("unanswered") === "true") returnTo = unansweredEventsPath;
+      else if (filters.get("viewed") === "false") returnTo = unviewedEventsPath;
+    }
     return (
       <Navigate
         to="/login"
         replace
-        state={{ returnTo: eventPath || (location.pathname === "/settings/telegram" ? location.pathname : "/events") }}
+        state={{ returnTo }}
       />
     );
   }
@@ -61,7 +75,7 @@ const ResidentLayout = () => {
         본문으로 이동
       </a>
       <header className={styles.appHeader}>
-        <Link to="/events" className={common.brand}>
+        <Link to="/home" className={common.brand}>
           <img
             className={common.brandLogo}
             src={`${import.meta.env.BASE_URL}favicon.svg`}
@@ -83,6 +97,14 @@ const ResidentLayout = () => {
       <footer className={common.appFooter}>
         우리 집 앞, 조금 더 안심할 수 있도록
       </footer>
+      <nav className={styles.bottomNav} aria-label="주민 메뉴">
+        {residentTabs.map(({ path, label, icon }) => (
+          <NavLink key={path} to={path} className={styles.navLink}>
+            <Icon name={icon} size={20} />
+            {label}
+          </NavLink>
+        ))}
+      </nav>
     </div>
   );
 };
@@ -97,6 +119,7 @@ export const App = () => {
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route element={<ResidentLayout />}>
+        <Route path="/home" element={<HomePage />} />
         <Route path="/settings/telegram" element={<TelegramSettingsPage />} />
         <Route
           path="/events"
@@ -118,10 +141,7 @@ export const App = () => {
       <Route
         path="/"
         element={
-          <Navigate
-            to={legacyEventPath(location.hash) || "/events"}
-            replace
-          />
+          <Navigate to={legacyEventPath(location.hash) || "/home"} replace />
         }
       />
       <Route

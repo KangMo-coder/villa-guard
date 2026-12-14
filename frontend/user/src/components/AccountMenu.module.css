@@ -3,15 +3,15 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 40px;
-  padding: 3px 8px 3px 4px;
-  border: 1px solid var(--border);
+  min-height: 44px;
+  padding: 4px 11px;
+  border: 0;
   border-radius: 999px;
   color: var(--foreground);
   background: var(--card);
   font-size: 13px;
   font-weight: 650;
-  transition: background-color 0.15s, border-color 0.15s;
+  transition: background-color 0.15s;
 }
 
 .trigger::after {
@@ -23,28 +23,7 @@
 .trigger[data-hovered],
 .trigger[data-pressed],
 .trigger[aria-expanded="true"] {
-  border-color: var(--gray-400);
   background: var(--secondary);
-}
-
-.avatar {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: var(--secondary);
-}
-
-.chevron {
-  display: flex;
-  color: var(--muted);
-  transform: rotate(90deg);
-  transition: transform 0.15s;
-}
-
-.trigger[aria-expanded="true"] .chevron {
-  transform: rotate(-90deg);
 }
 
 .popover {
@@ -153,17 +132,4 @@
 
 .itemText {
   min-width: 0;
-}
-
-.itemChevron {
-  display: flex;
-  margin-left: auto;
-  color: var(--gray-500);
-}
-
-.separator {
-  height: 1px;
-  margin: 3px 10px;
-  border: 0;
-  background: var(--border);
 }

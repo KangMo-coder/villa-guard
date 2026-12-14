@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router";
 import {
   deleteTelegramLink,
   getTelegramLink,
@@ -10,25 +9,9 @@ import common from "../common.module.css";
 import styles from "./TelegramSettingsPage.module.css";
 import { Button } from "./Button.jsx";
 import { Icon, Ring } from "./Icon.jsx";
+import { TelegramIcon, TelegramStatusBadge } from "./TelegramPresentation.jsx";
 
 import { getAlertSettings, updateCautionAlert } from "../api/setting.js";
-
-const labels = {
-  NOT_LINKED: "미연결",
-  PENDING: "연결 대기",
-  EXPIRED: "시간 만료",
-  LINKED: "연결됨",
-};
-
-function TelegramIcon() {
-  return (
-    <span className={styles.telegramIcon} aria-hidden="true">
-      <svg viewBox="0 0 24 24" fill="currentColor">
-        <path d="M21.7 3.8a1 1 0 0 0-1.05-.14L2.9 10.5a1 1 0 0 0 .06 1.89l4.58 1.51 1.73 5.42a1 1 0 0 0 1.67.4l2.42-2.45 3.87 2.85a1 1 0 0 0 1.57-.61l3.2-14.75a1 1 0 0 0-.3-.96ZM9.07 12.75l8.45-5.32-6.72 6.24-.4 3.03-1.33-3.95Z" />
-      </svg>
-    </span>
-  );
-}
 
 function ConnectionNote() {
   return (
@@ -45,12 +28,18 @@ function ConnectionNote() {
   );
 }
 
-function TelegramConnection() {
-  const [status, setStatus] = useState(null);
+function TelegramConnection({
+  status,
+  setStatus,
+  busy,
+  setBusy,
+  checkFailed,
+  setCheckFailed,
+  refresh,
+  onRefresh,
+}) {
   const [deepLink, setDeepLink] = useState(null);
   const [error, setError] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const [refresh, setRefresh] = useState(0);
   const locked = useRef(false);
 
   useEffect(() => {
@@ -62,11 +51,13 @@ function TelegramConnection() {
         const next = await getTelegramLink(controller.signal);
         if (controller.signal.aborted) return;
         setStatus(next);
+        setCheckFailed(false);
         if (next.status !== "PENDING") setDeepLink(null);
         if (next.status === "PENDING") timer = window.setTimeout(load, 5000);
-      } catch (err) {
+      } catch {
         if (controller.signal.aborted) return;
-        setError(err);
+        setStatus(null);
+        setCheckFailed(true);
       }
     };
     load();
@@ -74,7 +65,7 @@ function TelegramConnection() {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [busy, refresh]); // A new request starts after every action or manual refresh.
+  }, [busy, refresh, setStatus, setCheckFailed]);
 
   const start = async () => {
     if (locked.current) return;
@@ -99,8 +90,9 @@ function TelegramConnection() {
               "이미 연결된 계정이 있어요. 다른 계정으로 바꾸려면 먼저 연결을 해제해 주세요.",
             ),
           );
-        } catch (refreshError) {
-          setError(refreshError);
+        } catch {
+          setStatus(null);
+          setCheckFailed(true);
         }
       } else setError(err);
     } finally {
@@ -145,19 +137,15 @@ function TelegramConnection() {
           <h2 id="telegram-heading">텔레그램</h2>
         </div>
         {status && (
-          <span
-            className={`${styles.status} ${styles[status.status] || ""}`}
-            role="status"
-          >
-            {labels[status.status] || "확인 필요"}
-          </span>
+          <TelegramStatusBadge status={status.status} />
         )}
       </div>
-      {!status && !error && (
+      {!status && !error && !checkFailed && (
         <p className={styles.description} role="status">
           연결 상태를 확인하고 있어요.
         </p>
       )}
+      {checkFailed && <p className={styles.description}>연결 상태를 확인할 수 없어요.</p>}
       {status && (
         <>
           {status.status === "LINKED" && (
@@ -253,7 +241,7 @@ function TelegramConnection() {
                   disabled={busy}
                   onClick={() => {
                     setError(null);
-                    setRefresh((value) => value + 1);
+                    onRefresh();
                   }}
                 >
                   상태 다시 확인
@@ -294,9 +282,19 @@ function TelegramConnection() {
 
 export function TelegramSettingsPage() {
   const { demo } = useSession();
+  const [connectionStatus, setConnectionStatus] = useState(null);
+  const [connectionBusy, setConnectionBusy] = useState(false);
+  const [connectionCheckFailed, setConnectionCheckFailed] = useState(false);
+  const [connectionRefresh, setConnectionRefresh] = useState(0);
   const [enabled, setEnabled] = useState(null);
   const [saving, setSaving] = useState(false);
   const [alertError, setAlertError] = useState("");
+  const linked = !demo && connectionStatus?.status === "LINKED";
+  const canChangeAlerts = linked && !connectionBusy && enabled !== null && !saving;
+  const refreshConnection = () => {
+    setConnectionCheckFailed(false);
+    setConnectionRefresh((value) => value + 1);
+  };
 
   useEffect(() => {
     if (demo) return;
@@ -305,7 +303,7 @@ export function TelegramSettingsPage() {
 
     getAlertSettings(controller.signal)
       .then((settings) => {
-        setEnabled(settings.caution_alert_enabled);
+        if (!controller.signal.aborted) setEnabled(settings.caution_alert_enabled === true);
       })
       .catch(() => {
         if (!controller.signal.aborted) {
@@ -316,6 +314,7 @@ export function TelegramSettingsPage() {
   }, [demo]);
 
   const handleAlertChange = async (event) => {
+    if (!canChangeAlerts) return;
     const nextEnabled = event.target.checked;
 
     setSaving(true);
@@ -333,9 +332,6 @@ export function TelegramSettingsPage() {
 
   return (
     <main id="main" className={common.page}>
-      <Link to="/events" className={`${common.backLink} ${styles.backLink}`}>
-        <Icon name="arrow" size={18} /> 알림 내역
-      </Link>
       <div className={styles.pageHeading}>
         <h1 id="page-title" className={common.pageTitle} tabIndex={-1}>
           알림 설정
@@ -362,7 +358,16 @@ export function TelegramSettingsPage() {
           <ConnectionNote />
         </section>
       ) : (
-        <TelegramConnection />
+        <TelegramConnection
+          status={connectionStatus}
+          setStatus={setConnectionStatus}
+          busy={connectionBusy}
+          setBusy={setConnectionBusy}
+          checkFailed={connectionCheckFailed}
+          setCheckFailed={setConnectionCheckFailed}
+          refresh={connectionRefresh}
+          onRefresh={refreshConnection}
+        />
       )}
 
       <section
@@ -377,16 +382,18 @@ export function TelegramSettingsPage() {
             <span className={styles.cardEyebrow}>수신 설정</span>
             <h2 id="caution-alert-heading">주의 알림도 받기</h2>
           </div>
-          <input
-            className={styles.toggle}
-            type="checkbox"
-            role="switch"
-            aria-labelledby="caution-alert-heading"
-            aria-describedby="caution-alert-description caution-alert-note"
-            checked={enabled ?? false}
-            disabled={demo || enabled === null || saving}
-            onChange={handleAlertChange}
-          />
+          {(demo || connectionStatus) && (
+            <input
+              className={styles.toggle}
+              type="checkbox"
+              role="switch"
+              aria-labelledby="caution-alert-heading"
+              aria-describedby="caution-alert-description caution-alert-note"
+              checked={linked && enabled === true}
+              disabled={!canChangeAlerts}
+              onChange={handleAlertChange}
+            />
+          )}
         </div>
         <div className={styles.message}>
           <p id="caution-alert-description">
@@ -394,12 +401,22 @@ export function TelegramSettingsPage() {
             알림은 이 설정과 관계없이 항상 보내요.
           </p>
         </div>
-        <div className={styles.note}>
-          <span className={styles.noteIcon}>
-            <Icon name="info" size={16} />
-          </span>
-          <p id="caution-alert-note">텔레그램을 연결해야 알림을 받을 수 있어요.</p>
-        </div>
+        {connectionCheckFailed ? (
+          <div className={styles.actions}>
+            <p className={styles.alertError} role="alert">
+              <Icon name="info" size={16} />
+              <span>주의 알림 상태를 확인할 수 없어요.</span>
+            </p>
+            <Button variant="secondary" onClick={refreshConnection}>다시 시도</Button>
+          </div>
+        ) : (
+          <div className={styles.note}>
+            <span className={styles.noteIcon}>
+              <Icon name="info" size={16} />
+            </span>
+            <p id="caution-alert-note">텔레그램을 연결해야 알림을 받을 수 있어요.</p>
+          </div>
+        )}
         {alertError && (
           <p className={styles.alertError} role="alert">
             <Icon name="info" size={16} />

@@ -115,8 +115,9 @@
 }
 
 .responseButtons > :is(button, a) {
+  height: auto;
   min-height: 60px;
-  align-items: flex-start;
+  align-items: center;
   justify-content: flex-start;
   gap: 10px;
   padding: 8px 10px;
@@ -168,7 +169,6 @@
   place-items: center;
   flex: 0 0 18px;
   height: 18px;
-  margin-top: 1px;
   border: 1px solid #adb5bd;
   border-radius: 50%;
   background: #f8f9fa;
@@ -198,9 +198,20 @@
 }
 
 .successMessage {
-  color: #343a40;
-  font-size: 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: #edf7ef;
+  color: #235438;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.successMessage svg {
+  flex-shrink: 0;
 }
 
 .errorMessage {
@@ -246,10 +257,36 @@
   word-break: keep-all;
 }
 
+.reportCard .reportHeading {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.reportCard .reportAction {
+  display: inline-flex;
+  gap: 6px;
+  min-height: 44px;
+  padding-inline: 12px;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.reportHelp {
+  margin-top: 4px;
+  color: #495057;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
 .reportCard .cardContent > section:first-child {
   margin-top: 0;
-  padding-top: 0;
-  border-top: 0;
+  padding: 12px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--secondary);
 }
 
 .verdictCard .cardHeader {
