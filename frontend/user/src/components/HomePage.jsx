@@ -55,7 +55,7 @@ export const HomePage = () => {
                 ))}
                 {data.unconfirmed_count > unansweredEvents.length && (
                   <Link to={unansweredEventsPath} className={styles.cardAction}>
-                    그 외 {data.unconfirmed_count - unansweredEvents.length}건
+                    더보기
                     <Icon name="chevron" size={16} />
                   </Link>
                 )}
@@ -72,14 +72,13 @@ export const HomePage = () => {
                 <div className={`${styles.cardHeader} ${styles.eventGroupHeading}`}>
                   <span className={styles.cardIcon}><Icon name="bell" size={20} /></span>
                   <h2 id="home-recent">최근 알림</h2>
-                  <span className={styles.eventCount}>{data.recent_events.length}건</span>
                 </div>
                 {data.recent_events[0] && (
                   <EventCard event={data.recent_events[0]} summary returnTo="/home" />
                 )}
                 {data.recent_events.length > 1 && (
                   <Link to="/events" state={{ returnTo: "/home" }} className={styles.cardAction}>
-                    그 외 {data.recent_events.length - 1}건
+                    더보기
                     <Icon name="chevron" size={16} />
                   </Link>
                 )}
