@@ -37,7 +37,7 @@ const DetailContent = ({ initialEvent, reload, onResponseLocked }) => {
     try {
       const result = await saveResponse(event.event_id, response);
       setEvent((oldEvent) => ({ ...oldEvent, ...result }));
-      setMessage("응답을 저장했어요.");
+      setMessage("응답이 저장됐어요.");
     } catch (requestError) {
       if (requestError.code === "RESPONSE_LOCKED") {
         onResponseLocked(requestError.message);
@@ -152,6 +152,7 @@ const DetailContent = ({ initialEvent, reload, onResponseLocked }) => {
             )}
             {message && (
               <p className={styles.successMessage} role="status">
+                <Icon name="check" size={18} />
                 {message}
               </p>
             )}
@@ -197,7 +198,10 @@ const DetailContent = ({ initialEvent, reload, onResponseLocked }) => {
       {(!responseLocked || event.report) && (
         <Card className={styles.reportCard}>
           <CardHeader className={`${styles.cardHeader} ${styles.reportHeading}`}>
-            <CardTitle className={styles.sectionTitle}>오탐 신고</CardTitle>
+            <div>
+              <CardTitle className={styles.sectionTitle}>오탐 신고</CardTitle>
+              {!event.report && <p className={styles.reportHelp}>잘못 감지된 알림을 신고해 주세요.</p>}
+            </div>
             {busy ? (
               <Button variant="secondary" className={styles.reportAction} disabled>
                 응답 저장 중…

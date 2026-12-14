@@ -55,7 +55,7 @@ export const HomePage = () => {
                 ))}
                 {data.unconfirmed_count > unansweredEvents.length && (
                   <Link to={unansweredEventsPath} className={styles.cardAction}>
-                    그 외 {data.unconfirmed_count - unansweredEvents.length}건
+                    더보기
                     <Icon name="chevron" size={16} />
                   </Link>
                 )}
@@ -79,7 +79,7 @@ export const HomePage = () => {
                 )}
                 {data.recent_events.length > 1 && (
                   <Link to="/events" state={{ returnTo: "/home" }} className={styles.cardAction}>
-                    그 외 {data.recent_events.length - 1}건
+                    더보기
                     <Icon name="chevron" size={16} />
                   </Link>
                 )}
