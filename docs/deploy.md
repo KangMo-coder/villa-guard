@@ -29,7 +29,7 @@
 ```
 
 - FE도 같은 Nginx에서 서빙합니다(같은 출처라 CORS가 필요 없고 HTTPS 페이지에서 HTTP API를 부르는 혼합 콘텐츠 문제도 없습니다).
-- 시연은 HTTP 기준입니다. Route53·ACM은 쓸 수 없고 443 개방 여부는 학과 확인 중입니다(결정 문서 D-14).
+- 시연은 HTTP로 했습니다. Route53·ACM은 쓸 수 없었고 443 개방 여부를 확인하지 못해 HTTP로 시연했습니다(한계, 결정 문서 D-14).
 
 ## 3. AWS 리소스 (학과 계정, 서울 리전)
 
@@ -93,7 +93,7 @@ infra/
 
 ```powershell
 # jar 빌드 (backend에서, main 최신 기준). -plain jar는 만들지 않음
-./gradlew test       # skipped 0인지 확인 (Docker Desktop 켜고)
+./gradlew cleanTest test   # skipped 0인지 확인 (Docker Desktop 켜고). cleanTest는 UP-TO-DATE로 건너뛰지 않게
 ./gradlew bootJar
 copy build\libs\villa-guard-0.0.1-SNAPSHOT.jar ..\infra\deploy\app.jar
 
@@ -192,6 +192,7 @@ chmod 600 .env
 | `WORKER_API_KEY` | 32자 이상 |
 | `CLIP_S3_BUCKET` | 클립 저장소 기본값이 S3라 필수 |
 | `FRONT_URL` | `TELEGRAM_BOT_TOKEN`과 `TELEGRAM_BOT_USERNAME`이 둘 다 있으면 필수. `http://<서버 IP>` (끝에 `/` 없이) |
+| `CLIP_RETENTION_MODE` | 없거나 비어 있거나 `off`면 꺼짐, `dry-run`은 지울 대상만 로그(대상 건수, 판정 대기 신고 건수, 앞 10건 이벤트 id), `delete`는 실제 삭제. 대문자(`DELETE`)나 `dry_run`도 같은 값으로 읽지만 오타 같은 모르는 값이면 앱이 뜨지 않고 재시작을 반복(`restart: unless-stopped`). 작업은 기동 5분 뒤부터 1시간마다 돎. 켤 때는 `dry-run`으로 로그를 본 뒤 `delete`. 배포 서버는 `off`(8.5) |
 
 `AWS_REGION`과 텔레그램 값은 비어 있어도 뜹니다. 텔레그램 토큰이나 봇 이름이 비면 텔레그램만 꺼집니다.
 
@@ -211,7 +212,7 @@ docker compose logs -f app         # Flyway가 1, 1.1, 1.3을 적용하고 Start
 # 해시 만들기. 비밀번호는 프롬프트에만 두 번 입력. 출력 "x:" 뒤 60자가 해시 ($2y$도 Spring BCrypt가 받음)
 docker run --rm -it httpd:2.4-alpine htpasswd -nBC 10 x
 
-docker run --rm -it mysql:8.4 mysql -h <RDS 엔드포인트> -u villa_app -p villa_guard
+# 7장 "DB 접속"으로 접속한 뒤
 #   UPDATE users
 #      SET password_hash = '<새 BCrypt 해시>',
 #          token_version = token_version + 1
@@ -236,7 +237,7 @@ docker stats --no-stream
 ```
 
 ```bash
-docker run --rm -it mysql:8.4 mysql -h <RDS 엔드포인트> -u villa_app -p villa_guard
+# 7장 "DB 접속"으로 접속한 뒤
 #   SELECT version, success FROM flyway_schema_history;   -- 1, 1.1, 1.3 모두 1
 #   SELECT login_id, created_at FROM users;               -- 첫 기동 시각과 같은 한국 시간
 ```
@@ -269,7 +270,7 @@ SELECT id, type, level, created_at FROM notification WHERE status = 'PENDING';
 
 ```powershell
 # backend에서 (main 최신 기준). -plain jar는 만들지 않음
-./gradlew test
+./gradlew cleanTest test   # UP-TO-DATE로 건너뛰지 않게
 ./gradlew bootJar
 copy build\libs\villa-guard-0.0.1-SNAPSHOT.jar ..\infra\deploy\app.jar
 (Get-FileHash ..\infra\deploy\app.jar -Algorithm SHA256).Hash
@@ -340,11 +341,13 @@ docker compose up -d --build app
 
 로컬 PowerShell에서 (`frontend/user`, main 최신 기준)
 
+빌드 전에 `frontend/user`의 `.env` 파일과 `VITE_` 환경 변수에 `VITE_ENABLE_DEMO=true`가 없는지 확인합니다.
+
 ```powershell
 npm ci
 npm run lint
 npm test
-npm run build      # VITE_API_BASE_URL은 비움(같은 출처 /api). VITE_OPERATOR_PHONE은 번호가 정해지면 넣음
+npm run build      # VITE_API_BASE_URL은 비움(같은 출처 /api). VITE_OPERATOR_PHONE은 비워서 배포함
 ```
 
 서버에서 (임시 폴더가 이미 있으면 scp가 그 안에 `dist` 폴더를 하나 더 만들므로 먼저 지움)
@@ -424,6 +427,22 @@ rm -rf ~/dist-admin
 
 ## 7. 운영 메모
 
+DB 접속 (EC2의 `~/villa-guard`에서)
+
+서버에는 mysql 클라이언트가 없어 `mysql:8.4` 컨테이너로 접속합니다. 값은 `.env`에서 변수로 읽어 화면과 기록에 남기지 않습니다.
+
+```bash
+cd ~/villa-guard
+H=$(grep '^DB_URL=' .env | sed -E 's#^DB_URL=jdbc:mysql://([^:/]+).*#\1#')
+U=$(grep '^DB_USER=' .env | cut -d= -f2-)
+export MYSQL_PWD=$(grep '^DB_PASSWORD=' .env | cut -d= -f2-)
+docker run -it --rm -e MYSQL_PWD mysql:8.4 mysql -h "$H" -u "$U" --default-character-set=utf8mb4 villa_guard
+```
+
+- 끝나면 `unset H U MYSQL_PWD`를 실행합니다.
+- 한 번만 조회할 때는 `-it` 없이 끝에 `-e "SELECT …"`를 붙입니다.
+- mysql 창의 `NOW()`는 UTC이고 앱이 저장한 컬럼 값은 KST입니다.
+
 | 상황 | 방법 |
 |---|---|
 | 인스턴스 켜기·끄기 | EC2 → 인스턴스 ID → 오른쪽 위 **인스턴스 상태** → 시작·중지. 주황색 "인스턴스 시작" 버튼은 새 인스턴스 생성이라 누르지 않음. "인스턴스 종료"는 삭제 |
@@ -448,9 +467,7 @@ rm -rf ~/dist-admin
 
 확인용으로 만든 이벤트(예: `model_version`이 `manual-test`)를 지웁니다. `event`를 참조하는 테이블(`operator_verdict`, `fp_report`, `user_response`, `event_view`, `notification`)부터 지우고 마지막에 `event`를 지웁니다. `fp_report`가 `user_response`를 참조하므로 `fp_report`를 먼저 지웁니다.
 
-```bash
-docker run --rm -it mysql:8.4 mysql -h <RDS 엔드포인트> -u villa_app -p villa_guard
-```
+7장 "DB 접속"으로 접속한 뒤 아래를 실행합니다.
 
 ```sql
 -- 1) 대상 확인: 1행이어야 함. 2행 이상이면 아래 "여러 건일 때"로. clip_key가 NULL이 아니면 값을 적어 두고 COMMIT 뒤 S3 클립도 지움(아래)
@@ -674,7 +691,7 @@ docker run --rm --network host amazon/aws-cli s3api head-object --bucket "$B" --
 | 클립 | 워커 클립 업로드 201, 주민 상세 재생 확인 |
 | 앱 재시작 | 없음 |
 | 메모리 | 재지 못함 (아래) |
-| 그 밖 | 같은 날 낮에 인스턴스가 꺼져 있어 다시 켬, 원인 확인 중 |
+| 그 밖 | 같은 날 낮에 인스턴스가 꺼져 있어 다시 켬, 원인은 확인하지 못함(9장) |
 
 - 메모리는 이번에 재지 못했습니다. 다음 시연 때 `docker stats --no-stream`과 `free -h`로 재고, app이 650MiB를 넘으면 `docker-compose.yml`의 메모리 상한을 조정합니다(8.10 기준).
 
@@ -762,25 +779,24 @@ docker run --rm --network host amazon/aws-cli s3api head-object --bucket "$B" --
 ## 9. 남은 일
 
 - [x] EIP 연결 (학과)
-- [ ] 443 개방 여부 확인 → 열리면 무료 도메인 + Let's Encrypt로 HTTPS (D-14)
+- [x] 443 개방 여부 확인 → 열리면 무료 도메인 + Let's Encrypt로 HTTPS (D-14): 443 개방 여부를 확인하지 못해 HTTP로 시연함(한계)
 - [x] EC2 자동 중지 규칙과 시연일 운영 방법 확인 (학과)
 - [x] BE-3 jar로 교체 후 메모리 재측정, 로그인까지 동작 확인 (최종 완료 기준)
-- [ ] 자동 배포 (GitHub Actions + SSH 또는 self-hosted runner, 이미지는 GHCR)
-- [ ] 컨테이너를 root가 아닌 사용자로 실행
+- [x] 자동 배포 (GitHub Actions + SSH 또는 self-hosted runner, 이미지는 GHCR): 하지 않기로 함. 수동 배포(6장)
+- [x] 컨테이너를 root가 아닌 사용자로 실행: 하지 않음(한계)
 - [x] BE 기능 배포 전에 `villa_guard`에만 권한이 있는 앱 전용 DB 계정을 만들어 `DB_USER`를 교체 (권한 범위는 스키마 생성 방식에 맞춰 BE-3·BE-7과 정함)
 - [x] BE-3 jar 배포 때 `.env`에 `JWT_SECRET`, `WORKER_API_KEY` 추가 (`.env.example`은 BE-3 PR에서 추가)
-- [ ] 새 PC에서 로컬 실행 한 번에 성공하는 절차 (완료 기준)
+- [x] 새 PC에서 로컬 실행 한 번에 성공하는 절차 (완료 기준, #24): 다른 팀원 확인은 하지 못함(한계)
 - [x] 첫 배포 때 스키마(V1)와 기본 시드(V1.1)를 함께 적용 (V2 이후에 1.1을 넣으면 Flyway 검증 실패)
 - [x] 첫 배포 직후 시드 계정 비밀번호를 UPDATE로 바꾸고 token_version 올리기 (새 해시는 레포에 두지 않음, 바꾸기 전에는 서버 주소 공유하지 않기)
 - [x] RDS에 villa_app 계정 생성(villa_guard.* 전체 권한)하고 DB_USER 교체
 - [x] 프론트 빌드(FE-5)를 `web/`에 올려 선배포용 index.html 교체
 - [x] BE-10(U04·응답·신고)·FE-5 머지 뒤 다시 배포, 텔레그램 켠 상태로 메모리 재측정
-- [ ] 필요하면 `/api/operator/export`에만 `proxy_buffering off`
+- [x] 필요하면 `/api/operator/export`에만 `proxy_buffering off`: 하지 않음(한계)
 - [x] 리허설 때 워커 클립 업로드 201·재생 확인 (앱 경로는 2026-11-14 수동 업로드로 확인(8.10), 워커 업로드는 2026-11-20 1차 통합에서 확인(8.9))
 - [x] 운영자 웹(#87) 배포 뒤 `/admin/`에서 `operator01` 로그인·판정 확인
 - [x] 다음 시연 때 `docker stats --no-stream`·`free -h`로 메모리 재측정 (app 650MiB 넘으면 `docker-compose.yml` 상한 1GiB로, 8.10·8.11). 2026-12-01~12-14에 다섯 번 재서 모두 650MiB 아래(8.8·8.6·8.5·8.4·8.1)
-- [ ] 최종 발표도 녹화 영상으로 하기로 해서 자동 정지 예외는 필요 없음. 녹화하는 날 서버가 켜져 있으면 되므로 녹화 1시간 전에 켜고 `/health` 확인 (D-14)
-- [ ] 녹화 전 실제 워커로 heartbeat 204·`cam-01` `last_heartbeat_at` 갱신 확인 (8.4)
-- [ ] 2026-11-20 낮 인스턴스 정지 원인 확인 (EC2 콘솔 상태 전환 사유)
-- [ ] 녹화 때 휴대폰·PC에서 텔레그램을 닫아 두고 잠금 화면 푸시 확인 (8.2)
-- [ ] 녹화가 끝날 때까지 서버 백업을 지우지 않기: jar는 `~/villa-guard`의 `app.jar.before-unanswered`, `app.jar.before-be20`, `app.jar.before-be15`, 웹은 `~/web-before-u02`, `~/web-before-u07`, `~/web-before-fe`
+- [x] 최종 발표는 녹화 영상으로 하기로 해서 자동 정지 예외는 신청하지 않음. 서버가 필요한 날 켜고 `/health` 확인 (D-14)
+- [x] 녹화 전 실제 워커로 heartbeat 204·`cam-01` `last_heartbeat_at` 갱신 확인 (8.4). 2026-12-15 녹화 중 실제 워커 heartbeat 7번 모두 204, `cam-01` `worker_version` `manual-test` → `0.1.0`
+- [x] 2026-11-20 낮 인스턴스 정지 원인 확인: 학과 계정에 CloudTrail 조회 권한이 없어 확인하지 못함(2026-12-15). 꺼지면 콘솔에서 인스턴스 시작
+- [x] 녹화 때 휴대폰·PC에서 텔레그램을 닫아 두고 잠금 화면 푸시 확인 (8.2). 2026-12-15 녹화에서 확인
