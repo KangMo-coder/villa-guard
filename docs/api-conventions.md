@@ -225,12 +225,12 @@ ErrorResponse:
 | Should | 워커 | `POST /api/cameras/{camera_id}/heartbeat` | contracts 3.5 그대로. 받아서 저장만(끊김 알림은 구현 안 함) | BE-18 (#107) |
 | Should | U07 | `GET /api/me/settings`, `PATCH /api/me/settings` | 주의 알림 설정 (추가) | BE-14 (#90) |
 | Should | U02 | `GET /api/me/home` | 내 세대 현황(건물·세대, 미확인 수, 최근 이벤트 2개, 최근 검토 결과, 텔레그램 연결 상태, 응답이 필요한 이벤트 최대 3개) (추가) | BE-14 (#90) |
-| Should | U04·A07 | 필드 `repeat_analysis` | 반복 이벤트 분석 결과 (아래 참고) | BE-11 |
+| 제외 | U04·A07 | 필드 `repeat_analysis` | 반복 이벤트 분석 결과 (아래 참고). 이번 범위 제외(D-15) | BE-11 |
 | Could | A02 | `GET /api/operator/dashboard` | 전체 현황(카메라 수신 상태, 미열람·검토 대기·미매핑 수) (추가) | 작업 명세 미배정 · 서호진 |
-| 선택 | 텔레그램 | `POST /api/telegram/webhook` | 텔레그램 서버가 호출. webhook으로 바꿀 때만 (아래 참고) (추가) | BE-9 |
+| 선택 | 텔레그램 | `POST /api/telegram/webhook` | 텔레그램 서버가 호출. 쓰지 않음(webhook으로 바꿀 때만, 아래 참고) (추가) | BE-9 |
 
-- **`repeat_analysis`:** 새 경로가 아니라 `GET /api/events/{event_id}`와 A07 목록 응답에 붙는 필드입니다. 판단 근거(집계 기간, 영역, 이벤트 수·목록)를 담습니다(D-15, contracts 5장). 필드 모양은 서호진이 정하고 상세·목록 API 담당과 맞춥니다.
-- **텔레그램 webhook:** 개발·시연은 long polling으로 합니다. 학과 AWS는 HTTP 기준이라 long polling을 유지하고 공개 HTTPS 주소가 생기면 webhook으로 바꿀 수 있습니다(D-03, D-14). 바꾸면 텔레그램 서버가 이 경로로 Start 메시지를 보냅니다. FE는 호출하지 않으며 JWT 대신 텔레그램 `X-Telegram-Bot-Api-Secret-Token` 헤더로 확인합니다.
+- **`repeat_analysis`:** 새 경로가 아니라 `GET /api/events/{event_id}`와 A07 목록 응답에 붙는 필드입니다. 판단 근거(집계 기간, 영역, 이벤트 수·목록)를 담습니다(D-15, contracts 5장). 이번 범위에서 제외해 이 필드는 만들지 않았습니다(D-15).
+- **텔레그램 webhook:** 텔레그램 메시지는 long polling으로 받고 webhook은 쓰지 않습니다(D-03, D-14). webhook으로 바꾼다면 텔레그램 서버가 이 경로로 Start 메시지를 보내고, FE는 호출하지 않으며 JWT 대신 텔레그램 `X-Telegram-Bot-Api-Secret-Token` 헤더로 확인합니다.
 - **API가 아닌 서버 내부 작업(서호진):** 아래는 서버 안에서 처리되어 API 명세에는 넣지 않습니다.
     - 알림 발송 작업자와 재시도(notification outbox)
     - 카메라 끊김 감지와 장애·복구 알림은 구현하지 않음(heartbeat는 저장만)
