@@ -42,7 +42,7 @@ spring:
     clean-disabled: true
   servlet:
     multipart:
-      # 클립 업로드 (contracts 3.3, architecture 143줄): 파일 50MB, 요청 55MB(시각 파트 등 여유), Nginx는 60MB
+      # 클립 업로드 (contracts 3.3, architecture 5장 업로드 크기): 파일 50MB, 요청 55MB(시각 파트 등 여유), Nginx는 60MB
       max-file-size: 50MB
       max-request-size: 55MB
       # 메모리에 올리지 않고 바로 임시 파일로 받음 (EC2 t3.small 메모리 절약)
@@ -55,7 +55,7 @@ spring:
   task:
     scheduling:
       pool:
-        # @Scheduled 스레드: 알림 발송 작업자 + 카메라 끊김 점검 + 클립 30일 삭제(1시간마다, 보통 짧게 끝나지만 S3 장애 때는 건마다 최대 10초씩 길어질 수 있음) (SchedulingConfig)
+        # @Scheduled 스레드: 알림 발송 작업자(1초) + 클립 30일 삭제(1시간마다, 보통 짧게 끝나지만 S3 장애 때는 건마다 최대 10초씩 길어질 수 있음) (SchedulingConfig)
         size: 2
 
 app:
