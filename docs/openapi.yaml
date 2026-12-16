@@ -1751,7 +1751,7 @@ components:
 
     Action:
       type: string
-      description: 감지 행동(contracts 4장). Must 단계는 INTRUSION_ATTEMPT만 옵니다. FE는 모르는 값이 와도 '확인 중'으로 표시합니다
+      description: 감지 행동(contracts 4장). SUSPECT는 주로 INTRUSION_ATTEMPT, 주의(CAUTION)는 LOITERING으로 옵니다. FE는 모르는 값이 와도 '확인 중'으로 표시합니다
       enum: [INTRUSION_ATTEMPT, DOOR_TAMPERING, REPEATED_KNOCKING, LOITERING, WALL_CLIMBING]
 
     UserResponse:
