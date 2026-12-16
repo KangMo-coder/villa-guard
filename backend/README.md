@@ -401,8 +401,9 @@ docker compose logs -f --since 1m app | grep --line-buffered -E "알림 발송|�
 | `recent_events` | `MyEventService.list`(U03)의 앞 2개 |
 | `latest_review` | `MyHomeRepository.findLatestReviews`: 신고가 있는 이벤트 중 판정 시각이 가장 늦은 것 |
 | `telegram` | `TelegramLinkService.status` |
+| `unanswered_events` | `unconfirmed_count`가 0이 아니면 `MyEventService.list(unanswered=true)`(U03)의 앞 3개, 0이면 빈 목록. 조건은 `EventRepository.UNANSWERED`라 `unconfirmed_count`와 같음 |
 
-- 읽기 전용 트랜잭션 하나이고 열람 기록(`event_view`)은 남기지 않습니다. 조회는 최대 10번이며 이벤트 수가 늘어도 같습니다.
+- 읽기 전용 트랜잭션 하나이고 열람 기록(`event_view`)은 남기지 않습니다. 조회는 최대 16번(로그인 확인 조회 제외)이며 이벤트 수가 늘어도 같습니다.
 - 다른 세대가 먼저 신고한 이벤트는 우리 세대가 응답할 수 없어 미확인에서 뺍니다. 그래서 U03 목록의 `confirmed: false` 수와 다를 수 있습니다.
 - 카메라 수신 상태는 넣지 않습니다. 끊김 판단(`health_status`)이 구현되지 않아 늘 정상으로 보이기 때문입니다.
 - 배포할 때는 이 API가 들어간 jar를 홈 화면이 있는 주민 웹보다 먼저 올립니다. jar를 이전 것으로 되돌리면 주민 웹도 같이 되돌립니다.

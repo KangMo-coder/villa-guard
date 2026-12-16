@@ -221,10 +221,10 @@ ErrorResponse:
 | Must | U07 | `POST /api/me/telegram` | 연결 코드·딥링크 발급 | BE-9 |
 | Must | U07 | `GET /api/me/telegram` | 연결 상태(미연결·대기·만료·연결됨) (추가) | BE-9 |
 | Must | U07 | `DELETE /api/me/telegram` | 연결 해제 (추가) | BE-9 |
-| Must | U03 | `GET /api/me/events` | 내 세대 이벤트 목록·필터. 열람·응답·신고·검토 상태 포함 | BE-12 (#78) · 서호진 |
+| Must | U03 | `GET /api/me/events` | 내 세대 이벤트 목록·필터. 열람·응답·신고·검토 상태 포함. `unanswered=true`로 응답이 필요한 이벤트만 | BE-12 (#78) · 서호진 |
 | Should | 워커 | `POST /api/cameras/{camera_id}/heartbeat` | contracts 3.5 그대로. 카메라 끊김 알림의 입력 | BE-9 |
 | Should | U07 | `GET /api/me/settings`, `PATCH /api/me/settings` | 주의 알림 설정 (추가) | BE-14 (#90) |
-| Should | U02 | `GET /api/me/home` | 내 세대 현황(건물·세대, 미확인 수, 최근 이벤트 2개, 최근 검토 결과, 텔레그램 연결 상태) (추가) | BE-14 (#90) |
+| Should | U02 | `GET /api/me/home` | 내 세대 현황(건물·세대, 미확인 수, 최근 이벤트 2개, 최근 검토 결과, 텔레그램 연결 상태, 응답이 필요한 이벤트 최대 3개) (추가) | BE-14 (#90) |
 | Should | U04·A07 | 필드 `repeat_analysis` | 반복 이벤트 분석 결과 (아래 참고) | BE-11 |
 | Could | A02 | `GET /api/operator/dashboard` | 전체 현황(카메라 수신 상태, 미열람·검토 대기·미매핑 수) (추가) | 작업 명세 미배정 · 서호진 |
 | 선택 | 텔레그램 | `POST /api/telegram/webhook` | 텔레그램 서버가 호출. webhook으로 바꿀 때만 (아래 참고) (추가) | BE-9 |
