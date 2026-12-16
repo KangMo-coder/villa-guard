@@ -161,7 +161,7 @@ SPRING_PROFILES_ACTIVE=local ./gradlew bootRun         # Windows PowerShell: $en
 - 판정 저장과 `fp_report.status = REVIEWED`는 한 트랜잭션입니다(tables.md 1.2).
 - 감시영역 생성·수정을 READ COMMITTED로 두는 이유: REPEATABLE READ에서는 수정의 `DELETE FROM zone_unit`이 빈 구간 잠금(gap lock)을 남기고 camera 행을 기다리는 사이, 같은 카메라의 생성이 camera 행을 잡은 채 그 구간에 `zone_unit`을 INSERT하려고 해서 교착이 납니다(#70 리뷰, `ZoneConcurrencyDbTest`).
 - 감시영역을 저장하면 `camera.config_updated_at`을 올립니다(이전 값보다 최소 1초 뒤). 워커가 5분마다 비교해 영역을 바꿉니다(contracts 3.4). 생성·수정 모두 camera 행을 `FOR UPDATE`로 읽어서, 같은 카메라의 영역을 동시에 고쳐도 다른 트랜잭션이 올린 값을 보고 그보다 1초 뒤로 올립니다(수정은 zone → camera 순서, BE-21). **삭제 API는 없습니다**(`event.zone_id` FK, api-conventions 9장).
-- `camera`의 수신 상태 컬럼 8개(`last_heartbeat_at`~`health_changed_at`)는 엔티티에서 `insertable = false, updatable = false`입니다. heartbeat 수신과 끊김 점검의 UPDATE 쿼리만 쓰고, 영역 저장이 카메라 행을 저장해도 이 값은 건드리지 않습니다(BE-21, #107). 새 카메라의 `health_status`는 DB 기본값 `NORMAL`
+- `camera`의 수신 상태 컬럼 8개(`last_heartbeat_at`~`health_changed_at`)는 엔티티에서 `insertable = false, updatable = false`입니다. heartbeat 수신 UPDATE만 쓰고, 영역 저장이 카메라 행을 저장해도 이 값은 건드리지 않습니다(BE-21, #107). 새 카메라의 `health_status`는 DB 기본값 `NORMAL`
 - **MVP 한계: 운영 중에는 영역의 대상 세대나 위치를 바꾸지 않습니다.** 이벤트의 대상 세대를 따로 저장하지 않고 영역의 현재 매핑(`zone_unit`)으로 판단해서, 기존 영역을 고치면 지난 이벤트도 바뀐 기준으로 보입니다(주민 이벤트 목록·상세 권한, A07 `unit_id` 필터). 반대로 새 영역을 만들면 삭제·사용 중지가 없어 옛 영역이 워커 설정 조회에 남아 계속 감시됩니다. 사용 중지 컬럼(예: `disabled_at`, 설정 조회에서 제외)은 결정 문서에 Could로 남겨 둡니다(#70 리뷰).
 - 판정 동시 요청 테스트(`VerdictConcurrencyDbTest`)는 실제로 커밋하고, 끝나면 시드 이벤트 01의 판정을 지웁니다.
 
@@ -405,7 +405,7 @@ docker compose logs -f --since 1m app | grep --line-buffered -E "알림 발송|�
 
 - 읽기 전용 트랜잭션 하나이고 열람 기록(`event_view`)은 남기지 않습니다. 조회는 최대 16번(로그인 확인 조회 제외)이며 이벤트 수가 늘어도 같습니다.
 - 다른 세대가 먼저 신고한 이벤트는 우리 세대가 응답할 수 없어 미확인에서 뺍니다. 그래서 U03 목록의 `confirmed: false` 수와 다를 수 있습니다.
-- 카메라 수신 상태는 넣지 않습니다. 끊김 판단(`health_status`)이 구현되지 않아 늘 정상으로 보이기 때문입니다.
+- 카메라 수신 상태는 넣지 않습니다. 끊김 판단(`health_status`)을 구현하지 않아 늘 정상으로 보이기 때문입니다.
 - 배포할 때는 이 API가 들어간 jar를 홈 화면이 있는 주민 웹보다 먼저 올립니다. jar를 이전 것으로 되돌리면 주민 웹도 같이 되돌립니다.
 - 테스트: `MyHomeControllerTest`(응답 형식·권한), `MyHomeServiceDbTest`(값 계산, 열람 기록을 남기지 않는지)
 
@@ -457,7 +457,7 @@ docker compose logs -f --since 1m app | grep --line-buffered -E "알림 발송|�
 - `last_heartbeat_at`은 서버가 받은 시각(`Clock`, 초 단위), `worker_version`은 받은 값입니다. 같은 요청을 다시 보내도 `204`이고 `last_heartbeat_at`만 바뀝니다.
 - 응답: `204`, 없는 카메라 `404 NOT_FOUND`, `fps` 0 미만·999.99 초과나 `worker_version`이 없거나 비었거나 30자 초과면 `400` + `errors`, 시각 형식 오류·본문 없음은 `400`. 정상 보고는 로그를 남기지 않습니다.
 - **수신 상태 컬럼만 UPDATE 한 문장으로 바꿉니다**(`CameraHeartbeatRepository`). Camera 엔티티를 읽어 고치지 않으므로 heartbeat가 영역 수정(A06)의 `config_updated_at`이나 다른 컬럼을 덮어쓰지 않습니다. 행 하나만 잠깐 잠그고 다른 행은 잠그지 않아 교착이 생기지 않습니다. 반대로 영역 저장도 이 컬럼들을 엔티티로 쓰지 않습니다(BE-21 #114).
-- 끊김 판단(1분 점검)과 운영자 장애·복구 알림(`OPERATOR_CAMERA_DOWN`·`OPERATOR_CAMERA_RECOVERED`)은 아직 구현 전입니다. `health_status`·`down_reason`·`health_changed_at`은 바꾸지 않습니다. 스케줄러 스레드 수도 그대로입니다.
+- 끊김 판단과 운영자 장애·복구 알림은 구현하지 않습니다. 워커 `last_frame_at`이 영상 시각 기준이라 판단 근거로 쓰지 않습니다. `health_status`·`down_reason`·`health_changed_at`은 바꾸지 않습니다.
 - 테스트: `CameraHeartbeatDbTest`(저장 규칙, 검증, 다른 컬럼 유지, 영역 수정 뒤 값 유지), `WorkerApiSecurityTest`(워커 키·JWT)
 
 문서에 근거가 없어 이 작업에서 정한 규칙 (contracts 3.5에 없음):
