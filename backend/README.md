@@ -465,7 +465,7 @@ docker compose logs -f --since 1m app | grep --line-buffered -E "알림 발송|�
 - **`last_heartbeat_at`은 서버 수신 시각**: 본문에 보낸 시각이 없고, "heartbeat 자체가 5분 넘게 안 옴"은 서버 기준으로만 판단할 수 있습니다.
 - **`last_frame_at`과 `fps` 중 하나만 null이어도 받은 그대로 저장**: 막으면 워커는 실패 로그를 처음 한 번만 남겨서 heartbeat가 조용히 끊깁니다.
 - **프레임 시각은 미래·과거여도 덮어씀**: 재생 모드와 `--speed` 시연에서 워커는 영상 시간 기준 시각을 보냅니다.
-- **`fps` 0~999.99, 소수 둘째 자리 반올림, `worker_version` 1~30자**: DB 컬럼(`DECIMAL(5,2)`, `VARCHAR(30)`)에 맞춤. `fps`가 null이면 `last_fps`도 NULL입니다.
+- **`fps` 0 이상 999.99 이하, 소수 둘째 자리 반올림, `worker_version` 1자 이상 30자 이하**: DB 컬럼(`DECIMAL(5,2)`, `VARCHAR(30)`)에 맞춤. `fps`가 null이면 `last_fps`도 NULL입니다.
 - **필드가 없으면 null과 같게 처리**: openapi는 세 필드를 `required`로 두고 워커도 모두 보냅니다. 서버만 너그럽게 받습니다.
 
 한계:
