@@ -29,7 +29,7 @@
 ```
 
 - FE도 같은 Nginx에서 서빙합니다(같은 출처라 CORS가 필요 없고 HTTPS 페이지에서 HTTP API를 부르는 혼합 콘텐츠 문제도 없습니다).
-- 시연은 HTTP로 했습니다. Route53·ACM은 쓸 수 없었고 443 개방 여부를 확인하지 못해 HTTP로 시연했습니다(한계, 결정 문서 D-14).
+- 시연은 HTTPS 없이 HTTP로 했습니다(한계, 결정 문서 D-14).
 
 ## 3. AWS 리소스 (학과 계정, 서울 리전)
 
@@ -779,7 +779,7 @@ docker run --rm --network host amazon/aws-cli s3api head-object --bucket "$B" --
 ## 9. 남은 일
 
 - [x] EIP 연결 (학과)
-- [x] 443 개방 여부 확인 → 열리면 무료 도메인 + Let's Encrypt로 HTTPS (D-14): 443 개방 여부를 확인하지 못해 HTTP로 시연함(한계)
+- [x] HTTPS 적용 (무료 도메인 + Let's Encrypt, D-14): 적용하지 않고 HTTP로 시연함(한계)
 - [x] EC2 자동 중지 규칙과 시연일 운영 방법 확인 (학과)
 - [x] BE-3 jar로 교체 후 메모리 재측정, 로그인까지 동작 확인 (최종 완료 기준)
 - [x] 자동 배포 (GitHub Actions + SSH 또는 self-hosted runner, 이미지는 GHCR): 하지 않기로 함. 수동 배포(6장)
