@@ -251,9 +251,9 @@ ErrorResponse:
 | Must | U05 | `POST /api/events/{event_id}/report` | 오탐 신고. `fp_report`와 `NORMAL` 응답을 한 트랜잭션으로 저장. 본문 `reason`·`detail`·`training_consent`. RESIDENT 전용, 운영자는 `403` (변경) | BE-10 |
 | Must | A08 | `GET /api/operator/reports` | 신고 목록 | BE-8 |
 | Must | A08 | `POST /api/operator/events/{event_id}/verdict` | 판정·근거 저장(이벤트당 1회, 저장 후 잠금). A08 신고 건은 필수, A07 일반 이벤트는 선택이며 같은 API를 씀(D-06) | BE-8 |
-| Must | (화면 없음) | `GET /api/operator/export` | 판정 완료 데이터 내보내기(D-12). 응답 형식은 9장 | BE-10 |
-| Should | 워커 | `PUT /api/cameras/{camera_id}/snapshot` | contracts 3.6 그대로. 저장소·`<img>`용 서명 URL을 클립과 같이 쓰려고 BE-8에서 옮김 | BE-9 (남주연, 클립 저장소) |
-| Should | A06 | `GET /api/operator/cameras/{camera_id}/snapshot` | 스냅샷 조회. 위와 같은 이유로 BE-8에서 옮김 | BE-9 (남주연, 클립 저장소) |
+| Must | (화면 없음) | `GET /api/operator/export` | 판정 완료 데이터 내보내기(D-12). 응답 형식은 9장 | BE-10 (#82) · 강원모 |
+| Should | 워커 | `PUT /api/cameras/{camera_id}/snapshot` | contracts 3.6 그대로. 저장소·`<img>`용 서명 URL을 클립과 같이 쓰려고 BE-8에서 옮김. 구현하지 않음 | BE-9 (남주연, 클립 저장소) |
+| Should | A06 | `GET /api/operator/cameras/{camera_id}/snapshot` | 스냅샷 조회. 위와 같은 이유로 BE-8에서 옮김. 구현하지 않음 | BE-9 (남주연, 클립 저장소) |
 | Should | A06 | `GET·POST /api/operator/zones`, `GET·PUT /api/operator/zones/{zone_id}` | 감시영역 조회·생성·수정. **삭제 없음**(9장) | BE-8 |
 | Should | A06 | `GET /api/operator/cameras`, `GET /api/operator/units` | A06에서 카메라·대상 세대를 고르는 **조회만** (추가). 등록·수정은 아래 Could | BE-8 |
 | Should | A07 | `GET /api/operator/events` | 운영자 이벤트 목록·필터(기간·영역 유형·세대·등급·행동·본인 열람) | BE-8 |
