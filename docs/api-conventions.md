@@ -210,7 +210,7 @@ ErrorResponse:
 5. 나머지 Must
 
 - **Must:** U01·U03·U04·U05·U06·U07(텔레그램 연결), A01·A08, 판정 데이터 내보내기
-- **Should:** U02 현황, U07 주의 알림 설정, A06 감시영역 지정, A07 이벤트 조회, 카메라 끊김 알림
+- **Should:** U02 현황, U07 주의 알림 설정, A06 감시영역 지정, A07 이벤트 조회, 카메라 heartbeat 수신(끊김 알림은 구현 안 함)
 - **Could:** A02 전체 현황, A03~A05 관리 UI (Must 단계는 시드 데이터로 대체)
 
 ### 8.1 서호진
@@ -221,19 +221,19 @@ ErrorResponse:
 | Must | U07 | `POST /api/me/telegram` | 연결 코드·딥링크 발급 | BE-9 |
 | Must | U07 | `GET /api/me/telegram` | 연결 상태(미연결·대기·만료·연결됨) (추가) | BE-9 |
 | Must | U07 | `DELETE /api/me/telegram` | 연결 해제 (추가) | BE-9 |
-| Must | U03 | `GET /api/me/events` | 내 세대 이벤트 목록·필터. 열람·응답·신고·검토 상태 포함 | BE-12 (#78) · 서호진 |
-| Should | 워커 | `POST /api/cameras/{camera_id}/heartbeat` | contracts 3.5 그대로. 카메라 끊김 알림의 입력 | BE-9 |
+| Must | U03 | `GET /api/me/events` | 내 세대 이벤트 목록·필터. 열람·응답·신고·검토 상태 포함. `unanswered=true`로 응답이 필요한 이벤트만 | BE-12 (#78) · 서호진 |
+| Should | 워커 | `POST /api/cameras/{camera_id}/heartbeat` | contracts 3.5 그대로. 받아서 저장만(끊김 알림은 구현 안 함) | BE-18 (#107) |
 | Should | U07 | `GET /api/me/settings`, `PATCH /api/me/settings` | 주의 알림 설정 (추가) | BE-14 (#90) |
-| Should | U02 | `GET /api/me/home` | 내 세대 현황(건물·세대, 미확인 수, 최근 이벤트 2개, 최근 검토 결과, 텔레그램 연결 상태) (추가) | BE-14 (#90) |
-| Should | U04·A07 | 필드 `repeat_analysis` | 반복 이벤트 분석 결과 (아래 참고) | BE-11 |
+| Should | U02 | `GET /api/me/home` | 내 세대 현황(건물·세대, 미확인 수, 최근 이벤트 2개, 최근 검토 결과, 텔레그램 연결 상태, 응답이 필요한 이벤트 최대 3개) (추가) | BE-14 (#90) |
+| 제외 | U04·A07 | 필드 `repeat_analysis` | 반복 이벤트 분석 결과 (아래 참고). 이번 범위 제외(D-15) | BE-11 |
 | Could | A02 | `GET /api/operator/dashboard` | 전체 현황(카메라 수신 상태, 미열람·검토 대기·미매핑 수) (추가) | 작업 명세 미배정 · 서호진 |
-| 선택 | 텔레그램 | `POST /api/telegram/webhook` | 텔레그램 서버가 호출. webhook으로 바꿀 때만 (아래 참고) (추가) | BE-9 |
+| 선택 | 텔레그램 | `POST /api/telegram/webhook` | 텔레그램 서버가 호출. 쓰지 않음(webhook으로 바꿀 때만, 아래 참고) (추가) | BE-9 |
 
-- **`repeat_analysis`:** 새 경로가 아니라 `GET /api/events/{event_id}`와 A07 목록 응답에 붙는 필드입니다. 판단 근거(집계 기간, 영역, 이벤트 수·목록)를 담습니다(D-15, contracts 5장). 필드 모양은 서호진이 정하고 상세·목록 API 담당과 맞춥니다.
-- **텔레그램 webhook:** 개발·시연은 long polling으로 합니다. 학과 AWS는 HTTP 기준이라 long polling을 유지하고 공개 HTTPS 주소가 생기면 webhook으로 바꿀 수 있습니다(D-03, D-14). 바꾸면 텔레그램 서버가 이 경로로 Start 메시지를 보냅니다. FE는 호출하지 않으며 JWT 대신 텔레그램 `X-Telegram-Bot-Api-Secret-Token` 헤더로 확인합니다.
+- **`repeat_analysis`:** 새 경로가 아니라 `GET /api/events/{event_id}`와 A07 목록 응답에 붙는 필드입니다. 판단 근거(집계 기간, 영역, 이벤트 수·목록)를 담습니다(D-15, contracts 5장). 이번 범위에서 제외해 이 필드는 만들지 않았습니다(D-15).
+- **텔레그램 webhook:** 텔레그램 메시지는 long polling으로 받고 webhook은 쓰지 않습니다(D-03, D-14). webhook으로 바꾼다면 텔레그램 서버가 이 경로로 Start 메시지를 보내고, FE는 호출하지 않으며 JWT 대신 텔레그램 `X-Telegram-Bot-Api-Secret-Token` 헤더로 확인합니다.
 - **API가 아닌 서버 내부 작업(서호진):** 아래는 서버 안에서 처리되어 API 명세에는 넣지 않습니다.
     - 알림 발송 작업자와 재시도(notification outbox)
-    - 카메라 끊김 감지 스케줄러와 장애·복구 알림(D-10)
+    - 카메라 끊김 감지와 장애·복구 알림은 구현하지 않음(heartbeat는 저장만)
     - 주민 '실제 의심' 응답 시 운영자 알림(D-10 Should): 남주연의 응답 API가 SUSPICIOUS로 저장할 때 서호진의 알림 모듈을 호출합니다. 호출 방법(메서드 이름·인자)은 담당자 간 코드에서 맞춥니다
     - 운영자 텔레그램 수신처: 화면 없이 설정값(D-10)
 
@@ -251,9 +251,9 @@ ErrorResponse:
 | Must | U05 | `POST /api/events/{event_id}/report` | 오탐 신고. `fp_report`와 `NORMAL` 응답을 한 트랜잭션으로 저장. 본문 `reason`·`detail`·`training_consent`. RESIDENT 전용, 운영자는 `403` (변경) | BE-10 |
 | Must | A08 | `GET /api/operator/reports` | 신고 목록 | BE-8 |
 | Must | A08 | `POST /api/operator/events/{event_id}/verdict` | 판정·근거 저장(이벤트당 1회, 저장 후 잠금). A08 신고 건은 필수, A07 일반 이벤트는 선택이며 같은 API를 씀(D-06) | BE-8 |
-| Must | (화면 없음) | `GET /api/operator/export` | 판정 완료 데이터 내보내기(D-12). 응답 형식은 9장 | BE-10 |
-| Should | 워커 | `PUT /api/cameras/{camera_id}/snapshot` | contracts 3.6 그대로. 저장소·`<img>`용 서명 URL을 클립과 같이 쓰려고 BE-8에서 옮김 | BE-9 (남주연, 클립 저장소) |
-| Should | A06 | `GET /api/operator/cameras/{camera_id}/snapshot` | 스냅샷 조회. 위와 같은 이유로 BE-8에서 옮김 | BE-9 (남주연, 클립 저장소) |
+| Must | (화면 없음) | `GET /api/operator/export` | 판정 완료 데이터 내보내기(D-12). 응답 형식은 9장 | BE-10 (#82) · 강원모 |
+| Should | 워커 | `PUT /api/cameras/{camera_id}/snapshot` | contracts 3.6 그대로. 저장소·`<img>`용 서명 URL을 클립과 같이 쓰려고 BE-8에서 옮김. 구현하지 않음 | BE-9 (남주연, 클립 저장소) |
+| Should | A06 | `GET /api/operator/cameras/{camera_id}/snapshot` | 스냅샷 조회. 위와 같은 이유로 BE-8에서 옮김. 구현하지 않음 | BE-9 (남주연, 클립 저장소) |
 | Should | A06 | `GET·POST /api/operator/zones`, `GET·PUT /api/operator/zones/{zone_id}` | 감시영역 조회·생성·수정. **삭제 없음**(9장) | BE-8 |
 | Should | A06 | `GET /api/operator/cameras`, `GET /api/operator/units` | A06에서 카메라·대상 세대를 고르는 **조회만** (추가). 등록·수정은 아래 Could | BE-8 |
 | Should | A07 | `GET /api/operator/events` | 운영자 이벤트 목록·필터(기간·영역 유형·세대·등급·행동·본인 열람) | BE-8 |
@@ -265,7 +265,7 @@ ErrorResponse:
 
 화면에 보여 줄 상태는 DB 컬럼에서 계산해 enum 하나로 내려줍니다. FE가 여러 컬럼을 조합하지 않아도 되게 하기 위해서입니다.
 
-**카메라 수신 상태** (`connection_status`, A02·A05)
+**카메라 수신 상태** (`connection_status`, A02·A05) (A02·A05를 구현하지 않아 쓰는 API 없음)
 
 위 줄부터 차례로 판단합니다. 한 번도 heartbeat가 없는 카메라도 `health_status` 기본값은 `NORMAL`이라 `NOT_CONNECTED`를 먼저 봐야 합니다.
 

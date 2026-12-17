@@ -131,6 +131,7 @@ paths:
         허용 역할: RESIDENT. 운영자나 세대가 없는 주민이 호출하면 `403 FORBIDDEN`입니다. 이 API는 아무것도 기록하지 않습니다(열람 기록은 U04).
         이벤트 범위는 U03 목록과 같습니다. 로그인한 주민의 세대에 매핑된 세대 전용(PRIVATE) 영역만 보고 공용(COMMON) 영역은 넣지 않습니다(D-04).
         - `unconfirmed_count`: 우리 세대가 응답하지 않았고(D-08) 오탐 신고도 없는 이벤트 수. 주의(CAUTION) 이벤트도 세며 열람 여부와는 관계없습니다. 다른 세대가 먼저 신고한 이벤트는 우리 세대가 응답할 수 없어서 세지 않습니다(U03 목록의 `confirmed: false` 수와 다를 수 있음)
+        - `unanswered_events`: `unconfirmed_count`와 같은 조건의 이벤트를 최근 감지 순으로 최대 3개(U03 `unanswered=true`의 앞 3개). 없으면 빈 배열
         - `recent_events`: U03 목록의 앞 2개와 같은 항목, 같은 순서
         - `latest_review`: 오탐 신고가 있는 이벤트 중 판정 시각이 가장 늦은 것. U03 목록처럼 같은 영역의 다른 세대가 신고한 이벤트의 판정도 보입니다. 신고 없이 운영자가 판정한 이벤트는 넣지 않습니다(D-06). 판정 근거는 상세(U04)에서 봅니다
         - `telegram`: `GET /api/me/telegram`과 같은 값
@@ -154,6 +155,18 @@ paths:
                       building_id: 1
                       building_name: 샘플빌라
                     unconfirmed_count: 1
+                    unanswered_events:
+                      - event_id: 3a7d1c4b-9e2f-4a8b-b1c6-5d0e7f2a9b34
+                        started_at: '2026-11-03T22:14:05+09:00'
+                        zone_id: zone-201-door
+                        zone_name: 201호 현관
+                        level: SUSPECT
+                        action: INTRUSION_ATTEMPT
+                        viewed: false
+                        confirmed: false
+                        response: null
+                        report_status: null
+                        verdict: null
                     recent_events:
                       - event_id: 3a7d1c4b-9e2f-4a8b-b1c6-5d0e7f2a9b34
                         started_at: '2026-11-03T22:14:05+09:00'
@@ -193,6 +206,7 @@ paths:
                       building_id: 1
                       building_name: 샘플빌라
                     unconfirmed_count: 0
+                    unanswered_events: []
                     recent_events: []
                     latest_review: null
                     telegram: { status: NOT_LINKED, linked_at: null, expires_at: null }
@@ -222,7 +236,7 @@ paths:
         `400 INVALID_REQUEST`
         - `page`가 0보다 작음, `size`가 1~100 밖 → `errors[].field`가 `page`·`size`
         - `from`이 `to`와 같거나 뒤 → `errors[].field`가 `to`
-        - 시각 형식 오류(오프셋 없음, `+`를 `%2B`로 인코딩하지 않음 포함), 모르는 `level`·`action` 값, `viewed`가 boolean이 아님 → `errors` 없음
+        - 시각 형식 오류(오프셋 없음, `+`를 `%2B`로 인코딩하지 않음 포함), 모르는 `level`·`action` 값, `viewed`·`unanswered`가 boolean이 아님 → `errors` 없음
         - 시각은 `Z`나 밀리초가 붙어도 받습니다. 한국 시간으로 바꾸고 밀리초는 버립니다(DB는 초 단위, tables.md 1장)
       operationId: listMyEvents
       security:
@@ -269,7 +283,7 @@ paths:
             type: boolean
         - name: unanswered
           in: query
-          description: true이면 세대 응답과 오탐 신고가 없는 이벤트만 조회
+          description: true이면 세대 응답과 오탐 신고가 없는 이벤트만 조회. U02 `unconfirmed_count`와 같은 조건
           schema:
             type: boolean
             default: false
@@ -1039,10 +1053,10 @@ paths:
       description: |
         `docs/contracts.md` 3.5를 옮긴 것입니다. 계약이 우선입니다. [Should]
         - 워커가 카메라마다 60초마다 보냅니다
-        - 첫 프레임을 받기 전에는 `last_frame_at`과 `fps`가 `null`입니다. 백엔드는 `null` heartbeat를 처음 받은 시각부터 5분 넘게 `null`이 이어지면 영상 수신 중단으로 봅니다
+        - 첫 프레임을 받기 전에는 `last_frame_at`과 `fps`가 `null`입니다. 계약은 `null` heartbeat를 처음 받은 시각부터 5분 넘게 `null`이 이어지면 영상 수신 중단으로 본다고 정했지만 백엔드는 이 판단을 구현하지 않았습니다
         - 프레임을 받다가 끊기면 `last_frame_at`은 마지막 프레임 시각을 그대로 보내고 `fps`는 `0`입니다
         - 워커가 재시작해서 `null`이 다시 와도 이전에 프레임을 받은 적이 있으면 백엔드는 마지막 프레임 시각을 유지합니다
-        - 백엔드는 1분마다 점검해 영상 수신 중단(`last_frame_at`이 5분 넘게 멈춤)과 워커 통신 중단(heartbeat가 5분 넘게 없음)을 구분합니다(D-10, 아키텍처 흐름 D). **아직 구현 전**이며, 지금은 받은 값을 `camera` 행에 저장만 합니다(BE-18 #107)
+        - 백엔드는 받은 값을 `camera` 행에 저장만 하고 끊김 판단과 알림은 하지 않습니다. 워커 `last_frame_at`이 영상 시각 기준이라 서버 시각과 비교할 수 없기 때문입니다(BE-18 #107)
 
         저장 규칙(tables.md 3.5)
         - `last_heartbeat_at`은 서버가 받은 시각(초 단위)입니다
@@ -1290,7 +1304,7 @@ paths:
       tags: [운영자]
       summary: A06 감시영역 생성
       description: |
-        스냅샷 위에서 지정한 사각형·도어락 위치·대상 세대를 저장합니다(D-16, Should). 허용 역할: OPERATOR. 응답 `201`.
+        운영자가 지정한 사각형·도어락 위치·대상 세대를 저장합니다(D-16, Should). 허용 역할: OPERATOR. 응답 `201`.
         - `zone_id`는 운영자가 입력합니다. 영문 소문자·숫자를 `-`로 이은 64자 이하(예 `zone-201-door`). 이미 있으면 `409 ZONE_ALREADY_EXISTS`
         - `rect`: 0~1 정규화, 좌상단 원점. `x·y ≥ 0`, `width·height > 0`, `x + width ≤ 1`, `y + height ≤ 1`. 소수 넷째 자리까지 저장하며 넘는 자리는 버립니다(프레임 밖으로 밀려나지 않게)
         - `door_lock_point`: 세대 전용(`PRIVATE`)은 필수, 공용(`COMMON`)은 선택(담장은 `null`). 있으면 0~1이고 소수 넷째 자리로 반올림해 저장합니다
@@ -1737,7 +1751,7 @@ components:
 
     Action:
       type: string
-      description: 감지 행동(contracts 4장). Must 단계는 INTRUSION_ATTEMPT만 옵니다. FE는 모르는 값이 와도 '확인 중'으로 표시합니다
+      description: 감지 행동(contracts 4장). SUSPECT는 주로 INTRUSION_ATTEMPT, 주의(CAUTION)는 LOITERING으로 옵니다. FE는 모르는 값이 와도 '확인 중'으로 표시합니다
       enum: [INTRUSION_ATTEMPT, DOOR_TAMPERING, REPEATED_KNOCKING, LOITERING, WALL_CLIMBING]
 
     UserResponse:
@@ -1816,7 +1830,7 @@ components:
     MyHome:
       type: object
       description: U02 내 세대 현황
-      required: [unit, unconfirmed_count, recent_events, latest_review, telegram]
+      required: [unit, unconfirmed_count, recent_events, latest_review, telegram, unanswered_events]
       properties:
         unit:
           type: object
