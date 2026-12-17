@@ -779,24 +779,28 @@ docker run --rm --network host amazon/aws-cli s3api head-object --bucket "$B" --
 ## 9. 남은 일
 
 - [x] EIP 연결 (학과)
-- [x] HTTPS 적용 (무료 도메인 + Let's Encrypt, D-14): 적용하지 않고 HTTP로 시연함(한계)
 - [x] EC2 자동 중지 규칙과 시연일 운영 방법 확인 (학과)
 - [x] BE-3 jar로 교체 후 메모리 재측정, 로그인까지 동작 확인 (최종 완료 기준)
-- [x] 자동 배포 (GitHub Actions + SSH 또는 self-hosted runner, 이미지는 GHCR): 하지 않기로 함. 수동 배포(6장)
-- [x] 컨테이너를 root가 아닌 사용자로 실행: 하지 않음(한계)
 - [x] BE 기능 배포 전에 `villa_guard`에만 권한이 있는 앱 전용 DB 계정을 만들어 `DB_USER`를 교체 (권한 범위는 스키마 생성 방식에 맞춰 BE-3·BE-7과 정함)
 - [x] BE-3 jar 배포 때 `.env`에 `JWT_SECRET`, `WORKER_API_KEY` 추가 (`.env.example`은 BE-3 PR에서 추가)
-- [x] 새 PC에서 로컬 실행 한 번에 성공하는 절차 (완료 기준, #24): 다른 팀원 확인은 하지 못함(한계)
 - [x] 첫 배포 때 스키마(V1)와 기본 시드(V1.1)를 함께 적용 (V2 이후에 1.1을 넣으면 Flyway 검증 실패)
 - [x] 첫 배포 직후 시드 계정 비밀번호를 UPDATE로 바꾸고 token_version 올리기 (새 해시는 레포에 두지 않음, 바꾸기 전에는 서버 주소 공유하지 않기)
 - [x] RDS에 villa_app 계정 생성(villa_guard.* 전체 권한)하고 DB_USER 교체
 - [x] 프론트 빌드(FE-5)를 `web/`에 올려 선배포용 index.html 교체
 - [x] BE-10(U04·응답·신고)·FE-5 머지 뒤 다시 배포, 텔레그램 켠 상태로 메모리 재측정
-- [x] 필요하면 `/api/operator/export`에만 `proxy_buffering off`: 하지 않음(한계)
 - [x] 리허설 때 워커 클립 업로드 201·재생 확인 (앱 경로는 2026-11-14 수동 업로드로 확인(8.10), 워커 업로드는 2026-11-20 1차 통합에서 확인(8.9))
 - [x] 운영자 웹(#87) 배포 뒤 `/admin/`에서 `operator01` 로그인·판정 확인
 - [x] 다음 시연 때 `docker stats --no-stream`·`free -h`로 메모리 재측정 (app 650MiB 넘으면 `docker-compose.yml` 상한 1GiB로, 8.10·8.11). 2026-12-01~12-14에 다섯 번 재서 모두 650MiB 아래(8.8·8.6·8.5·8.4·8.1)
 - [x] 최종 발표는 녹화 영상으로 하기로 해서 자동 정지 예외는 신청하지 않음. 서버가 필요한 날 켜고 `/health` 확인 (D-14)
 - [x] 녹화 전 실제 워커로 heartbeat 204·`cam-01` `last_heartbeat_at` 갱신 확인 (8.4). 2026-12-15 녹화 중 실제 워커 heartbeat 7번 모두 204, `cam-01` `worker_version` `manual-test` → `0.1.0`
-- [x] 2026-11-20 낮 인스턴스 정지 원인 확인: 학과 계정에 CloudTrail 조회 권한이 없어 확인하지 못함(2026-12-15). 꺼지면 콘솔에서 인스턴스 시작
 - [x] 녹화 때 휴대폰·PC에서 텔레그램을 닫아 두고 잠금 화면 푸시 확인 (8.2). 2026-12-15 녹화에서 확인
+
+### 하지 않기로 한 것(한계)
+
+- HTTPS 적용 (무료 도메인 + Let's Encrypt, D-14): 적용하지 않고 HTTP로 시연함(한계)
+- 자동 배포 (GitHub Actions + SSH 또는 self-hosted runner, 이미지는 GHCR): 하지 않기로 함. 수동 배포(6장)
+- 컨테이너를 root가 아닌 사용자로 실행: 하지 않음(한계)
+- 새 PC에서 로컬 실행 한 번에 성공하는 절차 (완료 기준, #24): 다른 팀원 확인은 하지 못함(한계)
+- 필요하면 `/api/operator/export`에만 `proxy_buffering off`: 하지 않음(한계)
+- 2026-11-20 낮 인스턴스 정지 원인: 확인하지 못함(한계)
+- 서버 백업(교체 전 jar·웹 파일): 지우지 않고 서버에 그대로 둠
