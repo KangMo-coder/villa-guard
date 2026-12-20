@@ -1,5 +1,41 @@
 # inference — 실시간 추론 파이프라인(AI-6)과 AI 워커(AI-7)
 
+카메라 영상에서 사람 관절을 뽑아 3.2초 구간마다 행동을 분류하고, 경보 규칙을 채우면 이벤트를 백엔드로 보냅니다.
+
+```
+영상(15fps) → 사람 검출·추적(YOLO11m) → 관절 15개(YOLO11m-pose) + 도어락 위치(카메라 설정) → 48프레임 구간
+  → 2층 양방향 GRU(정상·전조·침입 시도·월담) → 경보 규칙(체류·주의) → 백엔드 POST/PATCH·클립
+```
+
+## 최종 설정 (`settings.yaml`, 12/20 기준)
+
+| 항목 | 값 | 근거 |
+|---|---|---|
+| 모델 | `unified-gru-com8-1201` (`models/unified_com8_1201.pt`) | AI-14 통합 모델을 COM-8로 재학습 (AI-17, [ai/baseline](../ai/baseline/README.md#최종-모델까지)) |
+| 감지 | 구간의 침입 시도 확률 0.5 이상 | D-17, AI-17 |
+| SUSPECT | 최근 14초 구간 중 40% 이상이 감지 (체류 규칙) | COM-5 P1·P3에서 고르고 P2·P4·P5에서 평가 |
+| CAUTION | 문 앞 체류 10초 → 주의, 이어서 SUSPECT 조건을 채우면 같은 이벤트를 상향 | AI-16, #103 |
+| 재발송 제한 | 같은 영역·등급 5분 (백엔드에서 처리) | D-10 |
+
+COM-5 P2·P4·P5에서 기존 규칙(확률 0.7 이상 5구간 연속)과 비교하면 오경보는 정상 영상 시간당 38.8건에서 23.5건, 정상 귀가 중 경보는 18/24에서 9/24로 줄었고, 침입 탐지는 22/30에서 24/30이 되었습니다. 알림 지연 중앙값은 4.6초에서 11.6초로 늘었습니다. 규칙만 바꿔 다시 계산하려면 `ai/tools/sim_alarm.py`, 주의 단계는 `ai/tools/eval_caution.py`를 씁니다.
+
+모델 파일(`models/*.pt`)과 영상은 레포에 없습니다(`.gitignore`). AIHub 데이터로 만든 파일은 재배포할 수 없어 팀 안에서만 주고받습니다.
+
+## 설치
+
+실시간 모드는 NVIDIA GPU를 권장합니다. 재생 모드와 테스트는 GPU·모델 없이 됩니다.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install numpy pyyaml requests opencv-python
+pip install torch --index-url https://download.pytorch.org/whl/cu126   # GPU가 없으면 pip install torch
+pip install ultralytics                                               # 실시간 모드(검출·포즈)에만 필요
+# 클립을 자르려면 ffmpeg가 PATH에 있어야 함
+```
+
+## 파일
+
 | 파일 | 하는 일 |
 |---|---|
 | `pipeline.py` | AI-6 배치: 영상 폴더 → `events.csv`·`windows.csv`·`light.csv`·`poses/` (COM-5 평가 입력) |
@@ -16,11 +52,11 @@
 | 시점 | 요청 |
 |---|---|
 | 시작할 때, 5분마다 | `GET /api/cameras/{camera_id}/config` (실패하면 `--camera-config` 파일) |
-| 침입 확률 0.7 이상이 5구간 연속 | `POST /api/events` (SUSPECT, `started_at` = 첫 구간 시작) |
+| 침입 시도 확률 0.5 이상인 구간이 최근 14초 중 40% 이상 (`dwell_sec`·`dwell_frac`) | `POST /api/events` (SUSPECT, `started_at` = 그 14초 안 첫 감지 구간의 시작) |
 | 마지막 감지 후 30초 동안 재감지 없음 | `PATCH /api/events/{event_id}` 한 번 (`ended_at` = 마지막 감지, 최종 `confidence`) |
 | 그다음 | `POST /api/events/{event_id}/clip` (시작 5초 전 ~ 끝 5초 후, H.264 1280px 15fps) |
 | 60초마다 | `POST /api/cameras/{camera_id}/heartbeat` (Should, 없으면 첫 실패만 로그) |
-| [Should] 문 앞 체류가 `alarm.caution_sec`(기본 0 = 끔)를 넘음 | `POST /api/events` (CAUTION, LOITERING, `started_at` = 체류 시작) |
+| [Should] 문 앞 체류가 `alarm.caution_sec`(10초, 0이면 끔)를 넘음 | `POST /api/events` (CAUTION, LOITERING, `started_at` = 체류 시작) |
 | [Should] 그 CAUTION 이벤트가 위 SUSPECT 조건을 채움 | `PATCH /api/events/{event_id}` `{level: SUSPECT, action: INTRUSION_ATTEMPT}` (같은 event_id, contracts 3.2) |
 
 - 시각은 "재생 시작 시각 + 영상 안 초"를 한국 시간 초 단위로 보냅니다 (`2026-11-07T10:00:10+09:00`).
@@ -78,7 +114,7 @@ python inference/tools/mock_backend.py --port 8099 --key <키> --config inferenc
 
 - 카메라 하나에 한 명만 추적합니다(AI-6과 같음). 여러 명이 동시에 있으면 한 명만 판단합니다.
 - 클립은 녹화 파일에서 자릅니다. 실제 카메라 스트림이면 녹화 버퍼가 필요합니다.
-- CAUTION(AI-16)은 기본으로 꺼져 있습니다(`alarm.caution_sec: 0`). 켜면 실시간 모드는 프레임마다 문 앞 여부를 계산하고(발 위치가 도어락에서 몸통 × `door_k` 안, #89와 같은 계산), 재생 모드는 `--replay-frames`(rescore_poses.py의 features_frames.csv)가 있어야 판단합니다.
+- CAUTION(AI-16)은 `alarm.caution_sec: 10`으로 켜져 있습니다. 실시간 모드는 프레임마다 문 앞 여부를 계산하고(발 위치가 도어락에서 몸통 × `door_k` 안, #89와 같은 계산), 재생 모드는 `--replay-frames`(rescore_poses.py의 features_frames.csv)가 있어야 판단합니다.
   - 프레임 파일 만들기 (저장된 poses와 클립별 도어락 좌표, 모델 없이):
     ```bash
     python inference/rescore_poses.py --poses <poses 폴더> --run-json <run.json> --door-points <door_points.csv> --no-model --out runs/feat

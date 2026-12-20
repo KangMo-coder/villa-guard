@@ -257,7 +257,7 @@ class BackendTest(unittest.TestCase):
         video = os.path.join(self.tmp, "demo.mp4")
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
                         "testsrc=size=1920x1080:rate=30:duration=40", "-pix_fmt", "yuv420p", video], check=True)
-        rows = synth_rows("demo.mp4", 40, [(2, 8)])
+        rows = synth_rows("demo.mp4", 40, [(2, 22)])  # 체류 규칙(14초)을 채우도록 20초 감지
         path = os.path.join(self.tmp, "windows.csv")
         write_windows(path, rows)
         self.run_worker(["--replay-windows", path, "--video", video])

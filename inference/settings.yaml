@@ -25,24 +25,27 @@ window:                   # 학습과 같은 구간 설정 (prepare_door_dataset
 light:
   bin_sec: 1              # light.csv: 이 간격마다 평균 밝기 1행
 
-model:                    # 통합 4클래스 GRU (AI-14 #65). 클래스 순서: 정상, 전조, 침입 시도, 월담
-  checkpoint: models/final_unified_seed0.pt   # 레포 기준 경로 (모델 파일은 커밋하지 않음). AI-14 최종 모델 (train_climb_final.py, 11/4)
-  version: unified-gru-0.1                   # windows.csv·이벤트의 model_version
+model:                    # 통합 4클래스 GRU. 클래스 순서: 정상, 전조, 침입 시도, 월담 (서비스는 침입 시도만 씀, 월담은 D-03에서 제외)
+  checkpoint: models/unified_com8_1201.pt    # 레포 기준 경로 (모델 파일은 커밋하지 않음). 최종 모델: AI-14 통합 모델을 COM-8로 재학습 (AI-17, 12/1)
+  version: unified-gru-com8-1201             # windows.csv·이벤트의 model_version. 재학습 전 모델은 unified-gru-0.1 (models/final_unified_seed0.pt)
   n_cls: 4
   hidden: 128
 
-alarm:                    # AI-5 경보 규칙 초깃값 (contracts 2장, D-05). AI-5에서 COM-5 P1·P3로 재조정
-  th: 0.7                 # 구간 확률이 이 값 이상이면 '감지'
-  k: 5                    # 같은 클래스가 k구간 연속 감지되면 SUSPECT 이벤트 (약 2.7초)
+alarm:                    # 최종 경보 규칙 (D-17, AI-17). 값은 COM-5 P1·P3에서 고르고 P2·P4·P5에서 평가
+                          #   기존 규칙(th 0.7, k 5) → 체류 규칙: 오경보 시간당 38.8 → 23.5건, 탐지 22/30 → 24/30,
+                          #   알림 지연 중앙값 4.6 → 11.6초 (보고서 4.3, 부록 B)
+  th: 0.5                 # 구간 확률이 이 값 이상이면 '감지'
+  k: 5                    # dwell_sec가 0일 때만 씀: 같은 클래스가 k구간 연속 감지되면 SUSPECT 이벤트 (약 2.7초)
   merge_gap_sec: 30       # 마지막 감지 후 이 시간 안의 재감지는 같은 이벤트, 지나면 종료
   max_event_sec: 180      # 이벤트 최대 길이. 넘으면 끊고 새 이벤트
   gap_tol_sec: 0.8        # 이웃 구간 시작 간격이 이보다 크면 연속이 끊긴 것으로 봄 (stride 0.53초)
-  dwell_sec: 0            # 0이면 위 k구간 연속 규칙. 0보다 크면 체류 규칙: 최근 dwell_sec초 구간 중
-  dwell_frac: 0.5         #   dwell_frac 이상이 감지일 때 이벤트 (AI-17 후보, COM-5 검증 뒤 기본값 결정)
+  dwell_sec: 14           # 체류 규칙: 최근 dwell_sec초 구간 중 dwell_frac 이상이 감지일 때 SUSPECT 이벤트
+  dwell_frac: 0.4         #   (0이면 위 k구간 연속 규칙. 구간 길이 3.2초를 더해 실제로 약 17초를 봄)
   dwell_reset_sec: 2.0    #   사람이 실제로 이 시간 넘게 안 잡히면(구간 간격 - stride) 체류 기록을 비움 (다른 방문)
-  caution_sec: 0          # AI-16 주의(CAUTION·LOITERING). 0이면 끔. 문 앞 체류가 이 초를 넘으면 CAUTION으로 POST,
-                          #   그 뒤 위 SUSPECT 조건을 채우면 같은 event_id로 상향 PATCH. 켤 때 값은 10 (COM-5 P2·P4·P5:
+  caution_sec: 10         # AI-16 주의(CAUTION·LOITERING). 0이면 끔. 문 앞 체류가 이 초를 넘으면 CAUTION으로 POST,
+                          #   그 뒤 위 SUSPECT 조건을 채우면 같은 event_id로 상향 PATCH (COM-5 P2·P4·P5:
                           #   10초면 I1 대부분이 CAUTION으로 먼저 열리고 상향, 20초면 SUSPECT가 먼저라 상향이 거의 없음, #103)
+                          #   주민에게는 주의 알림을 켠 경우에만 감 (U07). 같은 영역·등급 5분 재발송 제한은 백엔드가 함 (D-10)
   caution_bridge_sec: 2.0 #   문 앞 체류에서 이 초 이하 끊김은 이어진 것으로
   door_k: 3.0             #   '문 앞' = 발 위치(사람 박스 아래쪽 가운데)가 도어락에서 몸통 길이 × door_k 안 (#89)
   torso_sec: 1.0          #   몸통 길이 = 최근 이 초 동안 관측값의 중앙값 (#89)
