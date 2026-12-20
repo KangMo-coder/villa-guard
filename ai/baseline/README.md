@@ -71,7 +71,7 @@ python eval_alarm.py --run runs\<시각> --sweep     # val에서 임계값·연�
 
 ### 왜 재학습했나 (D-17)
 
-AIHub에는 도어락을 정상적으로 쓰는 CCTV 시점 장면이 없어서, 팀이 찍은 평가 영상(COM-5)에서 정상 귀가에 경보가 많이 났습니다. 그래서 문 앞 정상 장면 중심으로 학습 영상을 따로 찍고(COM-8), 두 사람이 따로 판정해 합친 구간만 학습에 썼습니다(`ai/labeling/README.md`의 'COM-8 두 명 판정 합치기').
+AIHub에는 도어락을 정상적으로 쓰는 CCTV 시점 장면이 없어서, 팀이 찍은 평가 영상(COM-5)에서 정상 귀가에 경보가 많이 났습니다. 그래서 문 앞 정상 장면 중심으로 학습 영상을 따로 찍고(COM-8), 두 판정이 같고 장면 ID와도 맞는 클립의 A 구간만 학습에 썼습니다(`ai/labeling/README.md`의 'COM-8 두 명 판정 합치기', D-17).
 
 ### 학습 순서 (레포 루트, 경로는 각자 환경)
 
@@ -84,7 +84,7 @@ python inference/pipeline.py --videos <COM-8 영상 폴더> --out runs/com8_pose
 python ai/labeling/merge_judgments.py merge --segments <A 라벨 CSV> --judgments <B 판정표 CSV> --out com8_merged
 
 # 3) COM-8 구간을 문 앞 데이터와 같은 형식으로 만들고 AIHub 문 앞 데이터와 합치기
-python ai/tools/build_com8.py --poses <poses 폴더> --labels labels_train.csv --exclude com8_exclude.csv `
+python ai/tools/build_com8.py --poses <poses 폴더> --labels com8_merged/labels_train.csv --exclude com8_exclude.csv `
     --out runs/com8data --merge-door <문 앞 npz 폴더>
 
 # 4) 통합 모델 전체 학습 (ai/baseline에서)
@@ -97,7 +97,8 @@ python train_climb_final.py --climb <월담 npz 폴더> --door <3의 합친 폴�
 
 ### 평가와 경보 규칙
 
-- COM-5 평가(재학습에 쓰지 않음): `inference/pipeline.py`로 `windows.csv`를 만든 뒤 `ai/tools/sim_alarm.py`로 규칙별 오경보·탐지·지연을, `ai/tools/eval_caution.py`로 주의 단계를 계산합니다.
+- COM-5 평가(재학습에 쓰지 않음): `inference/pipeline.py`로 `events.csv`·`windows.csv`를 만든 뒤 `ai/tools/eval_ai8.py`로 오경보·탐지·지연·구간 AUC를 계산합니다. `ai/tools/sim_alarm.py`는 기존 k구간 연속 규칙(th·k) 비교용이라 체류 규칙 수치는 재현하지 않습니다.
+- 주의 단계: `inference/rescore_poses.py`로 `features_frames.csv`(문 앞 여부)를 만든 뒤 같은 실행의 `windows.csv`와 함께 `ai/tools/eval_caution.py`에 넣습니다.
 - 최종 경보 규칙(확률 0.5, 14초 중 40%, 주의 10초)은 COM-5 P1·P3에서 고르고 P2·P4·P5에서 평가했습니다. 값과 결과는 [inference/README.md](../../inference/README.md#최종-설정-settingsyaml-1220-기준)에 있습니다.
 
 ### 한계

@@ -51,7 +51,7 @@ python inference/worker.py --backend http://localhost:8080 --camera-id cam-01 --
 - 백엔드 `local` 프로필은 개발용 기본값(DB, JWT 키, 워커 키 등)으로 뜨고, 시드 계정(운영자 1, 주민 4)이 들어갑니다. 계정 목록은 [backend/README.md](backend/README.md)의 '시드'에 있습니다.
 - 주민·운영자 웹은 개발 서버에서 `/api`를 `http://localhost:8080`으로 넘깁니다. 백엔드 없이 화면만 보려면 각 README의 데모(목 데이터) 모드를 씁니다.
 - 텔레그램 알림까지 받으려면 봇 토큰을 환경 변수로 넣어야 합니다([backend/README.md](backend/README.md)의 '텔레그램').
-- 모델 가중치·영상·AIHub 데이터는 레포에 없습니다. AIHub 데이터는 재배포할 수 없어 팀 안에서만 주고받습니다.
+- 모델 가중치·영상·AIHub 데이터는 레포에 없습니다. AIHub 데이터와 그로 만든 파일은 이용 승인을 받은 사람만 쓰고 재배포하지 않습니다.
 - 학과 AWS 배포 절차는 [docs/deploy.md](docs/deploy.md)에 있습니다.
 
 ### 테스트
@@ -66,10 +66,10 @@ python -m unittest ai/tools/tests/test_build_com8.py ai/labeling/tests/test_merg
 
 | 폴더 | 내용 | 담당 |
 |---|---|---|
-| `ai/baseline/` | 문 앞 침입 데이터 전처리, 행동 분류 학습·평가, 최종 모델까지의 흐름 | 강원모 |
+| `ai/baseline/` | 문 앞 침입 데이터 전처리, 행동 분류 학습·평가, 최종 모델까지의 흐름 | 강원모, 유나영 |
 | `ai/labeling/` | 영상 구간 라벨링 도구, COM-8 두 명 판정 합치기 | 유나영 |
 | `ai/tools/` | 포즈 추출, COM-8 학습 데이터 만들기, 오경보·경보 규칙·주의 단계 평가 | 강원모, 유나영 |
-| `inference/` | 추론 파이프라인(배치)과 AI 워커(실시간·재생) | 강원모 |
+| `inference/` | 추론 파이프라인(배치)과 AI 워커(실시간·재생), 주의 단계·재채점 | 강원모, 유나영 |
 | `backend/` | Spring Boot 백엔드 (인증, 이벤트 수신, 운영자·주민 API, 텔레그램, 클립) | 서호진, 남주연 |
 | `frontend/user/` | 주민용 모바일 웹 | 이창현 |
 | `frontend/admin/` | 운영자 웹 | 이창현 |
