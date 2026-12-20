@@ -93,7 +93,7 @@ python train_climb_final.py --climb <월담 npz 폴더> --door <3의 합친 폴�
     --epochs-from <장소 교차 평가 실행 폴더들> --seed 0
 ```
 
-각 스크립트의 정확한 옵션은 파일 맨 위 설명에 있습니다. Windows에서는 폴더 이름을 `com8`로 만들 수 없습니다(장치 예약어).
+결과는 `runs_climb/<시각>_final_unified/final_unified_seed0.pt`입니다. 최종 모델은 `20261201_132045_final_unified` 실행이고, 재학습 전 모델과 파일 이름이 같아서 `models/unified_com8_1201.pt`로 복사해 씁니다(`inference/settings.yaml`). 각 스크립트의 정확한 옵션은 파일 맨 위 설명에 있습니다. Windows에서는 폴더 이름을 `com8`로 만들 수 없습니다(장치 예약어).
 
 ### 평가와 경보 규칙
 
